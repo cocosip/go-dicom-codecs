@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/cocosip/go-dicom-codecs/internal/version"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph/cleanup"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph/t2"
@@ -69,6 +70,10 @@ type EncodeParams struct {
 
 	// AppendLosslessLayer will append a final lossless layer (rate=0) after target-rate layers.
 	AppendLosslessLayer bool
+
+	// Comment overrides the COM marker text written in the main header.
+	// Empty writes DefaultComment().
+	Comment string
 
 	// Region of Interest (ROI)
 	ROI *ROIParams // Optional single-rectangle ROI with MaxShift
@@ -136,6 +141,7 @@ func DefaultEncodeParams(width, height, components, bitDepth int, isSigned bool)
 		LayerBudgetStrategy: "EXPONENTIAL",
 		LambdaTolerance:     0.01,
 		AppendLosslessLayer: false,
+		Comment:             DefaultComment(),
 		ROI:                 nil,
 		EnableMCT:           components > 1,
 	}
@@ -1742,10 +1748,21 @@ func (e *Encoder) writeRGN(buf *bytes.Buffer) error {
 	return nil
 }
 
+// DefaultComment returns the COM marker text written when EncodeParams.Comment
+// is empty.
+func DefaultComment() string { return version.Comment() }
+
 // writeVersionCOM writes a COM (Comment) marker with version information.
 // This matches OpenJPEG's behavior of including a version string.
 func (e *Encoder) writeVersionCOM(buf *bytes.Buffer) error {
-	version := "OpenJPH Ver 0.30.1."
+	text := e.params.Comment
+	if text == "" {
+		text = DefaultComment()
+	}
+	// The COM length is a 16-bit field covering itself and Rcom.
+	if len(text) > 65531 {
+		return fmt.Errorf("comment is too long for a COM segment")
+	}
 
 	data := &bytes.Buffer{}
 
@@ -1755,7 +1772,7 @@ func (e *Encoder) writeVersionCOM(buf *bytes.Buffer) error {
 	}
 
 	// Comment text
-	data.WriteString(version)
+	data.WriteString(text)
 
 	// Write marker and length
 	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerCOM); err != nil {

@@ -54,6 +54,10 @@ type JPEG2000LossyParameters struct {
 	// SubbandSteps allows explicit per-subbands quantization steps (lossy). Length must be 3*NumLevels+1 when set.
 	SubbandSteps []float64
 
+	// Comment overrides the COM marker text written in the main header.
+	// Defaults to jpeg2000.DefaultComment().
+	Comment string
+
 	// internal storage for compatibility with generic parameter interface
 	params map[string]interface{}
 }
@@ -78,6 +82,7 @@ func NewLossyParameters() *JPEG2000LossyParameters {
 		TargetRatio:                       0,
 		QuantStepScale:                    1.0,
 		SubbandSteps:                      nil,
+		Comment:                           jpeg2000.DefaultComment(),
 		params:                            make(map[string]interface{}),
 	}
 }
@@ -124,6 +129,8 @@ func (p *JPEG2000LossyParameters) GetParameter(name string) interface{} {
 		return p.QuantStepScale
 	case "subbandSteps":
 		return p.SubbandSteps
+	case "comment":
+		return p.Comment
 	default:
 		return p.params[name]
 	}
@@ -182,6 +189,10 @@ func (p *JPEG2000LossyParameters) SetParameter(name string, value interface{}) {
 	case "subbandSteps":
 		if v, ok := value.([]float64); ok {
 			p.SubbandSteps = v
+		}
+	case "comment":
+		if v, ok := value.(string); ok {
+			p.Comment = v
 		}
 	default:
 		p.params[name] = value
@@ -262,6 +273,12 @@ func (p *JPEG2000LossyParameters) WithQuantStepScale(scale float64) *JPEG2000Los
 // WithSubbandSteps sets explicit per-subbands quantization steps and returns the parameters for chaining.
 func (p *JPEG2000LossyParameters) WithSubbandSteps(steps []float64) *JPEG2000LossyParameters {
 	p.SubbandSteps = steps
+	return p
+}
+
+// WithComment overrides the COM marker text.
+func (p *JPEG2000LossyParameters) WithComment(comment string) *JPEG2000LossyParameters {
+	p.Comment = comment
 	return p
 }
 

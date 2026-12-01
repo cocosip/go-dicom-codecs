@@ -236,6 +236,7 @@ func (c *Codec) configureBasicEncodeParams(encParams *jpeg2000.EncodeParams, fra
 	encParams.NumLevels = clampNumLevels(p.NumLevels, int(frameInfo.Width), int(frameInfo.Height))
 	encParams.NumLayers = p.NumLayers
 	encParams.EnableMCT = p.AllowMCT
+	encParams.Comment = p.Comment
 	encParams.Quality = effectiveQuality(baseQuality, p.QuantStepScale)
 	if p.Irreversible && p.Rate > 0 && p.TargetRatio <= 0 {
 		encParams.LayerRates = openJPEGLayerRates(p.Rate, p.RateLevels, int(frameInfo.BitDepth.BitsStored), int(frameInfo.BitDepth.BitsAllocated))

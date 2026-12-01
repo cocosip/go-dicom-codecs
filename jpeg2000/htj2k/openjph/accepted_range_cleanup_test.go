@@ -45,6 +45,10 @@ func TestAcceptedRangeCleanupBytesMatchOpenJPH(t *testing.T) {
 				params.Lossless = syntax.Lossless
 				params.Quality = 80
 				params.ProgressionOrder = uint8(t2.ProgressionRPCL)
+				// The frozen native stream carries its own COM text; align the
+				// Go comment so the main-header comparison stays exact.
+				params.Comment = acceptedRangeCommentText(
+					t, readAcceptedRangeArtifactPath(t, root, syntax.EncodedFrames[0]))
 				encoder := NewEncoder(params)
 
 				for frame := 0; frame < fixture.Image.FrameCount; frame++ {
@@ -221,6 +225,21 @@ func acceptedRangeMainHeaderSegments(t *testing.T, data []byte) [][]byte {
 		segments = append(segments, data[offset:end])
 		offset = end
 	}
+}
+
+func acceptedRangeCommentText(t *testing.T, data []byte) string {
+	t.Helper()
+	for _, segment := range acceptedRangeMainHeaderSegments(t, data) {
+		if binary.BigEndian.Uint16(segment) != codestream.MarkerCOM {
+			continue
+		}
+		if len(segment) < 6 {
+			t.Fatalf("COM segment too short: %d bytes", len(segment))
+		}
+		return string(segment[6:])
+	}
+	t.Fatal("native stream has no COM segment")
+	return ""
 }
 
 func acceptedRangeFindMarkerSegment(t *testing.T, segments [][]byte, marker uint16) []byte {

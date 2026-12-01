@@ -108,6 +108,7 @@ func (c *Codec) configureLosslessEncodeParams(frameInfo codec.FrameInfo, lossles
 	encParams.UsePCRDOpt = losslessParams.UsePCRDOpt || targetRatio > 0
 	encParams.EnableMCT = losslessParams.AllowMCT
 	encParams.AppendLosslessLayer = losslessParams.AppendLosslessLayer
+	encParams.Comment = losslessParams.Comment
 	if targetRatio > 0 && encParams.NumLayers <= 1 {
 		encParams.NumLayers = layersFromRateLevels(losslessParams.Rate, losslessParams.RateLevels)
 	}

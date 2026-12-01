@@ -5,6 +5,9 @@ import "github.com/cocosip/go-dicom-codecs/jpeg2000/openjpeg"
 // EncodeParams configures classic JPEG 2000 encoding.
 type EncodeParams = openjpeg.EncodeParams
 
+// DefaultComment returns the COM marker text used when no comment is set.
+func DefaultComment() string { return openjpeg.DefaultComment() }
+
 // MCTBindingParams configures a multi-component transform binding.
 type MCTBindingParams = openjpeg.MCTBindingParams
 

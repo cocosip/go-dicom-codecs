@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,24 @@ func TestNativeJpeg2000LossyByteAlignmentFor70(t *testing.T) {
 	}
 	info := sourcePixelData.FrameInfo()
 	t.Logf("Source frame: %dx%d samples=%d bitsAllocated=%d bitsStored=%d pixelRepresentation=%d photometric=%s", info.Width, info.Height, info.SamplesPerPixel, info.BitDepth.BitsAllocated, info.BitDepth.BitsStored, info.PixelRepresentation, info.PhotometricInterpretation.Value)
+
+	native, err := parser.ParseFile(nativePath, parser.WithReadOption(parser.ReadAll))
+	if err != nil {
+		t.Fatalf("parse Native baseline: %v", err)
+	}
+	nativePixelData, err := pixeldata.FromDataset(native.Dataset)
+	if err != nil {
+		t.Fatalf("read Native PixelData: %v", err)
+	}
+	expected, err := nativePixelData.Frame(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("read Native encoded frame: %v", err)
+	}
+
+	// The reference frame carries its own COM text; align the Go comment so
+	// the payload comparison stays byte-exact.
+	params := NewLossyParameters()
+	params.Comment = mainHeaderComment(expected)
 	manager, err := transcode.NewManager(imagingcodec.GlobalRegistry())
 	if err != nil {
 		t.Fatalf("create transcode manager: %v", err)
@@ -40,6 +59,7 @@ func TestNativeJpeg2000LossyByteAlignmentFor70(t *testing.T) {
 		source.TransferSyntax,
 		transfer.JPEG2000,
 		transcode.WithStrictDICOMVR(false),
+		transcode.WithOutputParameters(params),
 	)
 	if err != nil {
 		t.Fatalf("create transcoder: %v", err)
@@ -62,19 +82,6 @@ func TestNativeJpeg2000LossyByteAlignmentFor70(t *testing.T) {
 		t.Fatalf("read Go encoded frame: %v", err)
 	}
 
-	native, err := parser.ParseFile(nativePath, parser.WithReadOption(parser.ReadAll))
-	if err != nil {
-		t.Fatalf("parse Native baseline: %v", err)
-	}
-	nativePixelData, err := pixeldata.FromDataset(native.Dataset)
-	if err != nil {
-		t.Fatalf("read Native PixelData: %v", err)
-	}
-	expected, err := nativePixelData.Frame(context.Background(), 0)
-	if err != nil {
-		t.Fatalf("read Native encoded frame: %v", err)
-	}
-
 	if bytes.Equal(expected, actual) {
 		return
 	}
@@ -90,6 +97,29 @@ func TestNativeJpeg2000LossyByteAlignmentFor70(t *testing.T) {
 		"JPEG 2000 lossy frame differs from Native: native=%d sha256=%x, go=%d sha256=%x, firstMismatch=%s",
 		len(expected), sha256.Sum256(expected), len(actual), sha256.Sum256(actual), firstByteMismatch(expected, actual),
 	)
+}
+
+// mainHeaderComment returns the COM text of a codestream's main header, or an
+// empty string when the stream carries no comment.
+func mainHeaderComment(data []byte) string {
+	if len(data) < 2 || binary.BigEndian.Uint16(data) != 0xFF4F {
+		return ""
+	}
+	for pos := 2; pos+4 <= len(data); {
+		marker := binary.BigEndian.Uint16(data[pos:])
+		if marker == 0xFF90 {
+			break
+		}
+		length := int(binary.BigEndian.Uint16(data[pos+2:]))
+		if length < 2 || pos+2+length > len(data) {
+			return ""
+		}
+		if marker == 0xFF64 && length >= 4 {
+			return string(data[pos+6 : pos+2+length])
+		}
+		pos += 2 + length
+	}
+	return ""
 }
 
 func describeMainHeaderMarkers(data []byte) string {

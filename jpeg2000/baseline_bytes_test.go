@@ -22,13 +22,13 @@ func TestClassicJPEG2000PreMigrationBytes(t *testing.T) {
 		{
 			name:       "mono_u16_lossless",
 			fixture:    "classic-mono-u16-lossless.j2c",
-			wantSHA256: "56da3b34eeffcc02a72caa60a931f18d1bb3f5006ec148467359ce89935ed853",
+			wantSHA256: "f89a16e3e3836fc24660975c66632fbd4a3b8e2a7b80e99cf18f30dde47500c0",
 			encode:     encodeClassicMonoU16LosslessBaseline,
 		},
 		{
 			name:       "rgb_u8_lossy",
 			fixture:    "classic-rgb-u8-lossy.j2c",
-			wantSHA256: "e72b2141404a7603c67f4b87c835c3f74610e550a3f0173f69d25dff667aba5f",
+			wantSHA256: "b382c5a77539d293e74ae367aadcd52212d56211a21235980a37aa8e4e640123",
 			encode:     encodeClassicRGBU8LossyBaseline,
 		},
 	}
@@ -54,6 +54,8 @@ func encodeClassicMonoU16LosslessBaseline(t *testing.T) []byte {
 	}
 	params := DefaultEncodeParams(width, height, 1, 16, false)
 	params.NumLevels = 2
+	// Pin the comment so the frozen fixture does not depend on build metadata.
+	params.Comment = "go-dicom-codecs baseline"
 	encoded, err := NewEncoder(params).Encode(pixels)
 	if err != nil {
 		t.Fatalf("encode classic mono u16 lossless baseline: %v", err)
@@ -75,6 +77,8 @@ func encodeClassicRGBU8LossyBaseline(t *testing.T) []byte {
 	}
 	params := DefaultEncodeParams(width, height, 3, 8, false)
 	params.NumLevels = 2
+	// Pin the comment so the frozen fixture does not depend on build metadata.
+	params.Comment = "go-dicom-codecs baseline"
 	params.Lossless = false
 	params.Quality = 73
 	encoded, err := NewEncoder(params).Encode(pixels)

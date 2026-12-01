@@ -211,6 +211,7 @@ func openJPHEncodeParams(frameInfo codec.FrameInfo, params *Parameters, lossless
 	if explicitProgression {
 		encParams.ProgressionOrder = uint8(params.ProgressionOrder)
 	}
+	encParams.Comment = params.Comment
 	encParams.Lossless = lossless
 	if !lossless {
 		encParams.Quality = params.Quality

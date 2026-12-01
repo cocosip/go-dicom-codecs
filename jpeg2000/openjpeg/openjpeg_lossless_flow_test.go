@@ -30,7 +30,7 @@ func TestOpenJPEGLosslessMultiLayerCODDoesNotEnableTERMALL(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGVersionCOMMatchesFoDicomCodec(t *testing.T) {
+func TestOpenJPEGVersionCOMUsesDefaultComment(t *testing.T) {
 	params := DefaultEncodeParams(8, 8, 1, 8, false)
 	var buf bytes.Buffer
 
@@ -48,7 +48,7 @@ func TestOpenJPEGVersionCOMMatchesFoDicomCodec(t *testing.T) {
 	if rcom := binary.BigEndian.Uint16(data[4:6]); rcom != 1 {
 		t.Fatalf("Rcom = %d, want 1", rcom)
 	}
-	if got, want := string(data[6:]), "Created by OpenJPEG version 2.5.4"; got != want {
+	if got, want := string(data[6:]), DefaultComment(); got != want {
 		t.Fatalf("COM = %q, want %q", got, want)
 	}
 }

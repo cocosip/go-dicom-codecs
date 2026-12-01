@@ -31,6 +31,8 @@ func TestAcceptedRangePacketAndTilePartStructureMatchesOpenJPH(t *testing.T) {
 				params.Lossless = syntax.Lossless
 				params.Quality = 80
 				params.ProgressionOrder = uint8(t2.ProgressionRPCL)
+				params.Comment = acceptedRangeCommentText(
+					t, readAcceptedRangeArtifactPath(t, root, syntax.EncodedFrames[0]))
 				encoder := NewEncoder(params)
 
 				for frame := 0; frame < fixture.Image.FrameCount; frame++ {

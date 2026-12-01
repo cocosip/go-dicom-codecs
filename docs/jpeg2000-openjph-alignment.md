@@ -196,6 +196,12 @@ Required wrapper behavior includes:
 - encode failure when the codestream is not smaller than the source buffer;
 - resilient OpenJPH decode and exact output traversal.
 
+The developer benchmark harness uses a locally patched fo-dicom.Codecs build
+for HTJ2K output sizing, sample precision, and decoder layout validation. That
+patch is separate from this document's NuGet-based artifact flow and is
+recorded in
+[reference-codec-adjustments.md](reference-codec-adjustments.md).
+
 Alignment must also inspect the corresponding OpenJPH `0.30.1` source for
 color transforms, DWT, QCD/MAGB/CAP, cleanup, precincts, bit stuffing,
 progression, and tile-parts. Source-derived behavior is implemented in Go;

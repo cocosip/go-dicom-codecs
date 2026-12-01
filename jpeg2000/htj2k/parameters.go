@@ -1,6 +1,9 @@
 package htj2k
 
-import "github.com/cocosip/go-dicom/pkg/imaging/codec"
+import (
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph"
+	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+)
 
 // Ensure Parameters implements codec.Parameters
 var _ codec.Parameters = (*Parameters)(nil)
@@ -11,6 +14,7 @@ const (
 	paramBlockHeight      = "blockHeight"
 	paramNumLevels        = "numLevels"
 	paramProgressionOrder = "progressionOrder"
+	paramComment          = "comment"
 )
 
 // ProgressionOrder controls JPEG 2000 packet progression for HTJ2K Lossless
@@ -63,6 +67,10 @@ type Parameters struct {
 	// codecs use OpenJPH's effective PROG_UNKNOWN default, RPCL.
 	ProgressionOrder ProgressionOrder
 
+	// Comment overrides the COM marker text written in the main header.
+	// Defaults to openjph.DefaultComment().
+	Comment string
+
 	// internal storage for compatibility with generic parameter interface
 	params map[string]interface{}
 }
@@ -75,6 +83,7 @@ func NewHTJ2KParameters() *Parameters {
 		BlockHeight:      64, // Default block height
 		NumLevels:        5,  // Match OpenJPH default used by fo-dicom.Codecs
 		ProgressionOrder: ProgressionRPCL,
+		Comment:          openjph.DefaultComment(),
 		params:           make(map[string]interface{}),
 	}
 }
@@ -87,6 +96,7 @@ func NewHTJ2KLosslessParameters() *Parameters {
 		BlockHeight:      64,
 		NumLevels:        5,
 		ProgressionOrder: ProgressionRPCL,
+		Comment:          openjph.DefaultComment(),
 		params:           make(map[string]interface{}),
 	}
 }
@@ -117,6 +127,8 @@ func (p *Parameters) GetParameter(name string) interface{} {
 		return p.NumLevels
 	case paramProgressionOrder:
 		return p.ProgressionOrder
+	case paramComment:
+		return p.Comment
 	default:
 		// Check custom parameters
 		return p.params[name]
@@ -148,6 +160,10 @@ func (p *Parameters) SetParameter(name string, value interface{}) {
 			p.ProgressionOrder = v
 		case int:
 			p.ProgressionOrder = ProgressionOrder(v)
+		}
+	case paramComment:
+		if v, ok := value.(string); ok {
+			p.Comment = v
 		}
 	default:
 		// Store as custom parameter
@@ -218,6 +234,12 @@ func (p *Parameters) WithNumLevels(numLevels int) *Parameters {
 // WithProgressionOrder sets the .202 packet progression order.
 func (p *Parameters) WithProgressionOrder(order ProgressionOrder) *Parameters {
 	p.ProgressionOrder = order
+	return p
+}
+
+// WithComment overrides the COM marker text.
+func (p *Parameters) WithComment(comment string) *Parameters {
+	p.Comment = comment
 	return p
 }
 

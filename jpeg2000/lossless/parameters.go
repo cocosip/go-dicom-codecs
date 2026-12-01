@@ -51,6 +51,10 @@ type JPEG2000LosslessParameters struct {
 	// mirroring OpenJPEG behavior when Rate>0 in lossless syntax.
 	AppendLosslessLayer bool
 
+	// Comment overrides the COM marker text written in the main header.
+	// Defaults to jpeg2000.DefaultComment().
+	Comment string
+
 	// internal storage for compatibility with generic parameter interface
 	params map[string]interface{}
 }
@@ -71,6 +75,7 @@ func NewLosslessParameters() *JPEG2000LosslessParameters {
 		TargetRatio:         0, // No target ratio
 		UsePCRDOpt:          false,
 		AppendLosslessLayer: true,
+		Comment:             jpeg2000.DefaultComment(),
 		params:              make(map[string]interface{}),
 	}
 }
@@ -110,6 +115,8 @@ func (p *JPEG2000LosslessParameters) GetParameter(name string) interface{} {
 		return p.UsePCRDOpt
 	case "appendLosslessLayer":
 		return p.AppendLosslessLayer
+	case "comment":
+		return p.Comment
 	default:
 		// Check custom parameters
 		return p.params[name]
@@ -164,6 +171,10 @@ func (p *JPEG2000LosslessParameters) SetParameter(name string, value interface{}
 	case "appendLosslessLayer":
 		if v, ok := value.(bool); ok {
 			p.AppendLosslessLayer = v
+		}
+	case "comment":
+		if v, ok := value.(string); ok {
+			p.Comment = v
 		}
 	default:
 		// Store as custom parameter
@@ -251,6 +262,12 @@ func (p *JPEG2000LosslessParameters) WithPCRD(enable bool) *JPEG2000LosslessPara
 // WithAppendLosslessLayer toggles adding a final lossless layer (rate=0)
 func (p *JPEG2000LosslessParameters) WithAppendLosslessLayer(enable bool) *JPEG2000LosslessParameters {
 	p.AppendLosslessLayer = enable
+	return p
+}
+
+// WithComment overrides the COM marker text.
+func (p *JPEG2000LosslessParameters) WithComment(comment string) *JPEG2000LosslessParameters {
+	p.Comment = comment
 	return p
 }
 

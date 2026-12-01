@@ -8,6 +8,7 @@ import (
 
 	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
 	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
@@ -99,8 +100,15 @@ func TestHTJ2KNativeLossyRGBCAPUsesQCDMAGB(t *testing.T) {
 func TestHTJ2KNativeCOMContract(t *testing.T) {
 	for _, htCodec := range []*Codec{NewLosslessCodec(), NewLosslessRPCLCodec(), NewCodec(80)} {
 		payload := markerPayload(t, encodeNativeContractFrame(t, htCodec), 0x64)
-		if got, want := string(payload), "\x00\x01OpenJPH Ver 0.30.1."; got != want {
-			t.Fatalf("COM payload = %q, want Native %q", got, want)
+		if got, want := string(payload), "\x00\x01"+openjph.DefaultComment(); got != want {
+			t.Fatalf("COM payload = %q, want %q", got, want)
+		}
+
+		params := htCodec.DefaultParameters().(*Parameters)
+		params.Comment = "OpenJPH Ver 0.32.0."
+		payload = markerPayload(t, encodeNativeContractFrameWithParameters(t, htCodec, params), 0x64)
+		if got, want := string(payload), "\x00\x01OpenJPH Ver 0.32.0."; got != want {
+			t.Fatalf("configured COM payload = %q, want %q", got, want)
 		}
 	}
 }
