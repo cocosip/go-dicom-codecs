@@ -284,6 +284,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 		if tc == 0 {
 			d.dcTables[th] = table
 		} else {
+			table.BuildACLookup()
 			d.acTables[th] = table
 		}
 	}
@@ -456,6 +457,10 @@ func (d *Decoder) convertToPixels() []byte {
 	yWidth, cbWidth, crWidth := widths[0], widths[1], widths[2]
 	yMap, cbMap, crMap := xmap[0], xmap[1], xmap[2]
 	identity := maxH == 1 && maxV == 1
+	if maxV == 1 && maxH == 2 && d.components[1].H == 1 && d.components[2].H == 1 {
+		d.convertPixels422(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
+		return pixelData
+	}
 	for y := 0; y < d.height; y++ {
 		yRow := yPlane[(y*d.components[0].V/maxV)*yWidth:]
 		cbRow := cbPlane[(y*d.components[1].V/maxV)*cbWidth:]
@@ -533,5 +538,42 @@ func init() {
 		ycbcrCbB[i] = (116130 * v) >> 16
 		ycbcrCrG[i] = (-46802 * v) >> 16
 		ycbcrCbG[i] = (-22554 * v) >> 16
+	}
+}
+
+// clampToByte clamps a converted sample to the 8-bit range.
+func clampToByte(v int) byte {
+	return byte(min(max(v, 0), 255))
+}
+
+// convertPixels422 converts 4:2:2 planes: two luma samples share one chroma
+// sample per row.
+func (d *Decoder) convertPixels422(yPlane, cbPlane, crPlane []byte, yWidth, cbWidth, crWidth int, pixelData []byte) {
+	for y := 0; y < d.height; y++ {
+		yRow := yPlane[y*yWidth:]
+		cbRow := cbPlane[y*cbWidth:]
+		crRow := crPlane[y*crWidth:]
+		out := pixelData[y*d.width*3:]
+		x := 0
+		for ; x+1 < d.width; x += 2 {
+			cb, cr := cbRow[x>>1], crRow[x>>1]
+			rAdd := int(ycbcrCrR[cr])
+			gAdd := int(ycbcrCbG[cb]) + int(ycbcrCrG[cr])
+			bAdd := int(ycbcrCbB[cb])
+			y0, y1 := int(yRow[x]), int(yRow[x+1])
+			out[x*3] = clampToByte(y0 + rAdd)
+			out[x*3+1] = clampToByte(y0 + gAdd)
+			out[x*3+2] = clampToByte(y0 + bAdd)
+			out[x*3+3] = clampToByte(y1 + rAdd)
+			out[x*3+4] = clampToByte(y1 + gAdd)
+			out[x*3+5] = clampToByte(y1 + bAdd)
+		}
+		if x < d.width {
+			cb, cr := cbRow[x>>1], crRow[x>>1]
+			y0 := int(yRow[x])
+			out[x*3] = clampToByte(y0 + int(ycbcrCrR[cr]))
+			out[x*3+1] = clampToByte(y0 + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr]))
+			out[x*3+2] = clampToByte(y0 + int(ycbcrCbB[cb]))
+		}
 	}
 }
