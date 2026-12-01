@@ -17,6 +17,11 @@ type JPEGBaselineParameters struct {
 	// - 1:   Lowest quality, maximum compression
 	Quality int
 
+	// OptimizeHuffmanTables builds image-specific Huffman tables. It shrinks the
+	// stream but costs an extra statistics pass; the reference encoder uses the
+	// standard IJG tables, so benchmarks set this to false to align settings.
+	OptimizeHuffmanTables bool
+
 	// internal storage for compatibility with generic parameter interface
 	params map[string]interface{}
 }
@@ -24,8 +29,9 @@ type JPEGBaselineParameters struct {
 // NewBaselineParameters creates a new JPEGBaselineParameters with default values
 func NewBaselineParameters() *JPEGBaselineParameters {
 	return &JPEGBaselineParameters{
-		Quality: 90, // Default high quality
-		params:  make(map[string]interface{}),
+		Quality:               90, // Default high quality
+		OptimizeHuffmanTables: true,
+		params:                make(map[string]interface{}),
 	}
 }
 
@@ -47,6 +53,8 @@ func (p *JPEGBaselineParameters) GetParameter(name string) interface{} {
 	switch name {
 	case "quality":
 		return p.Quality
+	case "optimizeHuffmanTables":
+		return p.OptimizeHuffmanTables
 	default:
 		// Check custom parameters
 		return p.params[name]
@@ -59,6 +67,10 @@ func (p *JPEGBaselineParameters) SetParameter(name string, value interface{}) {
 	case "quality":
 		if v, ok := value.(int); ok {
 			p.Quality = v
+		}
+	case "optimizeHuffmanTables":
+		if v, ok := value.(bool); ok {
+			p.OptimizeHuffmanTables = v
 		}
 	default:
 		// Store as custom parameter
@@ -77,5 +89,11 @@ func (p *JPEGBaselineParameters) Validate() error {
 // WithQuality sets the quality and returns the parameters for chaining
 func (p *JPEGBaselineParameters) WithQuality(quality int) *JPEGBaselineParameters {
 	p.Quality = quality
+	return p
+}
+
+// WithOptimizeHuffmanTables enables or disables image-specific Huffman tables.
+func (p *JPEGBaselineParameters) WithOptimizeHuffmanTables(optimize bool) *JPEGBaselineParameters {
+	p.OptimizeHuffmanTables = optimize
 	return p
 }

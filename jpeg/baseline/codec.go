@@ -100,12 +100,13 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		}
 
 		// Encode using the baseline encoder
-		jpegData, err := Encode(
+		jpegData, err := EncodeWithOptions(
 			frameData,
 			int(frameInfo.Width),
 			int(frameInfo.Height),
 			int(frameInfo.SamplesPerPixel),
 			quality,
+			Options{OptimizeHuffmanTables: baselineParams.OptimizeHuffmanTables},
 		)
 		if err != nil {
 			return fmt.Errorf("JPEG Baseline encode failed for frame %d: %w", frameIndex, err)

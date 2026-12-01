@@ -38,7 +38,7 @@ func TestDefaultQualityMatchesFoDicom(t *testing.T) {
 	}
 }
 
-func TestRGBSamplingMatchesFoDicom444(t *testing.T) {
+func TestRGBSamplingMatchesReference422(t *testing.T) {
 	const width, height = 16, 16
 	pixelData := make([]byte, width*height*3)
 	for y := 0; y < height; y++ {
@@ -63,10 +63,12 @@ func TestRGBSamplingMatchesFoDicom444(t *testing.T) {
 		t.Fatal("encoded JPEG is missing a complete SOF0 segment")
 	}
 
+	want := []byte{0x21, 0x11, 0x11}
 	for component := 0; component < 3; component++ {
 		samplingFactor := jpegData[sofOffset+11+component*3]
-		if samplingFactor != 0x11 {
-			t.Errorf("component %d sampling factor = 0x%02x, want 0x11 (4:4:4)", component+1, samplingFactor)
+		if samplingFactor != want[component] {
+			t.Errorf("component %d sampling factor = 0x%02x, want 0x%02x (4:2:2)",
+				component+1, samplingFactor, want[component])
 		}
 	}
 }
@@ -128,7 +130,7 @@ func TestQuantizeBlockRoundsNegativeCoefficientsSymmetrically(t *testing.T) {
 	encoder.qtables[0] = standard.ScaleQuantTable(standard.DefaultLuminanceQuantTable, 90)
 
 	var coef [64]int32
-	encoder.quantizeBlock(coef[:], bytes.Repeat([]byte{127}, 8*8), 0, 0, 8, 0)
+	encoder.quantizeBlock(coef[:], bytes.Repeat([]byte{127}, 8*8), 8, 0, 0, 8, 0)
 	if coef[0] != -3 {
 		t.Errorf("quantized DC coefficient = %d, want -3", coef[0])
 	}
@@ -139,7 +141,7 @@ func TestQuantizeBlockExtendsEdgeSamples(t *testing.T) {
 	encoder.qtables[0] = standard.ScaleQuantTable(standard.DefaultLuminanceQuantTable, 90)
 
 	var coef [64]int32
-	encoder.quantizeBlock(coef[:], []byte{200}, 0, 0, 1, 0)
+	encoder.quantizeBlock(coef[:], []byte{200}, 1, 0, 0, 1, 0)
 	if coef[0] != 192 {
 		t.Errorf("quantized DC coefficient = %d, want 192", coef[0])
 	}

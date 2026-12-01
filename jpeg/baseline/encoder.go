@@ -3,9 +3,45 @@ package baseline
 import (
 	"bytes"
 	"math/bits"
+	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
+
+// coefsPool reuses the quantized-coefficient cache across frames; for large
+// frames it is tens of megabytes of short-lived memory.
+var coefsPool sync.Pool // stores *[]int32
+
+func acquireCoefs(n int) []int32 {
+	if pooled, ok := coefsPool.Get().(*[]int32); ok && cap(*pooled) >= n {
+		return (*pooled)[:n]
+	}
+	return make([]int32, n)
+}
+
+func releaseCoefs(coefs []int32) {
+	if coefs != nil {
+		full := coefs[:cap(coefs)]
+		coefsPool.Put(&full)
+	}
+}
+
+// planePool reuses the full-resolution and subsampled color planes.
+var planePool sync.Pool
+
+func acquireYCbCr(yLen, cLen int) *YCbCrData {
+	if pooled, ok := planePool.Get().(*YCbCrData); ok &&
+		cap(pooled.Y) >= yLen && cap(pooled.Cb) >= cLen && cap(pooled.Cr) >= cLen {
+		return &YCbCrData{Y: pooled.Y[:yLen], Cb: pooled.Cb[:cLen], Cr: pooled.Cr[:cLen]}
+	}
+	return &YCbCrData{Y: make([]byte, yLen), Cb: make([]byte, cLen), Cr: make([]byte, cLen)}
+}
+
+func releaseYCbCr(data *YCbCrData) {
+	if data != nil {
+		planePool.Put(data)
+	}
+}
 
 // Encoder represents a JPEG Baseline encoder
 type Encoder struct {
@@ -28,12 +64,28 @@ type Encoder struct {
 	ycbcr *YCbCrData
 	// freq accumulates the symbol frequencies while the blocks are quantized.
 	freq huffmanFrequencies
+	// optimizeHuffman selects image-specific Huffman tables over the standard
+	// IJG tables that the reference encoder uses.
+	optimizeHuffman bool
 }
 
 // Encode encodes pixel data to JPEG Baseline format
 // components: 1 for grayscale, 3 for RGB
 // quality: 1-100, where 100 is best quality
 func Encode(pixelData []byte, width, height, components, quality int) ([]byte, error) {
+	return EncodeWithOptions(pixelData, width, height, components, quality, Options{OptimizeHuffmanTables: true})
+}
+
+// Options controls optional baseline encoder behavior.
+type Options struct {
+	// OptimizeHuffmanTables builds image-specific Huffman tables, which shrink
+	// the stream at the cost of an extra statistics pass. The reference
+	// encoder uses the standard tables, so benchmarks align on false.
+	OptimizeHuffmanTables bool
+}
+
+// EncodeWithOptions encodes pixel data with explicit options.
+func EncodeWithOptions(pixelData []byte, width, height, components, quality int, opts Options) ([]byte, error) {
 	if width <= 0 || height <= 0 {
 		return nil, standard.ErrInvalidDimensions
 	}
@@ -51,10 +103,11 @@ func Encode(pixelData []byte, width, height, components, quality int) ([]byte, e
 	}
 
 	enc := &Encoder{
-		width:      width,
-		height:     height,
-		components: components,
-		quality:    quality,
+		width:           width,
+		height:          height,
+		components:      components,
+		quality:         quality,
+		optimizeHuffman: opts.OptimizeHuffmanTables,
 	}
 
 	// Initialize quantization tables
@@ -66,7 +119,15 @@ func Encode(pixelData []byte, width, height, components, quality int) ([]byte, e
 
 	// The Huffman tables are optimized below, so no standard table is built.
 	enc.computeCoefficients(pixelData)
-	enc.optimizeHuffmanTables()
+	defer releaseCoefs(enc.coefs)
+	defer releaseYCbCr(enc.ycbcr)
+	if enc.optimizeHuffman {
+		enc.optimizeHuffmanTables()
+	} else {
+		if err := enc.useStandardHuffmanTables(); err != nil {
+			return nil, err
+		}
+	}
 
 	var buf bytes.Buffer
 	writer := standard.NewWriter(&buf)
@@ -145,10 +206,11 @@ func (enc *Encoder) writeSOF0(writer *standard.Writer) error {
 		data[7] = 0x11 // Sampling factors: 1x1
 		data[8] = 0    // Quantization table 0
 	} else {
-		// YCbCr 4:4:4 sampling, matching fo-dicom's default SF444.
+		// YCbCr 4:2:2 sampling, matching the reference encoder's lossy color
+		// default (TJSAMP_422).
 		// Y component
 		data[6] = 1    // Component ID
-		data[7] = 0x11 // Sampling factors: 1x1
+		data[7] = 0x21 // Sampling factors: 2x1
 		data[8] = 0    // Quantization table 0
 
 		// Cb component
@@ -253,14 +315,15 @@ func (enc *Encoder) computeCoefficients(pixelData []byte) {
 	blockCount := blocksWide * blocksHigh
 
 	if enc.components == 1 {
-		enc.coefs = make([]int32, blockCount*64)
+		enc.coefs = acquireCoefs(blockCount * 64)
 		index := 0
 		var dcPred [3]int
+		dataHeight := len(pixelData) / enc.width
 		for blockY := 0; blockY < blocksHigh; blockY++ {
 			for blockX := 0; blockX < blocksWide; blockX++ {
 				block := enc.coefs[index*64 : index*64+64]
-				enc.quantizeBlock(block, pixelData, blockX, blockY, enc.width, 0)
-				countCoefficients(&enc.freq, block, 0, &dcPred[0])
+				enc.quantizeBlock(block, pixelData, dataHeight, blockX, blockY, enc.width, 0)
+				enc.countBlock(block, 0, &dcPred[0])
 				index++
 			}
 		}
@@ -268,22 +331,72 @@ func (enc *Encoder) computeCoefficients(pixelData []byte) {
 	}
 
 	enc.ycbcr = enc.rgbToYCbCr(pixelData)
-	stride := blocksWide * 8
-	planes := [3][]byte{enc.ycbcr.Y, enc.ycbcr.Cb, enc.ycbcr.Cr}
-	tables := [3]int{0, 1, 1}
-	enc.coefs = make([]int32, blockCount*3*64)
+	mcuCols := standard.DivCeil(enc.width, 16)
+	mcuRows := standard.DivCeil(enc.height, 8)
+	yStride := mcuCols * 16
+	cStride := mcuCols * 8
+	enc.coefs = acquireCoefs(mcuCols * mcuRows * 4 * 64)
 	index := 0
 	var dcPred [3]int
-	for blockY := 0; blockY < blocksHigh; blockY++ {
-		for blockX := 0; blockX < blocksWide; blockX++ {
-			for comp := 0; comp < 3; comp++ {
+	yHeight := len(enc.ycbcr.Y) / yStride
+	cHeight := len(enc.ycbcr.Cb) / cStride
+	for mcuY := 0; mcuY < mcuRows; mcuY++ {
+		for mcuX := 0; mcuX < mcuCols; mcuX++ {
+			// 4:2:2 MCU: two full-resolution luma blocks and one Cb/Cr block.
+			for sub := 0; sub < 2; sub++ {
 				block := enc.coefs[index*64 : index*64+64]
-				enc.quantizeBlock(block, planes[comp], blockX, blockY, stride, tables[comp])
-				countCoefficients(&enc.freq, block, tables[comp], &dcPred[comp])
+				enc.quantizeBlock(block, enc.ycbcr.Y, yHeight, 2*mcuX+sub, mcuY, yStride, 0)
+				enc.countBlock(block, 0, &dcPred[0])
 				index++
 			}
+			block := enc.coefs[index*64 : index*64+64]
+			enc.quantizeBlock(block, enc.ycbcr.Cb, cHeight, mcuX, mcuY, cStride, 1)
+			enc.countBlock(block, 1, &dcPred[1])
+			index++
+			block = enc.coefs[index*64 : index*64+64]
+			enc.quantizeBlock(block, enc.ycbcr.Cr, cHeight, mcuX, mcuY, cStride, 1)
+			enc.countBlock(block, 1, &dcPred[2])
+			index++
 		}
 	}
+}
+
+func (enc *Encoder) countBlock(block []int32, tableIdx int, dcPred *int) {
+	if enc.optimizeHuffman {
+		countCoefficients(&enc.freq, block, tableIdx, dcPred)
+	}
+}
+
+// useStandardHuffmanTables installs the fixed IJG baseline tables, matching the
+// reference encoder's default (it does not enable optimize_coding).
+func (enc *Encoder) useStandardHuffmanTables() error {
+	if err := enc.installStandardTable(0,
+		standard.StandardDCLuminanceBits, standard.StandardDCLuminanceValues,
+		standard.StandardACLuminanceBits, standard.StandardACLuminanceValues); err != nil {
+		return err
+	}
+	if enc.components == 3 {
+		return enc.installStandardTable(1,
+			standard.StandardDCChrominanceBits, standard.StandardDCChrominanceValues,
+			standard.StandardACChrominanceBits, standard.StandardACChrominanceValues)
+	}
+	return nil
+}
+
+func (enc *Encoder) installStandardTable(idx int, dcBits [16]int, dcValues []byte, acBits [16]int, acValues []byte) error {
+	dcTable := &standard.HuffmanTable{Bits: dcBits, Values: dcValues}
+	if err := dcTable.Build(); err != nil {
+		return err
+	}
+	acTable := &standard.HuffmanTable{Bits: acBits, Values: acValues}
+	if err := acTable.Build(); err != nil {
+		return err
+	}
+	enc.dcTables[idx] = dcTable
+	enc.acTables[idx] = acTable
+	enc.dcCodes[idx] = standard.BuildHuffmanCodes(dcTable)
+	enc.acCodes[idx] = standard.BuildHuffmanCodes(acTable)
+	return nil
 }
 
 // encodeScan encodes the scan data
@@ -291,20 +404,12 @@ func (enc *Encoder) encodeScan(writer *standard.Writer, _ []byte) error {
 	var scanBuf bytes.Buffer
 	huffEnc := standard.NewHuffmanEncoder(&scanBuf)
 
-	tables := [3]int{0, 1, 1}
 	var dcPred [3]int
-	index := 0
-	for i := 0; i < len(enc.coefs)/(64*enc.components); i++ {
-		for comp := 0; comp < enc.components; comp++ {
-			coef := enc.coefs[index*64 : index*64+64]
-			tableIdx := 0
-			if enc.components == 3 {
-				tableIdx = tables[comp]
-			}
-			if err := enc.encodeBlock(huffEnc, coef, tableIdx, &dcPred[comp]); err != nil {
-				return err
-			}
-			index++
+	for index := 0; index < len(enc.coefs)/64; index++ {
+		coef := enc.coefs[index*64 : index*64+64]
+		tableIdx, comp := enc.blockTable(index)
+		if err := enc.encodeBlock(huffEnc, coef, tableIdx, &dcPred[comp]); err != nil {
+			return err
 		}
 	}
 
@@ -320,6 +425,23 @@ func (enc *Encoder) encodeScan(writer *standard.Writer, _ []byte) error {
 	return nil
 }
 
+// blockTable returns the Huffman table and DC predictor slot for the block at
+// the given position in scan order. Color frames store each 4:2:2 MCU as
+// Y, Y, Cb, Cr so the pattern repeats every four blocks.
+func (enc *Encoder) blockTable(index int) (table, component int) {
+	if enc.components == 1 {
+		return 0, 0
+	}
+	switch index & 3 {
+	case 0, 1:
+		return 0, 0
+	case 2:
+		return 1, 1
+	default:
+		return 1, 2
+	}
+}
+
 // YCbCrData holds YCbCr image data
 type YCbCrData struct {
 	Y  []byte
@@ -327,53 +449,69 @@ type YCbCrData struct {
 	Cr []byte
 }
 
-// rgbToYCbCr converts RGB to full-resolution YCbCr for 4:4:4 sampling.
+// rgbToYCbCr converts RGB to YCbCr with 4:2:2 chroma subsampling, matching the
+// reference encoder's lossy color default. Luma stays at full resolution; each
+// chroma sample is the average of its two horizontally adjacent pixels.
 func (enc *Encoder) rgbToYCbCr(rgb []byte) *YCbCrData {
-	stride := standard.DivCeil(enc.width, 8) * 8
-	height := standard.DivCeil(enc.height, 8) * 8
+	mcuCols := standard.DivCeil(enc.width, 16)
+	mcuRows := standard.DivCeil(enc.height, 8)
+	yStride := mcuCols * 16
+	cStride := mcuCols * 8
+	height := mcuRows * 8
 
-	y := make([]byte, stride*height)
-	cb := make([]byte, stride*height)
-	cr := make([]byte, stride*height)
+	data := acquireYCbCr(yStride*height, cStride*height)
+	y, cb, cr := data.Y, data.Cb, data.Cr
+	chromaWidth := (enc.width + 1) >> 1
 
 	for row := 0; row < enc.height; row++ {
 		src := rgb[row*enc.width*3:]
-		index := row * stride
-		var lastY, lastCb, lastCr byte
-		for col := 0; col < enc.width; col++ {
-			r := int(src[col*3])
-			g := int(src[col*3+1])
-			b := int(src[col*3+2])
-
-			yy := (19595*r + 38470*g + 7471*b + 32768) >> 16
-			cbVal := (-11056*r - 21712*g + 32768*b + 8421376) >> 16
-			crVal := (32768*r - 27440*g - 5328*b + 8421376) >> 16
-
-			lastY, lastCb, lastCr = clampSample(yy), clampSample(cbVal), clampSample(crVal)
-			y[index+col] = lastY
-			cb[index+col] = lastCb
-			cr[index+col] = lastCr
+		yRow := y[row*yStride:]
+		cbRow := cb[row*cStride:]
+		crRow := cr[row*cStride:]
+		col := 0
+		for ; col+1 < enc.width; col += 2 {
+			r0, g0, b0 := int(src[col*3]), int(src[col*3+1]), int(src[col*3+2])
+			r1, g1, b1 := int(src[col*3+3]), int(src[col*3+4]), int(src[col*3+5])
+			yRow[col] = byte((19595*r0 + 38470*g0 + 7471*b0 + 32768) >> 16)
+			yRow[col+1] = byte((19595*r1 + 38470*g1 + 7471*b1 + 32768) >> 16)
+			cb0 := clampSample((-11056*r0 - 21712*g0 + 32768*b0 + 8421376) >> 16)
+			cr0 := clampSample((32768*r0 - 27440*g0 - 5328*b0 + 8421376) >> 16)
+			cb1 := clampSample((-11056*r1 - 21712*g1 + 32768*b1 + 8421376) >> 16)
+			cr1 := clampSample((32768*r1 - 27440*g1 - 5328*b1 + 8421376) >> 16)
+			half := col >> 1
+			cbRow[half] = byte((int(cb0) + int(cb1) + 1) >> 1)
+			crRow[half] = byte((int(cr0) + int(cr1) + 1) >> 1)
+		}
+		if col < enc.width {
+			r, g, b := int(src[col*3]), int(src[col*3+1]), int(src[col*3+2])
+			yRow[col] = byte((19595*r + 38470*g + 7471*b + 32768) >> 16)
+			cbRow[chromaWidth-1] = clampSample((-11056*r - 21712*g + 32768*b + 8421376) >> 16)
+			crRow[chromaWidth-1] = clampSample((32768*r - 27440*g - 5328*b + 8421376) >> 16)
 		}
 		// Replicate the right edge so the padded block has no stripes.
-		for col := enc.width; col < stride; col++ {
-			y[index+col] = lastY
-			cb[index+col] = lastCb
-			cr[index+col] = lastCr
+		lastY := yRow[enc.width-1]
+		for col := enc.width; col < yStride; col++ {
+			yRow[col] = lastY
+		}
+		lastCb, lastCr := cbRow[chromaWidth-1], crRow[chromaWidth-1]
+		for col := chromaWidth; col < cStride; col++ {
+			cbRow[col] = lastCb
+			crRow[col] = lastCr
 		}
 	}
 
 	// Replicate the bottom rows.
 	if enc.height < height {
-		lastRow := (enc.height - 1) * stride
+		lastY := (enc.height - 1) * yStride
+		lastC := (enc.height - 1) * cStride
 		for row := enc.height; row < height; row++ {
-			dst := row * stride
-			copy(y[dst:dst+stride], y[lastRow:lastRow+stride])
-			copy(cb[dst:dst+stride], cb[lastRow:lastRow+stride])
-			copy(cr[dst:dst+stride], cr[lastRow:lastRow+stride])
+			copy(y[row*yStride:], y[lastY:lastY+yStride])
+			copy(cb[row*cStride:], cb[lastC:lastC+cStride])
+			copy(cr[row*cStride:], cr[lastC:lastC+cStride])
 		}
 	}
 
-	return &YCbCrData{Y: y, Cb: cb, Cr: cr}
+	return data
 }
 
 // clampSample rounds a clamped 8-bit sample.
@@ -461,17 +599,17 @@ func (enc *Encoder) prepareQuantTable(tableIdx int) {
 	}
 }
 
-func (enc *Encoder) quantizeBlock(dst []int32, data []byte, blockX, blockY, stride, tableIdx int) {
-	// Extract the 8x8 block, clamping only at the right and bottom edges.
+func (enc *Encoder) quantizeBlock(dst []int32, data []byte, dataHeight, blockX, blockY, stride, tableIdx int) {
+	// The DCT reads a strided block in place. Only the right and bottom edges
+	// need a copied, clamped block.
 	var block [64]byte
-	dataHeight := len(data) / stride
 	startX := blockX * 8
 	startY := blockY * 8
+	src := block[:]
+	srcStride := 8
 	if startY+8 <= dataHeight && startX+8 <= stride {
-		for y := 0; y < 8; y++ {
-			row := data[(startY+y)*stride+startX:]
-			copy(block[y*8:y*8+8], row[:8])
-		}
+		src = data[startY*stride+startX:]
+		srcStride = stride
 	} else {
 		for y := 0; y < 8; y++ {
 			srcY := min(startY+y, dataHeight-1)
@@ -484,7 +622,7 @@ func (enc *Encoder) quantizeBlock(dst []int32, data []byte, blockX, blockY, stri
 
 	// IJG's integer DCT retains an eightfold scale that its quantizer removes.
 	var coef [64]int32
-	standard.DCTISlow(block[:], 8, coef[:])
+	standard.DCTISlow(src, srcStride, coef[:])
 
 	// Quantize with a reciprocal multiply; the magic number is exact for the
 	// 16-bit coefficient range the integer DCT produces.
