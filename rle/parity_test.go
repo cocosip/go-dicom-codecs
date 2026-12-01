@@ -108,6 +108,56 @@ func TestRLECodecStridedRunBoundaries(t *testing.T) {
 	})
 }
 
+// TestRLECodecOddPixelCountAndMultiFrame covers the even-length padding of an
+// odd-sized frame and the per-frame loop of the codec API.
+func TestRLECodecOddPixelCountAndMultiFrame(t *testing.T) {
+	info := &dicomcodec.FrameInfo{
+		Width: 7, Height: 5, // 35 pixels: odd frame length, padded to 36 bytes.
+		SamplesPerPixel: 1, BitDepth: pixel.BitDepth{BitsAllocated: 8, BitsStored: 8, HighBit: 7},
+		PixelRepresentation: pixel.UnsignedPixels, PlanarConfiguration: pixel.InterleavedPlanar,
+		PhotometricInterpretation: *pixel.MustParsePhotometricInterpretation(photometricMonochrome2),
+	}
+	frames := [][]byte{patternedBytes(35, 11), patternedBytes(35, 13)}
+	codec := NewRLECodec()
+
+	src := newTestPixelData(info)
+	for _, frame := range frames {
+		if err := src.AddFrame(context.Background(), frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	encoded := newTestPixelData(info)
+	if err := codec.Encode(context.Background(), src, encoded, nil); err != nil {
+		t.Fatalf("Encode() error = %v", err)
+	}
+	if encoded.FrameCount() != len(frames) {
+		t.Fatalf("encoded %d frames, want %d", encoded.FrameCount(), len(frames))
+	}
+	for i := range frames {
+		payload, err := encoded.Frame(context.Background(), i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(payload)&1 != 0 {
+			t.Fatalf("frame %d payload length %d is odd", i, len(payload))
+		}
+	}
+
+	decoded := newTestPixelData(info)
+	if err := codec.Decode(context.Background(), encoded, decoded, nil); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	for i, frame := range frames {
+		got, err := decoded.Frame(context.Background(), i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got[:len(frame)], frame) {
+			t.Fatalf("frame %d decoded pixels differ from source", i)
+		}
+	}
+}
+
 func patternedBytes(length, factor int) []byte {
 	result := make([]byte, length)
 	for i := range result {

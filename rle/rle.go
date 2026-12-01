@@ -253,7 +253,13 @@ func (e *rleEncoder) EncodeSegment(src []byte, start, stride, count int) {
 		if b == prev {
 			run++
 		} else {
-			e.emitRun(int(prev), run, false)
+			// Runs of one or two bytes are the common case for noisy data.
+			// appendLiteral inlines, so handle them without the emitRun call.
+			if run < 3 {
+				e.appendLiteral(prev, run)
+			} else {
+				e.emitRun(int(prev), run, false)
+			}
 			prev = b
 			run = 1
 		}
@@ -368,6 +374,12 @@ func (d *rleDecoder) DecodeSegment(segment int, buffer []byte, start int, sample
 	if segment < 0 || segment >= d.NumberOfSegments {
 		return fmt.Errorf("segment number %d out of range [0, %d)", segment, d.NumberOfSegments)
 	}
+	if sampleOffset == 2 {
+		return d.decodeStride2(buffer, start, d.data, d.offsets[segment], d.segmentLength(segment))
+	}
+	if sampleOffset == 3 {
+		return d.decodeStride3(buffer, start, d.data, d.offsets[segment], d.segmentLength(segment))
+	}
 	return d.decode(buffer, start, sampleOffset, d.data, d.offsets[segment], d.segmentLength(segment))
 }
 
@@ -419,21 +431,8 @@ func (d *rleDecoder) decode(buffer []byte, start int, sampleOffset int, rleData 
 				// buffer. Strided samples make the per-byte bounds check the
 				// dominant cost, so write through a bounded base pointer.
 				base := unsafe.Pointer(&buffer[pos])
-				off := 0
-				j := 0
-				if sampleOffset == 2 {
-					for ; j+1 < length; j += 2 {
-						*(*byte)(unsafe.Add(base, off)) = rleData[i]
-						*(*byte)(unsafe.Add(base, off+2)) = rleData[i+1]
-						i += 2
-						off += 4
-					}
-				}
-				for ; j < length; j++ {
-					*(*byte)(unsafe.Add(base, off)) = rleData[i]
-					i++
-					off += sampleOffset
-				}
+				storeStridedLiteral(base, sampleOffset, length, rleData, i)
+				i += length
 				pos += length * sampleOffset
 			}
 		} else if control >= -127 {
@@ -447,27 +446,12 @@ func (d *rleDecoder) decode(buffer []byte, start int, sampleOffset int, rleData 
 			b := rleData[i]
 			i++
 			if sampleOffset == 1 {
-				segment := buffer[pos : pos+length]
-				for j := range segment {
-					segment[j] = b
-				}
+				fillByte(buffer[pos:pos+length], b)
 				pos += length
 			} else {
 				// See the literal branch: the run bound above covers all writes.
 				base := unsafe.Pointer(&buffer[pos])
-				off := 0
-				j := 0
-				if sampleOffset == 2 {
-					for ; j+1 < length; j += 2 {
-						*(*byte)(unsafe.Add(base, off)) = b
-						*(*byte)(unsafe.Add(base, off+2)) = b
-						off += 4
-					}
-				}
-				for ; j < length; j++ {
-					*(*byte)(unsafe.Add(base, off)) = b
-					off += sampleOffset
-				}
+				storeStridedReplicate(base, sampleOffset, length, b)
 				pos += length * sampleOffset
 			}
 		}
@@ -476,6 +460,256 @@ func (d *rleDecoder) decode(buffer []byte, start int, sampleOffset int, rleData 
 		}
 	}
 	return nil
+}
+
+// decodeStride2 is decode specialized for the 16-bit plane layout. Every
+// sample is two bytes apart and the runs are usually short, so the strided
+// writes are unrolled here to keep the run loop free of a per-run call.
+func (d *rleDecoder) decodeStride2(buffer []byte, start int, rleData []byte, offset, count int) error {
+	if start < 0 || start >= len(buffer) {
+		return fmt.Errorf("invalid RLE output start: %d", start)
+	}
+	if offset < 0 || count < 0 || offset > len(rleData) {
+		return fmt.Errorf("invalid RLE segment bounds: offset %d, length %d", offset, count)
+	}
+	if offset+count > len(rleData) {
+		count = len(rleData) - offset
+	}
+
+	pos := start
+	end := offset + count
+	bufferLength := len(buffer)
+	for i := offset; i < end && pos < bufferLength; {
+		control := int8(rleData[i])
+		i++
+		if control >= 0 {
+			length := int(control) + 1
+			if end-i < length {
+				return fmt.Errorf("RLE literal run exceeds input buffer length")
+			}
+			if pos+(length-1)*2 >= bufferLength {
+				return fmt.Errorf("RLE literal run exceeds output buffer length")
+			}
+			base := unsafe.Pointer(&buffer[pos])
+			off := 0
+			j := 0
+			for ; j+3 < length; j += 4 {
+				*(*byte)(unsafe.Add(base, off)) = rleData[i+j]
+				*(*byte)(unsafe.Add(base, off+2)) = rleData[i+j+1]
+				*(*byte)(unsafe.Add(base, off+4)) = rleData[i+j+2]
+				*(*byte)(unsafe.Add(base, off+6)) = rleData[i+j+3]
+				off += 8
+			}
+			for ; j < length; j++ {
+				*(*byte)(unsafe.Add(base, off)) = rleData[i+j]
+				off += 2
+			}
+			i += length
+			pos += length * 2
+		} else if control >= -127 {
+			length := int(-control) + 1
+			if pos+(length-1)*2 >= bufferLength {
+				return fmt.Errorf("RLE repeat run exceeds output buffer length")
+			}
+			if i >= end {
+				return io.ErrUnexpectedEOF
+			}
+			b := rleData[i]
+			i++
+			base := unsafe.Pointer(&buffer[pos])
+			off := 0
+			j := 0
+			for ; j+3 < length; j += 4 {
+				*(*byte)(unsafe.Add(base, off)) = b
+				*(*byte)(unsafe.Add(base, off+2)) = b
+				*(*byte)(unsafe.Add(base, off+4)) = b
+				*(*byte)(unsafe.Add(base, off+6)) = b
+				off += 8
+			}
+			for ; j < length; j++ {
+				*(*byte)(unsafe.Add(base, off)) = b
+				off += 2
+			}
+			pos += length * 2
+		}
+		if i+1 >= end {
+			break
+		}
+	}
+	return nil
+}
+
+// decodeStride3 is decode specialized for the 8-bit RGB plane layout. Samples
+// of one channel are three bytes apart and the runs are usually short, so the
+// strided writes are unrolled here to keep the run loop free of a per-run call.
+func (d *rleDecoder) decodeStride3(buffer []byte, start int, rleData []byte, offset, count int) error {
+	if start < 0 || start >= len(buffer) {
+		return fmt.Errorf("invalid RLE output start: %d", start)
+	}
+	if offset < 0 || count < 0 || offset > len(rleData) {
+		return fmt.Errorf("invalid RLE segment bounds: offset %d, length %d", offset, count)
+	}
+	if offset+count > len(rleData) {
+		count = len(rleData) - offset
+	}
+
+	pos := start
+	end := offset + count
+	bufferLength := len(buffer)
+	for i := offset; i < end && pos < bufferLength; {
+		control := int8(rleData[i])
+		i++
+		if control >= 0 {
+			length := int(control) + 1
+			if end-i < length {
+				return fmt.Errorf("RLE literal run exceeds input buffer length")
+			}
+			if pos+(length-1)*3 >= bufferLength {
+				return fmt.Errorf("RLE literal run exceeds output buffer length")
+			}
+			base := unsafe.Pointer(&buffer[pos])
+			off := 0
+			j := 0
+			for ; j+5 < length; j += 6 {
+				*(*byte)(unsafe.Add(base, off)) = rleData[i+j]
+				*(*byte)(unsafe.Add(base, off+3)) = rleData[i+j+1]
+				*(*byte)(unsafe.Add(base, off+6)) = rleData[i+j+2]
+				*(*byte)(unsafe.Add(base, off+9)) = rleData[i+j+3]
+				*(*byte)(unsafe.Add(base, off+12)) = rleData[i+j+4]
+				*(*byte)(unsafe.Add(base, off+15)) = rleData[i+j+5]
+				off += 18
+			}
+			// Runs of three to five samples are common in noisy color data;
+			// write those remainders without a loop.
+			if j+2 < length {
+				*(*byte)(unsafe.Add(base, off)) = rleData[i+j]
+				*(*byte)(unsafe.Add(base, off+3)) = rleData[i+j+1]
+				*(*byte)(unsafe.Add(base, off+6)) = rleData[i+j+2]
+				off += 9
+				j += 3
+			}
+			if j+1 < length {
+				*(*byte)(unsafe.Add(base, off)) = rleData[i+j]
+				*(*byte)(unsafe.Add(base, off+3)) = rleData[i+j+1]
+				off += 6
+				j += 2
+			}
+			if j < length {
+				*(*byte)(unsafe.Add(base, off)) = rleData[i+j]
+			}
+			i += length
+			pos += length * 3
+		} else if control >= -127 {
+			length := int(-control) + 1
+			if pos+(length-1)*3 >= bufferLength {
+				return fmt.Errorf("RLE repeat run exceeds output buffer length")
+			}
+			if i >= end {
+				return io.ErrUnexpectedEOF
+			}
+			b := rleData[i]
+			i++
+			base := unsafe.Pointer(&buffer[pos])
+			off := 0
+			j := 0
+			for ; j+5 < length; j += 6 {
+				*(*byte)(unsafe.Add(base, off)) = b
+				*(*byte)(unsafe.Add(base, off+3)) = b
+				*(*byte)(unsafe.Add(base, off+6)) = b
+				*(*byte)(unsafe.Add(base, off+9)) = b
+				*(*byte)(unsafe.Add(base, off+12)) = b
+				*(*byte)(unsafe.Add(base, off+15)) = b
+				off += 18
+			}
+			if j+2 < length {
+				*(*byte)(unsafe.Add(base, off)) = b
+				*(*byte)(unsafe.Add(base, off+3)) = b
+				*(*byte)(unsafe.Add(base, off+6)) = b
+				off += 9
+				j += 3
+			}
+			if j+1 < length {
+				*(*byte)(unsafe.Add(base, off)) = b
+				*(*byte)(unsafe.Add(base, off+3)) = b
+				off += 6
+				j += 2
+			}
+			if j < length {
+				*(*byte)(unsafe.Add(base, off)) = b
+			}
+			pos += length * 3
+		}
+		if i+1 >= end {
+			break
+		}
+	}
+	return nil
+}
+
+// storeStridedLiteral writes length samples from src[i:] to the output plane
+// through base, one byte every stride bytes. The caller has bounds-checked the
+// run, so the writes need no checks.
+func storeStridedLiteral(base unsafe.Pointer, stride, length int, src []byte, i int) {
+	off := 0
+	j := 0
+	switch stride {
+	case 6:
+		for ; j+5 < length; j += 6 {
+			*(*byte)(unsafe.Add(base, off)) = src[i]
+			*(*byte)(unsafe.Add(base, off+6)) = src[i+1]
+			*(*byte)(unsafe.Add(base, off+12)) = src[i+2]
+			*(*byte)(unsafe.Add(base, off+18)) = src[i+3]
+			*(*byte)(unsafe.Add(base, off+24)) = src[i+4]
+			*(*byte)(unsafe.Add(base, off+30)) = src[i+5]
+			i += 6
+			off += 36
+		}
+	}
+	for ; j < length; j++ {
+		*(*byte)(unsafe.Add(base, off)) = src[i]
+		i++
+		off += stride
+	}
+}
+
+// storeStridedReplicate writes length copies of b to the output plane through
+// base, one byte every stride bytes. The caller has bounds-checked the run.
+func storeStridedReplicate(base unsafe.Pointer, stride, length int, b byte) {
+	off := 0
+	j := 0
+	switch stride {
+	case 6:
+		for ; j+5 < length; j += 6 {
+			*(*byte)(unsafe.Add(base, off)) = b
+			*(*byte)(unsafe.Add(base, off+6)) = b
+			*(*byte)(unsafe.Add(base, off+12)) = b
+			*(*byte)(unsafe.Add(base, off+18)) = b
+			*(*byte)(unsafe.Add(base, off+24)) = b
+			*(*byte)(unsafe.Add(base, off+30)) = b
+			off += 36
+		}
+	}
+	for ; j < length; j++ {
+		*(*byte)(unsafe.Add(base, off)) = b
+		off += stride
+	}
+}
+
+// fillByte writes b to every byte of dst. Run lengths of one or two bytes are
+// common, and an eight-byte pattern store costs less than a byte loop.
+func fillByte(dst []byte, b byte) {
+	if len(dst) == 0 {
+		return
+	}
+	base := unsafe.Pointer(&dst[0])
+	pattern := uint64(b) * 0x0101010101010101
+	j := 0
+	for ; j+8 <= len(dst); j += 8 {
+		*(*uint64)(unsafe.Add(base, j)) = pattern
+	}
+	for ; j < len(dst); j++ {
+		*(*byte)(unsafe.Add(base, j)) = b
+	}
 }
 
 // RegisterRLECodec registers the RLE Lossless codec with the global registry.
