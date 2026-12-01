@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,7 @@ import (
 	"strings"
 
 	"context"
-	_ "github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k"
 	"github.com/cocosip/go-dicom/pkg/dicom/dataset"
 	"github.com/cocosip/go-dicom/pkg/dicom/element"
 	"github.com/cocosip/go-dicom/pkg/dicom/parser"
@@ -166,7 +167,11 @@ func generateSyntaxDirections(
 	syntax.GoFromFoDicom = "decoded/go-from-fo/" + baseName + ".dcm"
 	syntax.GoFromFoFrames = framePaths("decoded/go-from-fo/"+baseName, fixture.Image.FrameCount, ".raw")
 
-	goEncoded, err := transcode(sourceDataset, sourceSyntax, targetSyntax)
+	encodeParams, err := encodeParameters(root, syntax, targetSyntax)
+	if err != nil {
+		return err
+	}
+	goEncoded, err := transcode(sourceDataset, sourceSyntax, targetSyntax, encodeParams)
 	if err != nil {
 		return fmt.Errorf("encode Go %s/%s: %w", fixture.Image.Name, syntax.Name, err)
 	}
@@ -181,7 +186,7 @@ func generateSyntaxDirections(
 	if err != nil {
 		return fmt.Errorf("prepare Go-from-Go %s/%s: %w", fixture.Image.Name, syntax.Name, err)
 	}
-	goFromGo, err := transcode(goDecodeInput, targetSyntax, transfer.ExplicitVRLittleEndian)
+	goFromGo, err := transcode(goDecodeInput, targetSyntax, transfer.ExplicitVRLittleEndian, nil)
 	if err != nil {
 		return fmt.Errorf("decode Go-from-Go %s/%s: %w", fixture.Image.Name, syntax.Name, err)
 	}
@@ -200,7 +205,7 @@ func generateSyntaxDirections(
 	if err != nil {
 		return fmt.Errorf("prepare Go-from-fo %s/%s: %w", fixture.Image.Name, syntax.Name, err)
 	}
-	goFromFo, err := transcode(foDecodeInput, foEncoded.TransferSyntax, transfer.ExplicitVRLittleEndian)
+	goFromFo, err := transcode(foDecodeInput, foEncoded.TransferSyntax, transfer.ExplicitVRLittleEndian, nil)
 	if err != nil {
 		return fmt.Errorf("decode Go-from-fo %s/%s: %w", fixture.Image.Name, syntax.Name, err)
 	}
@@ -229,20 +234,79 @@ func decodeInputDataset(encoded *dataset.Dataset) (*dataset.Dataset, error) {
 	return decodeInput, nil
 }
 
-func transcode(source *dataset.Dataset, sourceSyntax, targetSyntax *transfer.Syntax) (*dataset.Dataset, error) {
+func transcode(source *dataset.Dataset, sourceSyntax, targetSyntax *transfer.Syntax, params codec.Parameters) (*dataset.Dataset, error) {
 	manager, err := dicomtranscode.NewManager(codec.GlobalRegistry())
 	if err != nil {
 		return nil, err
 	}
+	options := []dicomtranscode.Option{dicomtranscode.WithStrictDICOMVR(false)}
+	if params != nil {
+		options = append(options, dicomtranscode.WithOutputParameters(params))
+	}
 	transcoder, err := manager.NewTranscoder(
 		sourceSyntax,
 		targetSyntax,
-		dicomtranscode.WithStrictDICOMVR(false),
+		options...,
 	)
 	if err != nil {
 		return nil, err
 	}
 	return transcoder.Transcode(context.Background(), source)
+}
+
+// encodeParameters returns the registered codec's default parameters with the
+// COM comment of the frozen fo-dicom codestream, so the Go codestream stays
+// byte-identical to the reference bundle.
+func encodeParameters(root string, syntax *bundleSyntax, targetSyntax *transfer.Syntax) (codec.Parameters, error) {
+	registered, ok := codec.GlobalRegistry().Lookup(targetSyntax)
+	if !ok {
+		return nil, fmt.Errorf("no codec registered for %s", targetSyntax.UID().UID())
+	}
+	params := registered.DefaultParameters()
+	comment, err := referenceCodestreamComment(root, syntax)
+	if err != nil {
+		return nil, err
+	}
+	if comment != "" {
+		if htj2kParams, ok := params.(*htj2k.Parameters); ok {
+			htj2kParams.Comment = comment
+		}
+	}
+	return params, nil
+}
+
+func referenceCodestreamComment(root string, syntax *bundleSyntax) (string, error) {
+	if len(syntax.EncodedFrames) == 0 {
+		return "", nil
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(syntax.EncodedFrames[0])))
+	if err != nil {
+		return "", fmt.Errorf("read reference codestream %q: %w", syntax.EncodedFrames[0], err)
+	}
+	return codestreamComment(data), nil
+}
+
+// codestreamComment returns the COM text of a codestream's main header, or an
+// empty string when the stream carries no comment.
+func codestreamComment(data []byte) string {
+	if len(data) < 2 || binary.BigEndian.Uint16(data) != 0xFF4F {
+		return ""
+	}
+	for pos := 2; pos+4 <= len(data); {
+		marker := binary.BigEndian.Uint16(data[pos:])
+		if marker == 0xFF90 {
+			break
+		}
+		length := int(binary.BigEndian.Uint16(data[pos+2:]))
+		if length < 2 || pos+2+length > len(data) {
+			return ""
+		}
+		if marker == 0xFF64 && length >= 4 {
+			return string(data[pos+6 : pos+2+length])
+		}
+		pos += 2 + length
+	}
+	return ""
 }
 
 func transferSyntax(uid string) (*transfer.Syntax, error) {
