@@ -18,9 +18,10 @@ const (
 	ijgFix3072711026 = 25172
 )
 
-// DCTISlow performs the IJG integer forward DCT. Its coefficients retain the
-// factor-of-eight scale expected by libjpeg's integer quantizer.
-func DCTISlow(input []byte, stride int, coef []int32) {
+// dctISlowScalar performs the IJG integer forward DCT. Its coefficients retain
+// the factor-of-eight scale expected by libjpeg's integer quantizer. DCTISlow
+// dispatches to the AVX2 kernel when available and falls back to this function.
+func dctISlowScalar(input []byte, stride int, coef []int32) {
 	var data [64]int32
 	for y := 0; y < 8; y++ {
 		for x := 0; x < 8; x++ {

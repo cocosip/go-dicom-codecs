@@ -1,0 +1,165 @@
+//go:build amd64 && !purego
+
+#include "textflag.h"
+
+// IJG integer DCT constants, broadcast across the eight int32 lanes.
+
+DATA ·dctC4433+0(SB)/4, $0x1151
+DATA ·dctC4433+4(SB)/4, $0x1151
+DATA ·dctC4433+8(SB)/4, $0x1151
+DATA ·dctC4433+12(SB)/4, $0x1151
+DATA ·dctC4433+16(SB)/4, $0x1151
+DATA ·dctC4433+20(SB)/4, $0x1151
+DATA ·dctC4433+24(SB)/4, $0x1151
+DATA ·dctC4433+28(SB)/4, $0x1151
+GLOBL ·dctC4433(SB), RODATA|NOPTR, $32
+
+DATA ·dctC6270+0(SB)/4, $0x187e
+DATA ·dctC6270+4(SB)/4, $0x187e
+DATA ·dctC6270+8(SB)/4, $0x187e
+DATA ·dctC6270+12(SB)/4, $0x187e
+DATA ·dctC6270+16(SB)/4, $0x187e
+DATA ·dctC6270+20(SB)/4, $0x187e
+DATA ·dctC6270+24(SB)/4, $0x187e
+DATA ·dctC6270+28(SB)/4, $0x187e
+GLOBL ·dctC6270(SB), RODATA|NOPTR, $32
+
+DATA ·dctC15137+0(SB)/4, $0x3b21
+DATA ·dctC15137+4(SB)/4, $0x3b21
+DATA ·dctC15137+8(SB)/4, $0x3b21
+DATA ·dctC15137+12(SB)/4, $0x3b21
+DATA ·dctC15137+16(SB)/4, $0x3b21
+DATA ·dctC15137+20(SB)/4, $0x3b21
+DATA ·dctC15137+24(SB)/4, $0x3b21
+DATA ·dctC15137+28(SB)/4, $0x3b21
+GLOBL ·dctC15137(SB), RODATA|NOPTR, $32
+
+DATA ·dctC9633+0(SB)/4, $0x25a1
+DATA ·dctC9633+4(SB)/4, $0x25a1
+DATA ·dctC9633+8(SB)/4, $0x25a1
+DATA ·dctC9633+12(SB)/4, $0x25a1
+DATA ·dctC9633+16(SB)/4, $0x25a1
+DATA ·dctC9633+20(SB)/4, $0x25a1
+DATA ·dctC9633+24(SB)/4, $0x25a1
+DATA ·dctC9633+28(SB)/4, $0x25a1
+GLOBL ·dctC9633(SB), RODATA|NOPTR, $32
+
+DATA ·dctC2446+0(SB)/4, $0x98e
+DATA ·dctC2446+4(SB)/4, $0x98e
+DATA ·dctC2446+8(SB)/4, $0x98e
+DATA ·dctC2446+12(SB)/4, $0x98e
+DATA ·dctC2446+16(SB)/4, $0x98e
+DATA ·dctC2446+20(SB)/4, $0x98e
+DATA ·dctC2446+24(SB)/4, $0x98e
+DATA ·dctC2446+28(SB)/4, $0x98e
+GLOBL ·dctC2446(SB), RODATA|NOPTR, $32
+
+DATA ·dctC16819+0(SB)/4, $0x41b3
+DATA ·dctC16819+4(SB)/4, $0x41b3
+DATA ·dctC16819+8(SB)/4, $0x41b3
+DATA ·dctC16819+12(SB)/4, $0x41b3
+DATA ·dctC16819+16(SB)/4, $0x41b3
+DATA ·dctC16819+20(SB)/4, $0x41b3
+DATA ·dctC16819+24(SB)/4, $0x41b3
+DATA ·dctC16819+28(SB)/4, $0x41b3
+GLOBL ·dctC16819(SB), RODATA|NOPTR, $32
+
+DATA ·dctC25172+0(SB)/4, $0x6254
+DATA ·dctC25172+4(SB)/4, $0x6254
+DATA ·dctC25172+8(SB)/4, $0x6254
+DATA ·dctC25172+12(SB)/4, $0x6254
+DATA ·dctC25172+16(SB)/4, $0x6254
+DATA ·dctC25172+20(SB)/4, $0x6254
+DATA ·dctC25172+24(SB)/4, $0x6254
+DATA ·dctC25172+28(SB)/4, $0x6254
+GLOBL ·dctC25172(SB), RODATA|NOPTR, $32
+
+DATA ·dctC12299+0(SB)/4, $0x300b
+DATA ·dctC12299+4(SB)/4, $0x300b
+DATA ·dctC12299+8(SB)/4, $0x300b
+DATA ·dctC12299+12(SB)/4, $0x300b
+DATA ·dctC12299+16(SB)/4, $0x300b
+DATA ·dctC12299+20(SB)/4, $0x300b
+DATA ·dctC12299+24(SB)/4, $0x300b
+DATA ·dctC12299+28(SB)/4, $0x300b
+GLOBL ·dctC12299(SB), RODATA|NOPTR, $32
+
+DATA ·dctCm7373+0(SB)/4, $0xffffe333
+DATA ·dctCm7373+4(SB)/4, $0xffffe333
+DATA ·dctCm7373+8(SB)/4, $0xffffe333
+DATA ·dctCm7373+12(SB)/4, $0xffffe333
+DATA ·dctCm7373+16(SB)/4, $0xffffe333
+DATA ·dctCm7373+20(SB)/4, $0xffffe333
+DATA ·dctCm7373+24(SB)/4, $0xffffe333
+DATA ·dctCm7373+28(SB)/4, $0xffffe333
+GLOBL ·dctCm7373(SB), RODATA|NOPTR, $32
+
+DATA ·dctCm20995+0(SB)/4, $0xffffadfd
+DATA ·dctCm20995+4(SB)/4, $0xffffadfd
+DATA ·dctCm20995+8(SB)/4, $0xffffadfd
+DATA ·dctCm20995+12(SB)/4, $0xffffadfd
+DATA ·dctCm20995+16(SB)/4, $0xffffadfd
+DATA ·dctCm20995+20(SB)/4, $0xffffadfd
+DATA ·dctCm20995+24(SB)/4, $0xffffadfd
+DATA ·dctCm20995+28(SB)/4, $0xffffadfd
+GLOBL ·dctCm20995(SB), RODATA|NOPTR, $32
+
+DATA ·dctCm16069+0(SB)/4, $0xffffc13b
+DATA ·dctCm16069+4(SB)/4, $0xffffc13b
+DATA ·dctCm16069+8(SB)/4, $0xffffc13b
+DATA ·dctCm16069+12(SB)/4, $0xffffc13b
+DATA ·dctCm16069+16(SB)/4, $0xffffc13b
+DATA ·dctCm16069+20(SB)/4, $0xffffc13b
+DATA ·dctCm16069+24(SB)/4, $0xffffc13b
+DATA ·dctCm16069+28(SB)/4, $0xffffc13b
+GLOBL ·dctCm16069(SB), RODATA|NOPTR, $32
+
+DATA ·dctCm3196+0(SB)/4, $0xfffff384
+DATA ·dctCm3196+4(SB)/4, $0xfffff384
+DATA ·dctCm3196+8(SB)/4, $0xfffff384
+DATA ·dctCm3196+12(SB)/4, $0xfffff384
+DATA ·dctCm3196+16(SB)/4, $0xfffff384
+DATA ·dctCm3196+20(SB)/4, $0xfffff384
+DATA ·dctCm3196+24(SB)/4, $0xfffff384
+DATA ·dctCm3196+28(SB)/4, $0xfffff384
+GLOBL ·dctCm3196(SB), RODATA|NOPTR, $32
+
+DATA ·dctC128+0(SB)/4, $0x80
+DATA ·dctC128+4(SB)/4, $0x80
+DATA ·dctC128+8(SB)/4, $0x80
+DATA ·dctC128+12(SB)/4, $0x80
+DATA ·dctC128+16(SB)/4, $0x80
+DATA ·dctC128+20(SB)/4, $0x80
+DATA ·dctC128+24(SB)/4, $0x80
+DATA ·dctC128+28(SB)/4, $0x80
+GLOBL ·dctC128(SB), RODATA|NOPTR, $32
+
+DATA ·dctCDscale0+0(SB)/4, $0x2
+DATA ·dctCDscale0+4(SB)/4, $0x2
+DATA ·dctCDscale0+8(SB)/4, $0x2
+DATA ·dctCDscale0+12(SB)/4, $0x2
+DATA ·dctCDscale0+16(SB)/4, $0x2
+DATA ·dctCDscale0+20(SB)/4, $0x2
+DATA ·dctCDscale0+24(SB)/4, $0x2
+DATA ·dctCDscale0+28(SB)/4, $0x2
+GLOBL ·dctCDscale0(SB), RODATA|NOPTR, $32
+
+DATA ·dctCDscale1+0(SB)/4, $0x400
+DATA ·dctCDscale1+4(SB)/4, $0x400
+DATA ·dctCDscale1+8(SB)/4, $0x400
+DATA ·dctCDscale1+12(SB)/4, $0x400
+DATA ·dctCDscale1+16(SB)/4, $0x400
+DATA ·dctCDscale1+20(SB)/4, $0x400
+DATA ·dctCDscale1+24(SB)/4, $0x400
+DATA ·dctCDscale1+28(SB)/4, $0x400
+GLOBL ·dctCDscale1(SB), RODATA|NOPTR, $32
+
+DATA ·dctCDscale2+0(SB)/4, $0x4000
+DATA ·dctCDscale2+4(SB)/4, $0x4000
+DATA ·dctCDscale2+8(SB)/4, $0x4000
+DATA ·dctCDscale2+12(SB)/4, $0x4000
+DATA ·dctCDscale2+16(SB)/4, $0x4000
+DATA ·dctCDscale2+20(SB)/4, $0x4000
+DATA ·dctCDscale2+24(SB)/4, $0x4000
+DATA ·dctCDscale2+28(SB)/4, $0x4000
+GLOBL ·dctCDscale2(SB), RODATA|NOPTR, $32

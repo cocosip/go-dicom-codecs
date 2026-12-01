@@ -1,0 +1,262 @@
+//go:build amd64 && !purego
+
+#include "textflag.h"
+
+// func dctAVX2(input *[64]byte, stride int, coef *[64]int32)
+//
+// Eight lanes of int32, one lane per row/column, following the IJG integer DCT
+// (jfdctint) exactly: row pass on transposed input, transpose, column pass,
+// store in natural row order. All arithmetic is int32 like the scalar code.
+TEXT ·dctAVX2(SB), NOSPLIT|NOFRAME, $0-24
+	MOVQ input+0(FP), SI
+	MOVQ stride+8(FP), DX
+	MOVQ coef+16(FP), DI
+
+	// Load 8 rows of 8 bytes, zero-extend to int32, subtract 128.
+	VPMOVZXBD 0(SI), Y0
+	ADDQ DX, SI
+	VPMOVZXBD 0(SI), Y1
+	ADDQ DX, SI
+	VPMOVZXBD 0(SI), Y2
+	ADDQ DX, SI
+	VPMOVZXBD 0(SI), Y3
+	ADDQ DX, SI
+	VPMOVZXBD 0(SI), Y4
+	ADDQ DX, SI
+	VPMOVZXBD 0(SI), Y5
+	ADDQ DX, SI
+	VPMOVZXBD 0(SI), Y6
+	ADDQ DX, SI
+	VPMOVZXBD 0(SI), Y7
+	VPSUBD ·dctC128(SB), Y0, Y0
+	VPSUBD ·dctC128(SB), Y1, Y1
+	VPSUBD ·dctC128(SB), Y2, Y2
+	VPSUBD ·dctC128(SB), Y3, Y3
+	VPSUBD ·dctC128(SB), Y4, Y4
+	VPSUBD ·dctC128(SB), Y5, Y5
+	VPSUBD ·dctC128(SB), Y6, Y6
+	VPSUBD ·dctC128(SB), Y7, Y7
+	// Transpose: vector index becomes the column, lane becomes the row.
+	VUNPCKLPS Y1, Y0, Y8
+	VUNPCKHPS Y1, Y0, Y9
+	VUNPCKLPS Y3, Y2, Y10
+	VUNPCKHPS Y3, Y2, Y11
+	VUNPCKLPS Y5, Y4, Y12
+	VUNPCKHPS Y5, Y4, Y13
+	VUNPCKLPS Y7, Y6, Y14
+	VUNPCKHPS Y7, Y6, Y15
+	VSHUFPS $0x44, Y10, Y8, Y0
+	VSHUFPS $0xEE, Y10, Y8, Y1
+	VSHUFPS $0x44, Y11, Y9, Y2
+	VSHUFPS $0xEE, Y11, Y9, Y3
+	VSHUFPS $0x44, Y14, Y12, Y4
+	VSHUFPS $0xEE, Y14, Y12, Y5
+	VSHUFPS $0x44, Y15, Y13, Y6
+	VSHUFPS $0xEE, Y15, Y13, Y7
+	VPERM2F128 $0x20, Y4, Y0, Y8
+	VPERM2F128 $0x20, Y5, Y1, Y9
+	VPERM2F128 $0x20, Y6, Y2, Y10
+	VPERM2F128 $0x20, Y7, Y3, Y11
+	VPERM2F128 $0x31, Y4, Y0, Y12
+	VPERM2F128 $0x31, Y5, Y1, Y13
+	VPERM2F128 $0x31, Y6, Y2, Y14
+	VPERM2F128 $0x31, Y7, Y3, Y15
+	VMOVDQA Y8, Y0
+	VMOVDQA Y9, Y1
+	VMOVDQA Y10, Y2
+	VMOVDQA Y11, Y3
+	VMOVDQA Y12, Y4
+	VMOVDQA Y13, Y5
+	VMOVDQA Y14, Y6
+	VMOVDQA Y15, Y7
+
+	// Pass 1: rows. Descale shift 11, DC/even terms scaled by 2**PASS1_BITS.
+	VPADDD Y7, Y0, Y8      // tmp0
+	VPSUBD Y7, Y0, Y9      // tmp7
+	VPADDD Y6, Y1, Y10     // tmp1
+	VPSUBD Y6, Y1, Y11     // tmp6
+	VPADDD Y5, Y2, Y12     // tmp2
+	VPSUBD Y5, Y2, Y13     // tmp5
+	VPADDD Y4, Y3, Y14     // tmp3
+	VPSUBD Y4, Y3, Y15     // tmp4
+	VPADDD Y14, Y8, Y0     // tmp10
+	VPSUBD Y14, Y8, Y1     // tmp13
+	VPADDD Y12, Y10, Y2    // tmp11
+	VPSUBD Y12, Y10, Y3    // tmp12
+	VPADDD Y2, Y0, Y4
+	VPSUBD Y2, Y0, Y5
+	VPSLLD $2, Y4, Y4      // out0
+	VPSLLD $2, Y5, Y5      // out4
+	VPADDD Y1, Y3, Y6
+	VPMULLD ·dctC4433(SB), Y6, Y6 // z1 = (tmp12+tmp13)*4433
+	VPMULLD ·dctC6270(SB), Y1, Y7
+	VPADDD Y7, Y6, Y7
+	VPADDD ·dctCDscale1(SB), Y7, Y7
+	VPSRAD $11, Y7, Y7     // out2
+	VPMULLD ·dctC15137(SB), Y3, Y3
+	VPSUBD Y3, Y6, Y3
+	VPADDD ·dctCDscale1(SB), Y3, Y3
+	VPSRAD $11, Y3, Y3     // out6
+
+	VPADDD Y9, Y15, Y8     // z1 = tmp4+tmp7
+	VPADDD Y11, Y13, Y10   // z2 = tmp5+tmp6
+	VPADDD Y11, Y15, Y12   // z3 = tmp4+tmp6
+	VPADDD Y9, Y13, Y14    // z4 = tmp5+tmp7
+	VPADDD Y14, Y12, Y0
+	VPMULLD ·dctC9633(SB), Y0, Y0 // z5
+	VPMULLD ·dctC2446(SB), Y15, Y15
+	VPMULLD ·dctC16819(SB), Y13, Y13
+	VPMULLD ·dctC25172(SB), Y11, Y11
+	VPMULLD ·dctC12299(SB), Y9, Y9
+	VPMULLD ·dctCm7373(SB), Y8, Y8
+	VPMULLD ·dctCm20995(SB), Y10, Y10
+	VPMULLD ·dctCm16069(SB), Y12, Y12
+	VPMULLD ·dctCm3196(SB), Y14, Y14
+	VPADDD Y0, Y12, Y12    // z3 += z5
+	VPADDD Y0, Y14, Y14    // z4 += z5
+	VPADDD Y8, Y15, Y15
+	VPADDD Y12, Y15, Y15
+	VPADDD ·dctCDscale1(SB), Y15, Y15
+	VPSRAD $11, Y15, Y15   // out7
+	VPADDD Y10, Y13, Y13
+	VPADDD Y14, Y13, Y13
+	VPADDD ·dctCDscale1(SB), Y13, Y13
+	VPSRAD $11, Y13, Y13   // out5
+	VPADDD Y10, Y11, Y11
+	VPADDD Y12, Y11, Y11
+	VPADDD ·dctCDscale1(SB), Y11, Y11
+	VPSRAD $11, Y11, Y11   // out3
+	VPADDD Y8, Y9, Y9
+	VPADDD Y14, Y9, Y9
+	VPADDD ·dctCDscale1(SB), Y9, Y9
+	VPSRAD $11, Y9, Y9     // out1
+
+	// Rearrange to Y0..Y7 in output order.
+	VMOVDQA Y3, Y8
+	VMOVDQA Y4, Y0
+	VMOVDQA Y9, Y1
+	VMOVDQA Y7, Y2
+	VMOVDQA Y11, Y3
+	VMOVDQA Y5, Y4
+	VMOVDQA Y13, Y5
+	VMOVDQA Y8, Y6
+	VMOVDQA Y15, Y7
+
+	// Transpose: vector index becomes the row for the column pass.
+	VUNPCKLPS Y1, Y0, Y8
+	VUNPCKHPS Y1, Y0, Y9
+	VUNPCKLPS Y3, Y2, Y10
+	VUNPCKHPS Y3, Y2, Y11
+	VUNPCKLPS Y5, Y4, Y12
+	VUNPCKHPS Y5, Y4, Y13
+	VUNPCKLPS Y7, Y6, Y14
+	VUNPCKHPS Y7, Y6, Y15
+	VSHUFPS $0x44, Y10, Y8, Y0
+	VSHUFPS $0xEE, Y10, Y8, Y1
+	VSHUFPS $0x44, Y11, Y9, Y2
+	VSHUFPS $0xEE, Y11, Y9, Y3
+	VSHUFPS $0x44, Y14, Y12, Y4
+	VSHUFPS $0xEE, Y14, Y12, Y5
+	VSHUFPS $0x44, Y15, Y13, Y6
+	VSHUFPS $0xEE, Y15, Y13, Y7
+	VPERM2F128 $0x20, Y4, Y0, Y8
+	VPERM2F128 $0x20, Y5, Y1, Y9
+	VPERM2F128 $0x20, Y6, Y2, Y10
+	VPERM2F128 $0x20, Y7, Y3, Y11
+	VPERM2F128 $0x31, Y4, Y0, Y12
+	VPERM2F128 $0x31, Y5, Y1, Y13
+	VPERM2F128 $0x31, Y6, Y2, Y14
+	VPERM2F128 $0x31, Y7, Y3, Y15
+	VMOVDQA Y8, Y0
+	VMOVDQA Y9, Y1
+	VMOVDQA Y10, Y2
+	VMOVDQA Y11, Y3
+	VMOVDQA Y12, Y4
+	VMOVDQA Y13, Y5
+	VMOVDQA Y14, Y6
+	VMOVDQA Y15, Y7
+
+	// Pass 2: columns. Descale shift 15.
+	VPADDD Y7, Y0, Y8      // tmp0
+	VPSUBD Y7, Y0, Y9      // tmp7
+	VPADDD Y6, Y1, Y10     // tmp1
+	VPSUBD Y6, Y1, Y11     // tmp6
+	VPADDD Y5, Y2, Y12     // tmp2
+	VPSUBD Y5, Y2, Y13     // tmp5
+	VPADDD Y4, Y3, Y14     // tmp3
+	VPSUBD Y4, Y3, Y15     // tmp4
+	VPADDD Y14, Y8, Y0     // tmp10
+	VPSUBD Y14, Y8, Y1     // tmp13
+	VPADDD Y12, Y10, Y2    // tmp11
+	VPSUBD Y12, Y10, Y3    // tmp12
+	VPADDD Y2, Y0, Y4
+	VPSUBD Y2, Y0, Y5
+	VPADDD ·dctCDscale0(SB), Y4, Y4
+	VPSRAD $2, Y4, Y4      // coef0
+	VPADDD ·dctCDscale0(SB), Y5, Y5
+	VPSRAD $2, Y5, Y5      // coef4
+	VPADDD Y1, Y3, Y6
+	VPMULLD ·dctC4433(SB), Y6, Y6 // z1
+	VPMULLD ·dctC6270(SB), Y1, Y7
+	VPADDD Y7, Y6, Y7
+	VPADDD ·dctCDscale2(SB), Y7, Y7
+	VPSRAD $15, Y7, Y7     // coef2
+	VPMULLD ·dctC15137(SB), Y3, Y3
+	VPSUBD Y3, Y6, Y3
+	VPADDD ·dctCDscale2(SB), Y3, Y3
+	VPSRAD $15, Y3, Y3     // coef6
+
+	VPADDD Y9, Y15, Y8     // z1
+	VPADDD Y11, Y13, Y10   // z2
+	VPADDD Y11, Y15, Y12   // z3
+	VPADDD Y9, Y13, Y14    // z4
+	VPADDD Y14, Y12, Y0
+	VPMULLD ·dctC9633(SB), Y0, Y0 // z5
+	VPMULLD ·dctC2446(SB), Y15, Y15
+	VPMULLD ·dctC16819(SB), Y13, Y13
+	VPMULLD ·dctC25172(SB), Y11, Y11
+	VPMULLD ·dctC12299(SB), Y9, Y9
+	VPMULLD ·dctCm7373(SB), Y8, Y8
+	VPMULLD ·dctCm20995(SB), Y10, Y10
+	VPMULLD ·dctCm16069(SB), Y12, Y12
+	VPMULLD ·dctCm3196(SB), Y14, Y14
+	VPADDD Y0, Y12, Y12    // z3 += z5
+	VPADDD Y0, Y14, Y14    // z4 += z5
+	VPADDD Y8, Y15, Y15
+	VPADDD Y12, Y15, Y15
+	VPADDD ·dctCDscale2(SB), Y15, Y15
+	VPSRAD $15, Y15, Y15   // coef7
+	VPADDD Y10, Y13, Y13
+	VPADDD Y14, Y13, Y13
+	VPADDD ·dctCDscale2(SB), Y13, Y13
+	VPSRAD $15, Y13, Y13   // coef5
+	VPADDD Y10, Y11, Y11
+	VPADDD Y12, Y11, Y11
+	VPADDD ·dctCDscale2(SB), Y11, Y11
+	VPSRAD $15, Y11, Y11   // coef3
+	VPADDD Y8, Y9, Y9
+	VPADDD Y14, Y9, Y9
+	VPADDD ·dctCDscale2(SB), Y9, Y9
+	VPSRAD $15, Y9, Y9     // coef1
+
+	// Rearrange into natural row order.
+	VMOVDQA Y3, Y8
+	VMOVDQA Y4, Y0
+	VMOVDQA Y9, Y1
+	VMOVDQA Y7, Y2
+	VMOVDQA Y11, Y3
+	VMOVDQA Y5, Y4
+	VMOVDQA Y13, Y5
+	VMOVDQA Y8, Y6
+	VMOVDQA Y15, Y7
+
+	VMOVDQU Y0, 0(DI)
+	VMOVDQU Y1, 32(DI)
+	VMOVDQU Y2, 64(DI)
+	VMOVDQU Y3, 96(DI)
+	VMOVDQU Y4, 128(DI)
+	VMOVDQU Y5, 160(DI)
+	VMOVDQU Y6, 192(DI)
+	VMOVDQU Y7, 224(DI)
+	VZEROUPPER
+	RET
