@@ -13,6 +13,23 @@ func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int
 
 	k := 1
 	for k < 64 {
+		if acTable.acLookup != nil && d.nBits < 16 && !d.refillFast() {
+			d.refill(16)
+		}
+		if acTable.acLookup != nil && d.nBits >= 12 {
+			entry := acTable.acLookup[(d.bits>>uint(d.nBits-12))&0xFFF]
+			if entry != 0 {
+				d.nBits -= int(entry & 0xFF)
+				k += int((entry >> 8) & 0xF)
+				if k >= 64 {
+					return 0, ErrInvalidData
+				}
+				index := ZigZag[k]
+				coef[index] = int32(int16(uint16(entry>>16))) * qt[index]
+				k++
+				continue
+			}
+		}
 		run, size, value, err := d.decodeACRunSize(acTable)
 		if err != nil {
 			return 0, err

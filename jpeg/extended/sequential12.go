@@ -554,6 +554,7 @@ func (d *sequential12Decoder) parseDHT(reader *standard.Reader) error {
 		if classAndID>>4 == 0 {
 			d.dcTable = table
 		} else {
+			table.BuildACLookup()
 			d.acTable = table
 		}
 	}

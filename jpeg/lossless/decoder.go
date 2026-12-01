@@ -203,10 +203,6 @@ func (d *Decoder) parseSOS(reader *standard.Reader) error {
 
 // decodeScan decodes the scan data straight into interleaved pixel bytes.
 func (d *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
-	// A private copy keeps the decoder off the large file buffer.
-	scan := append([]byte(nil), reader.ReadEntropySegment()...)
-	huffDec := standard.NewHuffmanDecoder(scan)
-
 	var tables [3]*standard.HuffmanTable
 	for i := 0; i < d.components; i++ {
 		tables[i] = d.dcTables[d.dcTableSelectors[i]]
@@ -214,14 +210,20 @@ func (d *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
 			return nil, fmt.Errorf("huffman table %d not defined", d.dcTableSelectors[i])
 		}
 	}
+	return DecodeScan(reader, d.width, d.height, d.components, d.precision, d.predictor, tables)
+}
 
-	bytesPerSample := (d.precision + 7) / 8
-	width := d.width
-	comps := d.components
-	modulus := 1 << uint(d.precision)
+// DecodeScan reconstructs one lossless scan into interleaved pixel bytes.
+func DecodeScan(reader *standard.Reader, width, height, components, precision, predictor int, tables [3]*standard.HuffmanTable) ([]byte, error) {
+	// A private copy keeps the decoder off the large file buffer.
+	scan := append([]byte(nil), reader.ReadEntropySegment()...)
+	huffDec := standard.NewHuffmanDecoder(scan)
+
+	comps := components
+	bytesPerSample := (precision + 7) / 8
+	modulus := 1 << uint(precision)
 	defaultVal := modulus >> 1
-	predictor := d.predictor
-	pixelData := make([]byte, width*d.height*comps*bytesPerSample)
+	pixelData := make([]byte, width*height*comps*bytesPerSample)
 
 	// Only the current and previous sample rows are needed for prediction.
 	// Samples of all components are kept in one flat row buffer.
@@ -232,61 +234,91 @@ func (d *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
 		prev[i] = int32(defaultVal)
 	}
 
-	rowStride := width * comps * bytesPerSample
-	for row := 0; row < d.height; row++ {
-		out := pixelData[row*rowStride : row*rowStride+rowStride]
+	rowSamples := width * comps
+	rowStride := rowSamples * bytesPerSample
+	// One row of differences stays in cache between the two passes.
+	diffs := make([]int32, rowSamples)
+	lossless := standard.NewLosslessDecoder(huffDec, tables, comps)
+	for row := 0; row < height; row++ {
+		if err := lossless.Decode(diffs); err != nil {
+			return nil, err
+		}
+		reconstructRow(pixelData[row*rowStride:row*rowStride+rowStride], diffs,
+			prev, cur, comps, predictor, modulus, defaultVal, bytesPerSample)
+		prev, cur = cur, prev
+	}
 
-		// The first sample of a row reads its left neighbour from above.
-		for comp := 0; comp < comps; comp++ {
-			diff, err := huffDec.DecodeLossless(tables[comp])
-			if err != nil {
-				return nil, err
-			}
-			above := int(prev[comp])
-			left := defaultVal
-			if predictor == 1 {
-				left = above
-			}
-			sample := Predictor(predictor, left, above, defaultVal) + diff
+	return pixelData, nil
+}
+
+// reconstructRow applies the predictor to one row of differences.
+func reconstructRow(out []byte, diffs []int32, prev, cur []int32, comps, predictor, modulus, defaultVal, bytesPerSample int) {
+	rowSamples := len(diffs)
+	switch {
+	case predictor == 1 && bytesPerSample == 1:
+		// Predictor 1 (Ra) is the common case: every sample but the first of a
+		// row predicts from its left neighbour.
+		for index := 0; index < comps; index++ {
+			sample := int(prev[index]) + int(diffs[index])
 			if sample < 0 {
 				sample += modulus
 			} else if sample >= modulus {
 				sample -= modulus
 			}
-			cur[comp] = int32(sample)
-			if bytesPerSample == 1 {
-				out[comp] = byte(sample)
+			cur[index] = int32(sample)
+			out[index] = byte(sample)
+		}
+		for index := comps; index < rowSamples; index++ {
+			sample := int(cur[index-comps]) + int(diffs[index])
+			if sample < 0 {
+				sample += modulus
+			} else if sample >= modulus {
+				sample -= modulus
+			}
+			cur[index] = int32(sample)
+			out[index] = byte(sample)
+		}
+	case predictor == 1:
+		for index := 0; index < rowSamples; index++ {
+			predicted := int(prev[index])
+			if index >= comps {
+				predicted = int(cur[index-comps])
+			}
+			sample := predicted + int(diffs[index])
+			if sample < 0 {
+				sample += modulus
+			} else if sample >= modulus {
+				sample -= modulus
+			}
+			cur[index] = int32(sample)
+			out[index*2] = byte(sample)
+			out[index*2+1] = byte(sample >> 8)
+		}
+	default:
+		for index := 0; index < rowSamples; index++ {
+			above := int(prev[index])
+			var left, aboveLeft int
+			if index < comps {
+				// The first sample of a row reads its left neighbour from above.
+				left = defaultVal
+				aboveLeft = defaultVal
 			} else {
-				out[comp*2] = byte(sample)
-				out[comp*2+1] = byte(sample >> 8)
+				left = int(cur[index-comps])
+				aboveLeft = int(prev[index-comps])
+			}
+			sample := Predictor(predictor, left, above, aboveLeft) + int(diffs[index])
+			if sample < 0 {
+				sample += modulus
+			} else if sample >= modulus {
+				sample -= modulus
+			}
+			cur[index] = int32(sample)
+			if bytesPerSample == 1 {
+				out[index] = byte(sample)
+			} else {
+				out[index*2] = byte(sample)
+				out[index*2+1] = byte(sample >> 8)
 			}
 		}
-
-		for col := 1; col < width; col++ {
-			base := col * comps
-			for comp := 0; comp < comps; comp++ {
-				diff, err := huffDec.DecodeLossless(tables[comp])
-				if err != nil {
-					return nil, err
-				}
-				id := base + comp
-				sample := Predictor(predictor, int(cur[id-comps]), int(prev[id]), int(prev[id-comps])) + diff
-				if sample < 0 {
-					sample += modulus
-				} else if sample >= modulus {
-					sample -= modulus
-				}
-				cur[id] = int32(sample)
-				if bytesPerSample == 1 {
-					out[id] = byte(sample)
-				} else {
-					out[id*2] = byte(sample)
-					out[id*2+1] = byte(sample >> 8)
-				}
-			}
-		}
-		prev, cur = cur, prev
 	}
-
-	return pixelData, nil
 }

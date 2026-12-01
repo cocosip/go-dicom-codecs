@@ -15,6 +15,10 @@ type HuffmanTable struct {
 	// Lookup table for fast decoding of short codes.
 	// value: (nbits << 8) | value, -1 if not found.
 	lookupTable [1024]int16
+	// acLookup resolves AC run/size symbols and their amplitude for the common
+	// short cases: (length) | (run << 8) | (size << 12) | (value << 16).
+	// Zero marks a prefix that needs the general path. Only AC tables fill it.
+	acLookup []uint32
 }
 
 // Build builds lookup tables for fast Huffman decoding

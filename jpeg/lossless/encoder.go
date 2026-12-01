@@ -58,8 +58,11 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 		enc.predictor = SelectBestPredictor(samples, width, height)
 	}
 
-	samples := enc.pixelsToSamples(pixelData)
-	enc.optimizeHuffmanTables(samples)
+	// The prediction differences are computed once and reused for both the
+	// Huffman statistics pass and the entropy pass.
+	diffs, frequencies := enc.computeDiffs(pixelData)
+	enc.dcTables[0] = standard.BuildOptimalHuffmanTable(frequencies)
+	enc.dcCodes[0] = standard.BuildHuffmanCodes(enc.dcTables[0])
 
 	var buf bytes.Buffer
 	writer := standard.NewWriter(&buf)
@@ -83,7 +86,7 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 	}
 
 	// Write SOS and scan data
-	if err := enc.writeSOS(writer, samples); err != nil {
+	if err := enc.writeSOS(writer, diffs, frequencies); err != nil {
 		return nil, err
 	}
 
@@ -93,42 +96,6 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 	}
 
 	return buf.Bytes(), nil
-}
-
-func (enc *Encoder) optimizeHuffmanTables(samples [][]int) {
-	var frequencies [256]uint64
-	defaultVal := 1 << uint(enc.precision-1)
-
-	for row := 0; row < enc.height; row++ {
-		for col := 0; col < enc.width; col++ {
-			for comp := 0; comp < enc.components; comp++ {
-				sample := samples[comp][row*enc.width+col]
-				ra, rb, rc := defaultVal, defaultVal, defaultVal
-				if col > 0 {
-					ra = samples[comp][row*enc.width+col-1]
-				} else if row > 0 && enc.predictor == 1 {
-					ra = samples[comp][(row-1)*enc.width+col]
-				}
-				if row > 0 {
-					rb = samples[comp][(row-1)*enc.width+col]
-				}
-				if row > 0 && col > 0 {
-					rc = samples[comp][(row-1)*enc.width+col-1]
-				}
-
-				predicted := defaultVal
-				if row != 0 || col != 0 {
-					predicted = Predictor(enc.predictor, ra, rb, rc)
-				}
-				diff := int(int16(losslessDifference(sample, predicted)))
-
-				frequencies[diffCategory(diff)]++
-			}
-		}
-	}
-
-	enc.dcTables[0] = standard.BuildOptimalHuffmanTable(frequencies)
-	enc.dcCodes[0] = standard.BuildHuffmanCodes(enc.dcTables[0])
 }
 
 // writeSOF3 writes Start of Frame (Lossless)
@@ -187,7 +154,7 @@ func (enc *Encoder) writeDHT(writer *standard.Writer) error {
 }
 
 // writeSOS writes Start of Scan and scan data
-func (enc *Encoder) writeSOS(writer *standard.Writer, samples [][]int) error {
+func (enc *Encoder) writeSOS(writer *standard.Writer, diffs []int16, frequencies [256]uint64) error {
 	// Write SOS header
 	data := make([]byte, 1+enc.components*2+3)
 	data[0] = byte(enc.components)
@@ -212,82 +179,7 @@ func (enc *Encoder) writeSOS(writer *standard.Writer, samples [][]int) error {
 	}
 
 	// Encode scan data
-	return enc.encodeScan(writer, samples)
-}
-
-// encodeScan encodes the scan data
-func (enc *Encoder) encodeScan(writer *standard.Writer, samples [][]int) error {
-	var scanBuf bytes.Buffer
-	huffEnc := standard.NewHuffmanEncoder(&scanBuf)
-
-	// Encode line by line, interleaved
-	for row := 0; row < enc.height; row++ {
-		for col := 0; col < enc.width; col++ {
-			for comp := 0; comp < enc.components; comp++ {
-				sample := samples[comp][row*enc.width+col]
-
-				// Get neighbor values for prediction
-				var ra, rb, rc int
-				defaultVal := 1 << uint(enc.precision-1) // 2^(P-1)
-
-				// Ra: left pixel
-				if col > 0 {
-					ra = samples[comp][row*enc.width+(col-1)]
-				} else {
-					// For Predictor 1: first pixel of rows after first row uses pixel above
-					if row > 0 && enc.predictor == 1 {
-						ra = samples[comp][(row-1)*enc.width+col]
-					} else {
-						ra = defaultVal
-					}
-				}
-
-				// Rb: above pixel
-				if row > 0 {
-					rb = samples[comp][(row-1)*enc.width+col]
-				} else {
-					rb = defaultVal
-				}
-
-				// Rc: above-left pixel
-				if row > 0 && col > 0 {
-					rc = samples[comp][(row-1)*enc.width+(col-1)]
-				} else {
-					rc = defaultVal
-				}
-
-				// Apply predictor
-				var predicted int
-				if col == 0 && row == 0 {
-					// First pixel: use default
-					predicted = defaultVal
-				} else {
-					predicted = Predictor(enc.predictor, ra, rb, rc)
-				}
-
-				diff := int(int16(losslessDifference(sample, predicted)))
-
-				// Encode difference
-				cat, bits := huffEnc.EncodeLosslessDifference(diff)
-				code := enc.dcCodes[0][cat]
-				if err := huffEnc.WriteBits(uint32(code.Code), code.Len); err != nil {
-					return err
-				}
-				if cat > 0 && cat != 16 {
-					if err := huffEnc.WriteBits(bits, cat); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-
-	if err := huffEnc.Flush(); err != nil {
-		return err
-	}
-
-	// Write scan data
-	return writer.WriteBytes(scanBuf.Bytes())
+	return enc.encodeScan(writer, diffs, frequencies)
 }
 
 func losslessDifference(sample, predicted int) int {
@@ -326,19 +218,4 @@ func (enc *Encoder) pixelsToSamples(pixelData []byte) [][]int {
 	}
 
 	return samples
-}
-
-func diffCategory(val int) int {
-	if val == 0 {
-		return 0
-	}
-	if val < 0 {
-		val = -val
-	}
-	cat := 0
-	for val > 0 {
-		cat++
-		val >>= 1
-	}
-	return cat
 }

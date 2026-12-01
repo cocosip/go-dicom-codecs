@@ -1,6 +1,7 @@
 package lossless14sv1
 
 import (
+	"github.com/cocosip/go-dicom-codecs/jpeg/lossless"
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
 
@@ -244,80 +245,14 @@ func (d *Decoder) parseSOS(reader *standard.Reader) error {
 
 // decodeScan decodes the scan data straight into interleaved pixel bytes.
 func (d *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
-	// A private copy keeps the decoder off the large file buffer.
-	scan := append([]byte(nil), reader.ReadEntropySegment()...)
-	huffDec := standard.NewHuffmanDecoder(scan)
-
 	comps := len(d.components)
-	bytesPerSample := (d.precision + 7) / 8
-	modulus := 1 << uint(d.precision)
-	defaultVal := 1 << uint(d.precision-1)
-	pixelData := make([]byte, d.width*d.height*comps*bytesPerSample)
-
-	var tables [4]*standard.HuffmanTable
+	var tables [3]*standard.HuffmanTable
 	for i, comp := range d.components {
 		tables[i] = d.dcTables[comp.dcTableSelector]
 		if tables[i] == nil {
 			return nil, standard.ErrInvalidDHT
 		}
 	}
-
-	// Lossless SV1 predicts from the left sample and, at the start of a row,
-	// from the sample above, so two flat rows of samples are enough.
-	prev := make([]int32, comps*d.width)
-	cur := make([]int32, comps*d.width)
-	for i := range prev {
-		prev[i] = int32(defaultVal)
-	}
-
-	rowStride := d.width * comps * bytesPerSample
-	for row := 0; row < d.height; row++ {
-		out := pixelData[row*rowStride : row*rowStride+rowStride]
-		for i := 0; i < comps; i++ {
-			diff, err := huffDec.DecodeLossless(tables[i])
-			if err != nil {
-				return nil, err
-			}
-			sample := int(prev[i]) + diff
-			if sample < 0 {
-				sample += modulus
-			} else if sample >= modulus {
-				sample -= modulus
-			}
-			cur[i] = int32(sample)
-			if bytesPerSample == 1 {
-				out[i] = byte(sample)
-			} else {
-				out[i*2] = byte(sample)
-				out[i*2+1] = byte(sample >> 8)
-			}
-		}
-
-		for col := 1; col < d.width; col++ {
-			base := col * comps
-			for i := 0; i < comps; i++ {
-				diff, err := huffDec.DecodeLossless(tables[i])
-				if err != nil {
-					return nil, err
-				}
-				id := base + i
-				sample := int(cur[id-comps]) + diff
-				if sample < 0 {
-					sample += modulus
-				} else if sample >= modulus {
-					sample -= modulus
-				}
-				cur[id] = int32(sample)
-				if bytesPerSample == 1 {
-					out[id] = byte(sample)
-				} else {
-					out[id*2] = byte(sample)
-					out[id*2+1] = byte(sample >> 8)
-				}
-			}
-		}
-		prev, cur = cur, prev
-	}
-
-	return pixelData, nil
+	// SV1 is first-order prediction, so it shares the lossless scan decoder.
+	return lossless.DecodeScan(reader, d.width, d.height, comps, d.precision, 1, tables)
 }
