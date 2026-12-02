@@ -26,9 +26,10 @@ $streams = '.cache/benchmarks/streams'
 `-codec` accepts a family
 (`rle`, `jpeg`, `jpegls`, `jpeg2000`, `htj2k`) or an individual profile
 listed in the [matrix](../benchmarks/main.go). `-case` accepts a DICOM
-filename stem. The default matrix has 41 frame operations across 12 profiles.
+filename stem. The default matrix has 45 frame operations across 12 profiles.
 It covers grayscale, RGB, palette, odd dimensions, signed samples, 8- to
-16-bit precision, and both selected frames of `mono12-smooth`.
+16-bit precision, both selected frames of `mono12-smooth`, JPEG-LS RGB encode
+rows, and line-interleaved JPEG-LS reference streams.
 
 Each operation gets one warm-up and five timed samples by default. A sample
 batches calls until it reaches 10 ms or 256 calls. The CSV records
@@ -38,7 +39,8 @@ hashing, and correctness checks happen outside the timers. Go calls the
 codec's frame API directly.
 
 Frozen decode fixtures supply compressed input for both implementations. The
-JPEG-LS mono cases generate a codestream before timing. With `-streams`, the
+JPEG-LS cases whose fixture is also encoded generate a codestream before
+timing. With `-streams`, the
 first run saves those codestreams and later runs reuse them for the same raw
 frame. For a before-and-after comparison, keep the corpus revision, stream
 directory, build flags, CPU settings, and run count fixed. Compare rows with
@@ -90,11 +92,14 @@ neighbours while libjpeg-turbo filters it, so `decoder_error` there reaches
 about 100 sample values. 4:4:4 streams agree within IDCT rounding (a
 single-digit maximum error).
 
+JPEG-LS byte equality also requires matching interleave settings. The
+adapter encodes color sample interleaved (`ILV 2`), as fo-dicom does for
+interleaved pixel data, and the Go encoder does the same. The
+line-interleaved (`ILV 1`) fixtures `ref-jls80` and `ref-jls81` exercise
+decoder-only support and are part of the default matrix.
+
 `-case ybr422` runs the packed YBR_FULL_422 encode check. Run it without
-`-reference`: the adapter only accepts RGB color input for encoding. The two
-line-interleaved RGB JPEG-LS reference fixtures do not pass, because the
-JPEG-LS decoders accept sample-interleaved (`ILV 2`) color scans only, so
-`-case ref-jls80` and `-case ref-jls81` report an unsupported interleave mode.
+`-reference`: the adapter only accepts RGB color input for encoding.
 
 Use `go_over_reference` per case and direction. The native adapter reports
 the median of individually timed calls. Go reports the median of normalized

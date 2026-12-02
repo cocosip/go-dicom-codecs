@@ -314,13 +314,14 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 ### JPEG-LS Lossless
 - **UID**: 1.2.840.10008.1.2.4.80
 - **Compression**: Lossless context-adaptive (LOCO-I algorithm)
-- **Bit Depth**: 2-16 bits
-- **Color Spaces**: Grayscale, RGB
+- **Bit Depth**: 2-16 bits, signed and unsigned samples
+- **Color Spaces**: Grayscale, RGB; encodes sample-interleaved (ILV 2) color
+  and decodes line-interleaved (ILV 1) and sample-interleaved streams
 - **Algorithm**: Context modeling + Golomb-Rice coding + MED predictor
-- **Typical Compression**:
-  - Grayscale 8-bit: 4.17x
-  - RGB 8-bit: 2.51x
-  - 12-bit: 2.94x
+- **Measured Compression** ([benchmark corpus](benchmarks/fixtures)):
+  - 12-bit monochrome 256×256: 2.61x
+  - 16-bit signed 256×256: 3.65x
+  - RGB 8-bit 257×255: 2.55x
 - **Perfect Reconstruction**: Yes (0 errors)
 - **Advantages**: Better compression than JPEG Lossless, lower complexity than JPEG 2000
 - **Status**: ✅ Production ready
@@ -328,18 +329,15 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 ### JPEG-LS Near-Lossless
 - **UID**: 1.2.840.10008.1.2.4.81
 - **Compression**: Near-lossless with configurable error bound (NEAR parameter)
-- **Bit Depth**: 2-16 bits
-- **Color Spaces**: Grayscale, RGB
+- **Bit Depth**: 2-16 bits, signed and unsigned samples
+- **Color Spaces**: Grayscale, RGB; same interleave support as JPEG-LS Lossless
 - **NEAR Parameter**: 0-255 (maximum error per pixel)
   - NEAR=0: Lossless (identical to JPEG-LS Lossless)
-  - NEAR=1-3: Visually lossless with high compression
-  - NEAR=7+: Higher compression with visible differences
-- **Typical Compression** (64x64 grayscale):
-  - NEAR=0: 4.17x (lossless)
-  - NEAR=1: 4.53x
-  - NEAR=3: 5.79x
-  - NEAR=7: 4.56x
-  - NEAR=10: 5.08x
+  - NEAR=3: default, used by fo-dicom.Codecs
+- **Measured Compression** at NEAR=3 ([benchmark corpus](benchmarks/fixtures)):
+  - 12-bit monochrome 256×256: 4.77x
+  - 10-bit monochrome 256×256: 9.60x
+  - RGB 8-bit 257×255: 5.53x
 - **Error Guarantee**: |reconstructed - original| ≤ NEAR for every pixel
 - **Status**: ✅ Production ready (all NEAR values 0-255 supported)
 
@@ -418,8 +416,8 @@ grayscale 8-bit** unless noted; JPEG quality is 85.
 
 | Codec                    | Encode time | Encode MB/s | Decode time | Decode MB/s |
 |--------------------------|-------------|-------------|-------------|-------------|
-| JPEG-LS Lossless         | ~8.9ms      | 29 MB/s     | ~9.4ms      | 28 MB/s     |
-| JPEG-LS Near-Lossless    | ~15.4ms     | 17 MB/s     | ~10.0ms     | 26 MB/s     |
+| JPEG-LS Lossless         | ~8.5ms      | 31 MB/s     | ~9.2ms      | 29 MB/s     |
+| JPEG-LS Near-Lossless    | ~13.7ms     | 19 MB/s     | ~9.3ms      | 28 MB/s     |
 
 ### JPEG 2000 Family (128×128 mono 8-bit)
 

@@ -2,79 +2,94 @@
 
 **Transfer Syntax UID**: 1.2.840.10008.1.2.4.80
 
-## 状态
+Lossless JPEG-LS coding per ISO/IEC 14495-1 (ITU-T T.87), the LOCO-I algorithm:
+median edge detector prediction, context modelling with bias correction,
+Golomb-Rice entropy coding, and run mode for flat regions.
 
-✅ **已完成** - JPEG-LS 无损压缩，所有测试通过
+## Features
 
-## 技术规范
+- 2-16 bits per sample, one or three components, signed and unsigned samples
+  (samples are coded as raw words, so two's-complement data is preserved)
+- Encodes ILV 0 (monochrome) and ILV 2 (sample-interleaved color) scans
+- Decodes ILV 0, ILV 1 (line-interleaved) and ILV 2 scans
+- Writes the LSE preset coding parameters segment for samples wider than 12
+  bits, matching the JPEG-LS reference encoder and the DICOM PS3.5 A.4.3
+  requirement that the interchange format carry all parameter specifications
+- Exact reconstruction: the encoder and decoder are lossless by construction
 
-JPEG-LS (ISO/IEC 14495-1 / ITU-T T.87) 基于 LOCO-I 算法：
-- **压缩类型**: 无损
-- **位深度**: 2-16 bit
-- **颜色空间**: Grayscale, RGB, Multi-component
-- **核心技术**:
-  - MED (Median Edge Detection) 预测
-  - 上下文自适应建模
-  - Golomb-Rice 编码
-  - Run mode 优化
+## Usage
 
-## JPEG-LS vs JPEG Lossless
-
-| 特性 | JPEG-LS | JPEG Lossless |
-|-----|---------|---------------|
-| 算法 | LOCO-I (上下文自适应) | 预测编码 + Huffman |
-| 压缩率 | 更好 (~20-30% 改进) | 良好 |
-| 复杂度 | 低 | 非常低 |
-| 标准 | ISO/IEC 14495 | ITU-T T.81 |
-
-## 测试结果
-
-所有测试通过，验证了完美的无损压缩：
-
-### 8-bit 性能
-- ✅ 压缩比: 4.17x (grayscale), 2.51x (RGB)
-- ✅ 完美重建: 0 错误
-
-### 12-bit 性能
-- ✅ 压缩比: 2.94x
-- ✅ 完美重建: 0 错误
-
-### 其他功能
-- ✅ 参数验证
-- ✅ 平坦区域优化 (2.89x)
-- ✅ Codec 注册
-- ✅ DICOM 集成
-
-## 使用示例
+### Direct functions
 
 ```go
 import "github.com/cocosip/go-dicom-codecs/jpegls/lossless"
 
-// 编码
-jpegLSData, err := lossless.Encode(pixelData, width, height, components, bitDepth)
+encoded, err := lossless.Encode(pixelData, width, height, components, bitDepth)
 
-// 解码
-pixels, w, h, comp, bd, err := lossless.Decode(jpegLSData)
-
-// 使用 Codec 接口
-codec := lossless.NewLosslessCodec(8)
-params := codec.EncodeParams{
-    PixelData:  pixelData,
-    Width:      width,
-    Height:     height,
-    Components: components,
-    BitDepth:   8,
-}
-encoded, err := codec.Encode(params)
+decoded, w, h, components, bitDepth, err := lossless.Decode(encoded)
 ```
 
-## 参考
+### Codec interface
 
-- ITU-T T.87 (ISO/IEC 14495-1)
-- "The LOCO-I Lossless Image Compression Algorithm"
-- DICOM PS3.5 - Section 8.2.4
+```go
+c := lossless.NewJPEGLSLosslessCodec()
+err := c.Encode(ctx, srcPixelData, dstPixelData, nil) // codec.FrameSource/FrameSink
+err = c.Decode(ctx, srcPixelData, dstPixelData, nil)
+```
 
----
+### Registry
 
-**测试状态**: ✅ 100% 通过 (11/11 tests)
-**最后更新**: 2025-11-10
+```go
+lossless.RegisterJPEGLSLosslessCodec() // replaces the registered .80 codec
+
+c, ok := codec.GlobalRegistry().Lookup(transfer.JPEGLSLossless)
+```
+
+## Measured results
+
+Corpus: [benchmarks/fixtures](../../benchmarks/fixtures) through
+`go run ./benchmarks -codec jpegls-lossless`. Ratios are raw frame bytes
+divided by codestream bytes.
+
+| Fixture | Raw bytes | Encoded | Ratio |
+| --- | --- | --- | --- |
+| `mono12-detail` 256×256, 12-bit | 131072 | 50148 | 2.61x |
+| `mono16-signed` 256×256, 16-bit | 131072 | 35923 | 3.65x |
+| `rgb8-odd` 257×255, RGB 8-bit | 196605 | 76981 | 2.55x |
+
+Throughput on a 512×512 8-bit monochrome frame: encode 8.5 ms (31 MB/s),
+decode 9.2 ms (29 MB/s).
+
+## Interoperability
+
+Checked with `go run ./benchmarks -codec jpegls -reference <adapter>` against
+the CharLS implementation used by fo-dicom.Codecs:
+
+- Every encoded stream is byte-identical to the reference encoder
+  (`encoded_bytes_equal=true`), including 12-bit, 16-bit signed, and
+  sample-interleaved RGB.
+- Both decoders reproduce the source from either encoder's stream with maximum
+  sample error 0.
+- Frozen line-interleaved RGB streams from the fo-dicom acceptance corpus
+  (`ref-jls80`) decode identically to the reference decoder.
+
+The reference adapter encodes color as sample interleaved (ILV 2), which is
+also what fo-dicom writes for interleaved pixel data. See the
+[validation guide](../../docs/codec-performance-validation.md).
+
+## Limits
+
+- One scan per image. Separate component scans (ILV 0 with three components)
+  are not supported.
+- Restart markers are skipped without resetting the coding state, so streams
+  that use restart intervals are not decoded correctly.
+- Mapping table (LSE type 2/3) segments are not applied.
+- Roughly 2.4-3.5 times slower than the C++ CharLS implementation; see the
+  validation guide for per-case ratios.
+
+## References
+
+- ITU-T T.87 / ISO/IEC 14495-1: Lossless and near-lossless coding of
+  continuous-tone still images
+- DICOM PS3.5 A.4.3: JPEG-LS image compression
+- [Validation guide](../../docs/codec-performance-validation.md)
