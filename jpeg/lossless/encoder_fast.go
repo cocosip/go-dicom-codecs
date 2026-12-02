@@ -41,18 +41,14 @@ func (enc *Encoder) diffRows8(src []byte, diffs []int16, frequencies *[256]uint6
 	predictor := enc.predictor
 	rowBytes := width * components
 
-	// First row: only the left neighbor exists.
-	var left [3]int
+	// The first row uses the horizontal predictor, seeded at midrange.
+	left := [3]int{defaultVal, defaultVal, defaultVal}
 	for col := 0; col < width; col++ {
 		base := col * components
 		for comp := 0; comp < components; comp++ {
 			i := base + comp
 			sample := int(src[i])
-			predicted := defaultVal
-			if col > 0 {
-				predicted = Predictor(predictor, left[comp], defaultVal, defaultVal)
-			}
-			recordDiff(diffs, frequencies, i, sample, predicted)
+			recordDiff(diffs, frequencies, i, sample, left[comp])
 			left[comp] = sample
 		}
 	}
@@ -60,18 +56,13 @@ func (enc *Encoder) diffRows8(src []byte, diffs []int16, frequencies *[256]uint6
 	for row := 1; row < height; row++ {
 		rowStart := row * rowBytes
 		upStart := rowStart - rowBytes
-		// First column: there is no left neighbor; predictor 1 falls back to
-		// the sample above, matching the historical encoder.
+		// The first column of each subsequent row predicts from above.
 		var upLeft [3]int
 		for comp := 0; comp < components; comp++ {
 			i := rowStart + comp
 			sample := int(src[i])
 			above := int(src[upStart+comp])
-			ra := defaultVal
-			if predictor == 1 {
-				ra = above
-			}
-			recordDiff(diffs, frequencies, i, sample, Predictor(predictor, ra, above, defaultVal))
+			recordDiff(diffs, frequencies, i, sample, above)
 			left[comp] = sample
 			upLeft[comp] = above
 		}
@@ -96,18 +87,14 @@ func (enc *Encoder) diffRows16(src []byte, diffs []int16, frequencies *[256]uint
 	predictor := enc.predictor
 	rowSamples := width * components
 
-	// First row: only the left neighbor exists.
-	var left [3]int
+	// The first row uses the horizontal predictor, seeded at midrange.
+	left := [3]int{defaultVal, defaultVal, defaultVal}
 	for col := 0; col < width; col++ {
 		base := col * components
 		for comp := 0; comp < components; comp++ {
 			i := base + comp
 			sample := le16(src, i)
-			predicted := defaultVal
-			if col > 0 {
-				predicted = Predictor(predictor, left[comp], defaultVal, defaultVal)
-			}
-			recordDiff(diffs, frequencies, i, sample, predicted)
+			recordDiff(diffs, frequencies, i, sample, left[comp])
 			left[comp] = sample
 		}
 	}
@@ -115,18 +102,13 @@ func (enc *Encoder) diffRows16(src []byte, diffs []int16, frequencies *[256]uint
 	for row := 1; row < height; row++ {
 		rowStart := row * rowSamples
 		upStart := rowStart - rowSamples
-		// First column: there is no left neighbor; predictor 1 falls back to
-		// the sample above, matching the historical encoder.
+		// The first column of each subsequent row predicts from above.
 		var upLeft [3]int
 		for comp := 0; comp < components; comp++ {
 			i := rowStart + comp
 			sample := le16(src, i)
 			above := le16(src, upStart+comp)
-			ra := defaultVal
-			if predictor == 1 {
-				ra = above
-			}
-			recordDiff(diffs, frequencies, i, sample, Predictor(predictor, ra, above, defaultVal))
+			recordDiff(diffs, frequencies, i, sample, above)
 			left[comp] = sample
 			upLeft[comp] = above
 		}

@@ -1,19 +1,10 @@
 # Reference Codec Adjustments
 
-The performance comparison in
-[codec-performance-validation.md](codec-performance-validation.md) measures the
-pure-Go codecs against fo-dicom.Codecs. This document records the local
-adjustments made to that reference build, why they were needed, how to
-reproduce them, and how to align encoded-stream metadata so payload comparisons
-are meaningful. The changes are local only and are not part of this module.
+The current benchmark uses this repository's C/C++ adapter with a local
+native build. See [the benchmark instructions](codec-performance-validation.md#compare-with-native-codecs).
 
-Two reference builds exist and must not be confused:
-
-- The committed interoperability bundles under `test-data/htj2k/interop-v1/`
-  are generated from the released fo-dicom.Codecs NuGet package by
-  `tools/fo-dicom-reference-generator/`; they do not use the patched checkout.
-- The developer benchmark harness under `.cache/benchcmp/` P/Invokes the
-  patched native `Dicom.Native.dll` described here.
+The sections below record the historical fo-dicom.Codecs patch used by the
+former `.cache/benchcmp/` harness, including its managed and native changes.
 
 The JPEG 2000 and HTJ2K codec architecture is owned by
 [jpeg2000-openjph-alignment.md](jpeg2000-openjph-alignment.md); this document
@@ -51,10 +42,10 @@ so existing callers keep working.
   `Tests/Unit/HtJpeg2000SampleUnitTest.cs`
 - Patch size: 4 files, +160/-206 lines. Patch SHA-256: `62722ef6d5589522dc928c97a9e79848ab46058a98422e3bb30737457360a2fa`.
 
-The benchmark harness consumes the native build from
+The former benchmark harness consumed the native build from
 `Native/Windows64/build_x64/bin/x64/Release/Dicom.Native/Dicom.Native.dll`
-(see `.cache/benchcmp/csharp/BenchCmp.csproj`). Rebuild that DLL after applying
-the patch and check its timestamp before recording a baseline.
+under the reference checkout. Rebuild that DLL after applying the patch
+and check its timestamp before recording a baseline with it.
 
 ## 3. What the Patch Changes
 
@@ -121,8 +112,8 @@ git -C <fo-dicom-checkout> status --short
 Replace `<fo-dicom-checkout>` with the directory where you cloned the
 reference. Any location works; the paths below are relative to that checkout.
 
-Rebuild the native library and the managed project from the patched tree. The
-harness path expects the x64 Release native output:
+Rebuild the native library and the managed project from the patched tree.
+The former harness used the x64 Release native output:
 
 ```powershell
 # Native build output consumed by the benchmark:
@@ -148,8 +139,8 @@ the harness needs before starting the JPEG or JPEG-LS family.
   precision equal to `BitsStored` and the decoded Pixel Data equal to the
   stored sample values. 12-bit data in 16-bit words no longer decodes at 16-bit
   precision, planar input is read correctly, and signed samples no longer wrap.
-- The benchmark harness calls the legacy entry points directly, so only the
-  native DLL is needed there.
+- The former harness called the legacy entry points directly and used the
+  native DLL alone.
 
 ## 6. COM (Comment) Marker Alignment
 
@@ -185,8 +176,8 @@ Tests can set the comment to the reference text without changing the default:
 - The high-level parameter sets expose the same field (`Comment`, also
   settable through `SetParameter("comment", ...)` or `WithComment`), so the
   DICOM codec path carries it through.
-- The benchmark harness reads `BENCH_COMMENT` on the Go side; set it to the
-  reference text for the family being compared.
+- The former benchmark harness accepted `BENCH_COMMENT`. The current harness
+  reports the bytes and hashes with the original comments intact.
 
 Effect: the codestreams differ by the COM text, not by image data. Decoders
 ignore `COM`, so decoded pixels and cross-decode checks are unaffected.

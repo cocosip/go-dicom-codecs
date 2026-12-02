@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_PACKAGES: ./codec/... ./cmd/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...
+  GO_PACKAGES: ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
 
 jobs:
   analyze:

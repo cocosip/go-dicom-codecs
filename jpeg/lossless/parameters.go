@@ -11,9 +11,9 @@ var _ codec.Parameters = (*JPEGLosslessParameters)(nil)
 type JPEGLosslessParameters struct {
 	// Predictor selects the prediction algorithm (0-7)
 	// - 0: Auto-select predictor (default)
-	// - 1: No prediction (A)
-	// - 2: Horizontal prediction (A)
-	// - 3: Vertical prediction (B)
+	// - 1: Horizontal prediction (A)
+	// - 2: Vertical prediction (B)
+	// - 3: Upper-left prediction (C)
 	// - 4: Diagonal prediction (A+B-C)
 	// - 5: A + (B-C)/2
 	// - 6: B + (A-C)/2

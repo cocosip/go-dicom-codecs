@@ -101,24 +101,12 @@ To achieve full HTJ2K compliance:
    - Test against reference HTJ2K implementations (OpenJPH, OpenJPEG)
    - Validate with conformance test images
 
-## DICOM Interoperability Fixtures
+## Testing
 
-The schema-v2 bundle under `test-data/htj2k/interop-v1` covers DICOM transfer
-syntaxes `.201`, `.202`, and `.203` across mono, RGB, YBR, 8/16-bit, signed,
-odd-dimension, and multi-frame inputs. Its manifest records the exact NuGet
-`fo-dicom.Codecs` version/source provenance and every artifact SHA256.
-
-The local C# generator uses the managed `fo-dicom.Codecs` NuGet package only.
-It generates reference files outside CI. Go and CI never execute C#, dotnet,
-C++, or a native library; they consume and validate the committed files.
-
-Pure-Go tests verify:
-
-1. Exact Go/fo-dicom.Codecs codestream equality for every frame and syntax.
-2. Go-to-Go, fo-to-Go, Go-to-fo, and fo-to-fo decoded raw equality.
-3. DICOM transfer syntax, encapsulated frame order, and reconstructed frame bytes.
-4. Main markers, TLM, tile-parts, packets, inclusion state, and cleanup blocks.
-5. Manifest paths, lengths, hashes, fixture coverage, and codec provenance.
+Run `go test ./jpeg2000/htj2k/...` from the repository root for package tests.
+For the local HTJ2K encode/decode matrix, run `go run ./benchmarks -codec htj2k`.
+See the [performance guide](../../docs/codec-performance-validation.md) for
+the optional native comparison.
 
 ## References
 

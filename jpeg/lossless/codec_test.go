@@ -1,10 +1,12 @@
 package lossless
 
 import (
+	"bytes"
+	"context"
 	"testing"
 
-	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
+	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 	"github.com/cocosip/go-dicom/pkg/imaging/codec"
 	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
@@ -244,6 +246,22 @@ func TestLosslessCodecWithParameters(t *testing.T) {
 	err := losslessCodec.Encode(context.Background(), src, encoded, params)
 	if err != nil {
 		t.Fatalf("Encode with parameters failed: %v", err)
+	}
+
+	stream, err := encoded.Frame(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sos := bytes.Index(stream, []byte{0xff, 0xda})
+	if sos < 0 {
+		t.Fatal("missing SOS marker")
+	}
+	header, err := standard.NewReader(stream[sos+2:]).ReadSegment()
+	if err != nil || len(header) != 6 {
+		t.Fatalf("invalid SOS header %x: %v", header, err)
+	}
+	if got := header[3]; got != 5 {
+		t.Fatalf("SOS predictor = %d, want 5", got)
 	}
 
 	// Decode

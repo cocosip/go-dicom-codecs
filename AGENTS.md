@@ -2,16 +2,16 @@
 
 ## Project Structure & Module Organization
 
-This is a Go module for DICOM image codecs. Core interfaces and shared error types live in `codec/`. Codec implementations are grouped by family: `jpeg/` for baseline, extended, lossless, and lossless14sv1 JPEG; `jpegls/` for lossless and near-lossless JPEG-LS; and `jpeg2000/` for JPEG 2000, HTJ2K, wavelet, MQC, tier-1, tier-2, and validation code. Usage samples are under `examples/`. Test fixtures and reference inputs are in `test-data/` and package-local `testdata/` directories. Keep new tests beside the package they verify.
+This is a Go module for DICOM image codecs. Core interfaces and shared errors live in `codec/`. Codec families live in `rle/`, `jpeg/`, `jpegls/`, and `jpeg2000/`. Usage examples are under `examples/`. Keep regression tests and their fixtures beside the package they verify in package-local `testdata/` directories. Performance fixtures, the extraction command, and the C/C++ comparator live in `benchmarks/`. See [performance validation](docs/codec-performance-validation.md).
 
 ## Build, Test, and Development Commands
 
 - `go mod download` downloads module dependencies.
 - `go mod verify` checks cached dependencies against `go.sum`.
-- `go test ./codec/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...` runs the main test set.
-- `go test -race -short -timeout 30m -coverprofile=coverage.out -covermode=atomic ./codec/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...` mirrors CI coverage and race checks.
-- `go vet ./codec/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...` runs static vet checks.
-- `golangci-lint run --timeout=10m ./codec/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...` runs the configured lint suite.
+- `go test ./...` runs the main test set.
+- `go test -race -short -timeout 30m -coverprofile=coverage.out -covermode=atomic ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...` mirrors CI coverage and race checks. Run the performance benchmark locally.
+- `go vet ./...` runs static vet checks.
+- `golangci-lint run --timeout=10m ./...` runs the configured lint suite.
 
 ## Coding Style & Naming Conventions
 

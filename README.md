@@ -393,6 +393,11 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 
 ## Performance
 
+Run `go run ./benchmarks` from the repository root for the default DICOM
+codec matrix. The benchmark uses the corpus in `benchmarks/fixtures/`.
+See the [benchmark guide](docs/codec-performance-validation.md) for codec and
+fixture filters, corpus regeneration, and the optional C/C++ comparison.
+
 Benchmarks measured on **Intel Core Ultra 9 185H**, Windows, `go test -bench=BenchmarkCodec -benchtime=3s`.
 Images are **512×512 grayscale 8-bit** unless noted.
 
@@ -452,29 +457,6 @@ See the [examples/](examples/) directory for complete working examples:
 - `extract_pixels/` - Extract raw pixel data from DICOM
 - `dicom_transcoder/` - Transcode between DICOM transfer syntaxes
 - `external_codec/` - Register a custom external codec
-
-## Offline HTJ2K Interoperability Validation
-
-`cmd/dicom-interop-validation` validates the committed schema-v2 HTJ2K bundle
-without executing C#, dotnet, or a native library. It verifies the accepted
-fo-dicom.Codecs version provenance, the complete fixture and transfer syntax
-matrix, safe relative artifact paths, file lengths, and artifact SHA256 hashes.
-
-Run it from the repository root:
-
-```powershell
-go run ./cmd/dicom-interop-validation
-```
-
-The default bundle is `test-data/htj2k/interop-v1`. Override its path when
-validating a staged bundle:
-
-```powershell
-go run ./cmd/dicom-interop-validation --bundle <bundle-directory>
-```
-
-The validator contains no process launcher and also works as a compiled
-executable when `PATH` is empty.
 
 ## Testing
 

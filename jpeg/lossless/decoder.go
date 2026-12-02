@@ -229,8 +229,8 @@ func DecodeScan(reader *standard.Reader, width, height, components, precision, p
 	// Samples of all components are kept in one flat row buffer.
 	prev := make([]int32, comps*width)
 	cur := make([]int32, comps*width)
-	// The first row predicts against the neutral value, so seed prev with it.
-	for i := range prev {
+	// Seed the leftmost samples of the first row at midrange.
+	for i := range comps {
 		prev[i] = int32(defaultVal)
 	}
 
@@ -239,12 +239,15 @@ func DecodeScan(reader *standard.Reader, width, height, components, precision, p
 	// One row of differences stays in cache between the two passes.
 	diffs := make([]int32, rowSamples)
 	lossless := standard.NewLosslessDecoder(huffDec, tables, comps)
+	// The first row always uses horizontal prediction.
+	rowPredictor := 1
 	for row := 0; row < height; row++ {
 		if err := lossless.Decode(diffs); err != nil {
 			return nil, err
 		}
 		reconstructRow(pixelData[row*rowStride:row*rowStride+rowStride], diffs,
-			prev, cur, comps, predictor, modulus, defaultVal, bytesPerSample)
+			prev, cur, comps, rowPredictor, modulus, bytesPerSample)
+		rowPredictor = predictor
 		prev, cur = cur, prev
 	}
 
@@ -252,7 +255,7 @@ func DecodeScan(reader *standard.Reader, width, height, components, precision, p
 }
 
 // reconstructRow applies the predictor to one row of differences.
-func reconstructRow(out []byte, diffs []int32, prev, cur []int32, comps, predictor, modulus, defaultVal, bytesPerSample int) {
+func reconstructRow(out []byte, diffs []int32, prev, cur []int32, comps, predictor, modulus, bytesPerSample int) {
 	rowSamples := len(diffs)
 	switch {
 	case predictor == 1 && bytesPerSample == 1:
@@ -297,21 +300,13 @@ func reconstructRow(out []byte, diffs []int32, prev, cur []int32, comps, predict
 	default:
 		for index := 0; index < rowSamples; index++ {
 			above := int(prev[index])
-			var left, aboveLeft int
-			if index < comps {
-				// The first sample of a row reads its left neighbour from above.
-				left = defaultVal
-				aboveLeft = defaultVal
-			} else {
-				left = int(cur[index-comps])
-				aboveLeft = int(prev[index-comps])
+			predicted := above
+			if index >= comps {
+				left := int(cur[index-comps])
+				aboveLeft := int(prev[index-comps])
+				predicted = Predictor(predictor, left, above, aboveLeft)
 			}
-			sample := Predictor(predictor, left, above, aboveLeft) + int(diffs[index])
-			if sample < 0 {
-				sample += modulus
-			} else if sample >= modulus {
-				sample -= modulus
-			}
+			sample := (predicted + int(diffs[index])) & (modulus - 1)
 			cur[index] = int32(sample)
 			if bytesPerSample == 1 {
 				out[index] = byte(sample)

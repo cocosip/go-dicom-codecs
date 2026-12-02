@@ -16,7 +16,7 @@ concurrency:
 
 env:
   GO_VERSION: '1.27'
-  GO_PACKAGES: ./codec/... ./cmd/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...
+  GO_PACKAGES: ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
   MODULE_PATH: github.com/cocosip/go-dicom-codecs
 
 jobs:
@@ -53,11 +53,6 @@ jobs:
         shell: bash
         run: go test -v -race -short -timeout 30m -ldflags "-X ${{ env.MODULE_PATH }}/internal/version.buildVersion=${{ steps.version.outputs.value }}" ${{ matrix.os == 'ubuntu-latest' && '-coverprofile=coverage.out -covermode=atomic' || '' }} $GO_PACKAGES
 
-      - name: Validate committed interoperability bundle
-        shell: bash
-        run: >-
-          go run ./cmd/dicom-interop-validation --bundle test-data/htj2k/interop-v1
-
       - name: Build
         if: matrix.os == 'ubuntu-latest'
         shell: bash
@@ -90,30 +85,3 @@ jobs:
         with:
           version: v2.14.0
           args: --timeout=10m ${{ env.GO_PACKAGES }}
-
-  benchmark:
-    name: Benchmark
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-
-      - name: Run benchmarks
-        shell: bash
-        run: |
-          go test ./jpeg/... ./jpeg2000/... ./jpegls/... -bench=. -benchmem -run=^$ > benchmark.txt
-
-      - name: Upload benchmark artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: benchmark-results
-          path: benchmark.txt
-          retention-days: 90

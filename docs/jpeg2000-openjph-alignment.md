@@ -35,10 +35,8 @@ Do not restore `j2kcore.Profile`, six global strategy interfaces, or an
    the classic JPEG 2000 entry point.
 7. Shared code contains no family selector, family fallback, default-policy
    choice, or profile-specific numeric behavior.
-8. Go and CI never execute C#, C++, `dotnet`, or `Dicom.Native.dll`.
-9. A local C# generator uses a managed fo-dicom.Codecs version in
-   `[6.0.0-beta1, 7.0.0)` to save offline artifacts. The current reference is
-   `6.0.0-beta1`; Go tests consume files only.
+8. Regression tests use the Go toolchain. Developers can run the local
+   benchmark with the optional native comparator.
 
 ## Concrete pipelines
 
@@ -196,68 +194,25 @@ Required wrapper behavior includes:
 - encode failure when the codestream is not smaller than the source buffer;
 - resilient OpenJPH decode and exact output traversal.
 
-The developer benchmark harness uses a locally patched fo-dicom.Codecs build
-for HTJ2K output sizing, sample precision, and decoder layout validation. That
-patch is separate from this document's NuGet-based artifact flow and is
-recorded in
-[reference-codec-adjustments.md](reference-codec-adjustments.md).
+The former developer benchmark used a patched fo-dicom.Codecs build for
+HTJ2K output sizing, sample precision, and decoder layout validation. See the
+[historical reference patch](reference-codec-adjustments.md).
 
 Alignment must also inspect the corresponding OpenJPH `0.30.1` source for
 color transforms, DWT, QCD/MAGB/CAP, cleanup, precincts, bit stuffing,
-progression, and tile-parts. Source-derived behavior is implemented in Go;
-C++ is not compiled or invoked by this repository.
+progression, and tile-parts. The production codec behavior is implemented in Go.
 
-## Offline fo-dicom.Codecs artifact flow
+## Current validation
 
-The local-only generator is C#:
+Run `go test ./jpeg2000/...` for package tests. The local DICOM benchmark
+selects the classic and HTJ2K paths with `-codec jpeg2000` and `-codec htj2k`.
+Its native comparison checks reconstructed pixels and reports encoded hashes.
+See the [performance guide](codec-performance-validation.md).
 
-```text
-tools/fo-dicom-reference-generator/
-  Program.cs
-  fo-dicom-reference-generator.csproj
-```
+## Historical fixture matrix and acceptance
 
-It must:
-
-1. reference the managed fo-dicom.Codecs NuGet package in
-   `[6.0.0-beta1, 7.0.0)`; never use a local project or directory reference;
-2. use fo-dicom's public managed codec/transcoder API;
-3. contain no direct P/Invoke and accept no Native DLL path;
-4. reject a loaded managed version outside `[6.0.0-beta1, 7.0.0)`;
-5. encode/decode every frame and save all results;
-6. generate a complete SHA256 manifest;
-7. never be called from Go or CI.
-
-fo-dicom.Codecs may internally load its own implementation. This repository's
-generator does not directly call, copy, link, distribute, or validate a Native
-DLL.
-
-The committed bundle layout is:
-
-```text
-test-data/htj2k/interop-v1/
-  manifest.json
-  sources/*.dcm
-  sources/frames/*.raw
-  fo-encoded/*.dcm
-  fo-encoded/frames/*.j2c
-  go-encoded/*.dcm
-  go-encoded/frames/*.j2c
-  decoded/go-from-go/*.raw
-  decoded/go-from-fo/*.raw
-  decoded/fo-from-go/*.raw
-  decoded/fo-from-fo/*.raw
-```
-
-The manifest records the exact resolved package version, fo-dicom.Codecs
-source commit, transfer syntax, frame metadata, and
-every whole-file and per-frame hash. The version range controls compatibility;
-the exact manifest version preserves reproducibility for each generated
-bundle.
-
-## Fixture matrix and acceptance
-
-Every `.201`, `.202`, and `.203` syntax covers:
+The retired offline matrix covered these cases for each of `.201`, `.202`,
+and `.203`:
 
 - unsigned mono 8-bit;
 - unsigned mono 16-bit;
@@ -269,22 +224,15 @@ Every `.201`, `.202`, and `.203` syntax covers:
 
 The four directions are:
 
-1. Go encode -> Go decode, executed in CI;
-2. fo-dicom encode -> Go decode, using offline fo-dicom frames in CI;
-3. Go encode -> fo-dicom decode, checked from offline C# outputs;
-4. fo-dicom encode -> fo-dicom decode, checked from offline C# outputs.
+1. Go encode -> Go decode;
+2. fo-dicom encode -> Go decode, using saved reference streams;
+3. Go encode -> fo-dicom decode, using saved reference outputs;
+4. fo-dicom encode -> fo-dicom decode, using saved reference outputs.
 
-Lossless `.201/.202` acceptance requires exact encoded frame bytes and exact
-source raw reconstruction. Lossy `.203` acceptance requires exact encoded
-frame bytes and exact equality between Go-decoded and fo-dicom-decoded raw
-frames; lossy output is not required to equal the source.
-
-All frames, fragment ordering, transfer syntax, encapsulation, and per-frame
-hashes are verified. Frame zero alone is never sufficient.
-
-CI contains no C# execution. It validates the manifest and artifacts with Go,
-parses saved codestreams, and compares marker, tile-part, packet, cleanup, and
-decoded-pixel evidence.
+The matrix checked exact encoded frame bytes, fragment order, transfer syntax,
+encapsulation, markers, tile-parts, packets, and cleanup blocks. It checked
+the lossless reconstruction against the source and the lossy reconstruction
+against the saved reference output.
 
 ## Migration rules
 
@@ -490,7 +438,7 @@ prove completion.
   multi-component traversal cases, while every frame equals fo-dicom-decoded raw
   data. Go encode/decode also passes for every fixture frame.
 
-### A10 - Generate versioned offline interoperability artifacts
+### A10 - Generate versioned offline interoperability artifacts (historical)
 
 - [x] Add the local-only C# generator at `tools/fo-dicom-reference-generator` and a
   pure-Go manifest validator under `cmd/dicom-interop-validation`.
@@ -547,11 +495,9 @@ Every task runs its focused RED/GREEN test plus:
 
 ```powershell
 go test -count=1 ./jpeg2000/...
-go test -count=1 ./cmd/dicom-interop-validation
 go test -count=1 ./...
-go vet ./codec/... ./cmd/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...
-golangci-lint run --timeout=10m ./codec/... ./cmd/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./examples/...
-go run ./cmd/dicom-interop-validation --bundle test-data/htj2k/interop-v1
+go vet ./...
+golangci-lint run --timeout=10m ./...
 git diff --check
 ```
 
@@ -578,6 +524,9 @@ classic/HTJ2K benchmark matrix.
 | A13 | Run final quality and benchmark gates | 4/4 | Complete | 2026-08-25 final review-remediation log | None |
 
 ## Evidence log
+
+The dated entries preserve the original alignment evidence. They refer to the
+retired bundle, generator, validator, and benchmark where those were used.
 
 ### 2026-08-25 - A13 review remediation and final gates complete
 

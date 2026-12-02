@@ -2,6 +2,7 @@ package lossless
 
 import (
 	"bytes"
+	"encoding/hex"
 	"reflect"
 	"testing"
 )
@@ -43,6 +44,53 @@ func TestEncodeWritesNativeJFIFAPP0(t *testing.T) {
 	}
 	if !bytes.Equal(encoded[:len(want)], want) {
 		t.Fatalf("JPEG header = %x, want %x", encoded[:len(want)], want)
+	}
+}
+
+func TestRGBEncodeStartsWithSOF3WithoutJFIF(t *testing.T) {
+	encoded, err := Encode([]byte{250, 6, 19}, 1, 1, 3, 8, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(encoded, []byte{0xff, 0xd8, 0xff, 0xc3}) {
+		t.Fatalf("RGB header starts with %x, want SOI and SOF3", encoded[:4])
+	}
+}
+
+func TestDecodeNativePredictor2(t *testing.T) {
+	// libjpeg-turbo encoded these 3x2 grayscale images with predictor 2.
+	for _, tc := range []struct {
+		name, stream, pixels string
+	}{
+		{"8-bit", "FFD8FFE000104A46494600010100000100010000FFC3000B080002000301011100FFC40017000100030000000000000000000000000005040607FFDA00080101000200000EE5B2160C5FFFD9", "6496FA5078F0"},
+		{"16-bit", "FFD8FFE000104A46494600010100000100010000FFC3000B100002000301011100FFC4001800000203000000000000000000000000000A0F0C0D0EFFDA00080101000200005387EEA6188B802F58EF18EFFFD9", "1027A86104A62823204E409C"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := hex.DecodeString(tc.stream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _, _, _, _, err := Decode(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := hex.DecodeString(tc.pixels)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("decoded pixels = %X, want %s", got, tc.pixels)
+			}
+		})
+	}
+}
+
+func TestEncoderPredictor3UsesJPEGImageBoundaries(t *testing.T) {
+	enc := Encoder{width: 3, height: 2, components: 1, precision: 8, predictor: 3}
+	got, _ := enc.computeDiffs([]byte{100, 150, 250, 80, 120, 240})
+	want := []int16{-28, 50, 100, -20, 20, 90}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("prediction differences = %v, want %v", got, want)
 	}
 }
 

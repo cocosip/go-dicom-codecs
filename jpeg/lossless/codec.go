@@ -1,4 +1,4 @@
-// Package lossless provides the JPEG Lossless (SV1) codec implementation.
+// Package lossless provides the JPEG Lossless Process 14 codec implementation.
 package lossless
 
 import (
@@ -71,12 +71,6 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 	if err := losslessParams.Validate(); err != nil {
 		return fmt.Errorf("invalid JPEG Lossless parameters: %w", err)
 	}
-	predictor := losslessParams.Predictor
-	// DICOM UID 1.2.840.10008.1.2.4.57 (transfer.JPEGLossless) is Selection Value 1 only.
-	// Enforce predictor=1 for this TS to match reader expectations.
-	if c.transferSyntax == transfer.JPEGLossless || predictor == 0 {
-		predictor = 1
-	}
 
 	// Process all frames
 	frameCount := oldPixelData.FrameCount()
@@ -106,7 +100,7 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 			int(frameInfo.Height),
 			int(frameInfo.SamplesPerPixel),
 			int(frameInfo.BitDepth.BitsStored),
-			predictor,
+			losslessParams.Predictor,
 		)
 		if err != nil {
 			return fmt.Errorf("JPEG Lossless encode failed for frame %d: %w", frameIndex, err)
