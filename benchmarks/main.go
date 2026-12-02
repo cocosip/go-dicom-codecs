@@ -52,9 +52,9 @@ func profiles() []profile {
 		{"jpeg", "jpeg-sv1", "predictor=1; point-transform=0", lossless14sv1.NewLosslessSV1Codec(), nil,
 			[]string{"mono16-signed"}, []string{"ref-jpeg70"}, 0},
 		{"jpegls", "jpegls-lossless", "near=0", jlslossless.NewJPEGLSLosslessCodec(), nil,
-			[]string{"mono12-detail", "mono16-signed"}, []string{"mono12-detail"}, 0},
+			[]string{"mono12-detail", "mono16-signed", "rgb8-odd"}, []string{"mono12-detail", "ref-jls80"}, 0},
 		{"jpegls", "jpegls-near", "near=3", nearlossless.NewJPEGLSNearLosslessCodec(3), nil,
-			[]string{"mono12-detail", "mono10-inverted"}, []string{"mono12-detail"}, 3},
+			[]string{"mono12-detail", "mono10-inverted", "rgb8-odd"}, []string{"mono12-detail", "ref-jls81"}, 3},
 		{"jpeg2000", "j2k-lossless", "reversible=5/3; levels=5; progression=LRCP", j2klossless.NewCodec(), nil,
 			[]string{"mono12-detail", "mono14", "rgb8-odd"}, []string{"ref-j2k90"}, 0},
 		{"jpeg2000", "j2k-lossy", "irreversible=9/7; levels=5; rate=16; layers=1; progression=LRCP", j2klossy.NewCodecWithRate(16),
@@ -76,9 +76,7 @@ type job struct {
 }
 
 var diagnosticFixtures = map[string]string{
-	"jpeg-baseline":   "ybr422",
-	"jpegls-lossless": "ref-jls80",
-	"jpegls-near":     "ref-jls81",
+	"jpeg-baseline": "ybr422",
 }
 
 func main() {

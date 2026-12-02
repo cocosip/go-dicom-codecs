@@ -203,7 +203,7 @@ static size_t jpeg_ls(const Frame& f, unsigned syntax, bool encode, const uint8_
         charls_frame_info frame{f.width, f.height, int32_t(f.stored), int32_t(f.samples)};
         if (!handle || Charls_jpegls_encoder_set_frame_info(handle.get(), &frame)
             || Charls_jpegls_encoder_set_near_lossless(handle.get(), syntax == 81 ? 3 : 0)
-            || Charls_jpegls_encoder_set_interleave_mode(handle.get(), static_cast<charls_interleave_mode>(f.samples == 1 ? 0 : 1))
+            || Charls_jpegls_encoder_set_interleave_mode(handle.get(), static_cast<charls_interleave_mode>(f.samples == 1 ? 0 : 2))
             || Charls_jpegls_encoder_set_destination_buffer(handle.get(), output, capacity)
             || Charls_jpegls_encoder_encode_from_buffer(handle.get(), input, input_size, 0)
             || Charls_jpegls_encoder_get_bytes_written(handle.get(), &bytes)) return 0;
