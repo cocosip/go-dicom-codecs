@@ -53,7 +53,10 @@ The Go runner starts it once and sends preloaded frames using its binary
 protocol. The adapter calls libjpeg-turbo, CharLS, OpenJPEG, and OpenJPH.
 Both benchmark modes run without .NET. Build the adapter in an x64 Visual
 Studio Developer PowerShell. Supply the fo-dicom.Codecs source checkout and
-built x64 `Dicom.Native.dll` with its sibling `Dicom.Native.lib`. Set
+built x64 `Dicom.Native.dll` with its sibling `Dicom.Native.lib` from the
+patched tree described in
+[reference-codec-adjustments.md](reference-codec-adjustments.md); the
+unpatched library lacks the HTJ2K frame exports and fails to link. Set
 `$foCodecs` and `$nativeDll` to those local paths.
 
 ```powershell
@@ -75,15 +78,23 @@ Review these values and output sizes alongside the time ratios. Encoded
 hashes include headers, comments, and padding as returned by each codec.
 
 An operation or correctness failure is reported in the CSV and produces a
-nonzero exit code after the selected cases run. Both JPEG Process 14
-encoders use Predictor 2 and a point transform of 0 in this matrix. The
+nonzero exit code after the selected cases run. The JPEG Lossless profile
+uses Predictor 2, SV1 uses Predictor 1, and both use a point transform of
+0 in this matrix. The
 `mono16-unsigned` and `rgb8-odd` checks require both decoders to reproduce
 the source bytes from each encoder's stream. The `ref-jpeg-lossless-p14`
 check requires identical decoded pixels from the frozen C/C++ stream.
 
-The packed YBR 4:2:2 encode fixture and two line-interleaved RGB JPEG-LS decode fixtures
-are available explicitly via `-case ybr422`, `-case ref-jls80`, and
-`-case ref-jls81`.
+For 8-bit baseline 4:2:2 streams the Go decoder upsamples chroma with nearest
+neighbours while libjpeg-turbo filters it, so `decoder_error` there reaches
+about 100 sample values. 4:4:4 streams agree within IDCT rounding (a
+single-digit maximum error).
+
+`-case ybr422` runs the packed YBR_FULL_422 encode check. Run it without
+`-reference`: the adapter only accepts RGB color input for encoding. The two
+line-interleaved RGB JPEG-LS reference fixtures do not pass, because the
+JPEG-LS decoders accept sample-interleaved (`ILV 2`) color scans only, so
+`-case ref-jls80` and `-case ref-jls81` report an unsupported interleave mode.
 
 Use `go_over_reference` per case and direction. The native adapter reports
 the median of individually timed calls. Go reports the median of normalized

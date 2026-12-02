@@ -9,7 +9,7 @@ A Go library providing image compression/decompression codecs for medical imagin
 
 ### JPEG Family
 - ✅ **JPEG Baseline** (Process 1) - Lossy, 8-bit [1.2.840.10008.1.2.4.50]
-- ✅ **JPEG Extended** (Process 2 & 4) - Lossy, 8/12-bit [1.2.840.10008.1.2.4.51]
+- ✅ **JPEG Extended** (Process 2 & 4) - Lossy, 8-bit color and 8/12-bit monochrome [1.2.840.10008.1.2.4.51]
 - ✅ **JPEG Lossless** (Process 14) - All 7 predictors [1.2.840.10008.1.2.4.57]
 - ✅ **JPEG Lossless SV1** (Process 14, Selection 1) - Predictor 1 only [1.2.840.10008.1.2.4.70]
 
@@ -88,8 +88,8 @@ import (
 )
 
 func main() {
-    registry := codec.GetGlobalRegistry()
-    c, exists := registry.GetCodec(transfer.JPEGBaseline)
+    registry := codec.GlobalRegistry()
+    c, exists := registry.Lookup(transfer.JPEGBaseline8Bit)
     if !exists {
         panic("codec not found")
     }
@@ -277,7 +277,8 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 - **UID**: 1.2.840.10008.1.2.4.50
 - **Compression**: Lossy DCT-based
 - **Bit Depth**: 8-bit
-- **Color Spaces**: Grayscale, RGB (auto-converted to YCbCr)
+- **Color Spaces**: Grayscale, RGB; packed YBR and planar color sources are
+  converted to RGB first, and color is always stored as YCbCr 4:2:2
 - **Options**: Quality (1-100)
 - **Typical Compression**: 4-10x (quality dependent)
 
@@ -285,7 +286,8 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 - **UID**: 1.2.840.10008.1.2.4.51
 - **Compression**: Lossy DCT-based
 - **Bit Depth**: 8-bit and 12-bit
-- **Color Spaces**: Grayscale, RGB
+- **Color Spaces**: Grayscale at 8 and 12-bit; RGB at 8-bit only (the native
+  12-bit sequential path is monochrome)
 - **Options**: Quality (1-100)
 - **Typical Compression**: 2-13x (quality and bit-depth dependent)
 - **Status**: ✅ Production ready
@@ -293,16 +295,11 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 ### JPEG Lossless (All Predictors)
 - **UID**: 1.2.840.10008.1.2.4.57
 - **Compression**: Lossless prediction-based (7 predictors)
-- **Bit Depth**: 2-16 bits (8-11 bit fully tested)
+- **Bit Depth**: 2-16 bits, signed and unsigned
 - **Color Spaces**: Grayscale, RGB
-- **Predictors**:
-  - Predictor 1 (Left): 1.90x compression
-  - Predictor 2 (Above): 1.53x compression
-  - Predictor 3 (Above-Left): 1.50x compression
-  - **Predictor 4 (Ra+Rb-Rc): 3.64x compression** ⭐ Recommended
-  - Predictor 5 (Adaptive): 1.91x compression
-  - Predictor 6 (Adaptive): 1.89x compression
-  - Predictor 7 (Average): 1.52x compression
+- **Predictors**: 1 (left), 2 (above), 3 (above-left), 4 (Ra+Rb-Rc),
+  5 (Ra+((Rb-Rc)>>1)), 6 (Rb+((Ra-Rc)>>1)), 7 ((Ra+Rb)/2); 0 auto-selects
+  the lowest-variance predictor
 - **Perfect Reconstruction**: Yes (0 errors)
 - **Status**: ✅ Production ready
 
@@ -311,7 +308,6 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 - **Compression**: Lossless prediction-based (Predictor 1 only)
 - **Bit Depth**: 2-16 bits
 - **Color Spaces**: Grayscale, RGB
-- **Typical Compression**: 1.90x
 - **Perfect Reconstruction**: Yes (0 errors)
 - **Status**: ✅ Production ready
 
@@ -398,46 +394,47 @@ codec matrix. The benchmark uses the corpus in `benchmarks/fixtures/`.
 See the [benchmark guide](docs/codec-performance-validation.md) for codec and
 fixture filters, corpus regeneration, and the optional C/C++ comparison.
 
-Benchmarks measured on **Intel Core Ultra 9 185H**, Windows, `go test -bench=BenchmarkCodec -benchtime=3s`.
-Images are **512×512 grayscale 8-bit** unless noted.
+Benchmarks measured on **Intel Core i5-9400**, Windows, Go 1.27.4,
+`go test -bench=BenchmarkCodec -benchtime=3s`. Images are **512×512
+grayscale 8-bit** unless noted; JPEG quality is 85.
 
 ### RLE
 
 | Operation | Time/op | Throughput |
 |-----------|---------|-----------|
-| Encode    | ~0.86ms | 306 MB/s  |
-| Decode    | ~0.07ms | 3998 MB/s |
+| Encode    | ~0.84ms | 312 MB/s  |
+| Decode    | ~0.05ms | 5044 MB/s |
 
 ### JPEG Family
 
 | Codec              | Encode time | Encode MB/s | Decode time | Decode MB/s |
 |--------------------|-------------|-------------|-------------|-------------|
-| JPEG Baseline      | ~6.8ms      | 38 MB/s     | ~30.7ms     | 9 MB/s      |
-| JPEG Extended      | ~5.7ms      | 46 MB/s     | ~3.0ms      | 88 MB/s     |
-| JPEG Lossless      | ~7.7ms      | 34 MB/s     | ~23ms       | 11 MB/s     |
-| JPEG Lossless SV1  | ~7.7ms      | 34 MB/s     | ~22ms       | 12 MB/s     |
+| JPEG Baseline      | ~3.3ms      | 80 MB/s     | ~1.2ms      | 220 MB/s    |
+| JPEG Extended      | ~3.3ms      | 79 MB/s     | ~3.5ms      | 74 MB/s     |
+| JPEG Lossless      | ~2.1ms      | 127 MB/s    | ~1.8ms      | 144 MB/s    |
+| JPEG Lossless SV1  | ~2.1ms      | 125 MB/s    | ~1.8ms      | 146 MB/s    |
 
 ### JPEG-LS Family
 
 | Codec                    | Encode time | Encode MB/s | Decode time | Decode MB/s |
 |--------------------------|-------------|-------------|-------------|-------------|
-| JPEG-LS Lossless         | ~6.2ms      | 42 MB/s     | ~7.9ms      | 33 MB/s     |
-| JPEG-LS Near-Lossless    | ~10ms       | 26 MB/s     | ~8.5ms      | 31 MB/s     |
+| JPEG-LS Lossless         | ~8.9ms      | 29 MB/s     | ~9.4ms      | 28 MB/s     |
+| JPEG-LS Near-Lossless    | ~15.4ms     | 17 MB/s     | ~10.0ms     | 26 MB/s     |
 
-### JPEG 2000 Family
+### JPEG 2000 Family (128×128 mono 8-bit)
 
 | Codec              | Encode time | Encode MB/s | Decode time | Decode MB/s |
 |--------------------|-------------|-------------|-------------|-------------|
-| JPEG 2000 Lossless | ~15.8ms     | 4.2 MB/s    | ~9.3ms      | 7.0 MB/s    |
-| JPEG 2000 Lossy    | ~25.3ms     | 2.6 MB/s    | ~6.8ms      | 9.6 MB/s    |
+| JPEG 2000 Lossless | ~6.8ms      | 2.4 MB/s    | ~3.3ms      | 5.0 MB/s    |
+| JPEG 2000 Lossy    | ~8.4ms      | 1.9 MB/s    | ~1.6ms      | 10.3 MB/s   |
 
 ### HTJ2K Family (256×256 images)
 
 | Codec              | Encode time | Encode MB/s | Decode time | Decode MB/s |
 |--------------------|-------------|-------------|-------------|-------------|
-| HTJ2K Lossless     | ~2.9ms      | 22 MB/s     | ~12.5ms     | 5.2 MB/s    |
-| HTJ2K RPCL Lossless| ~2.8ms      | 23 MB/s     | ~12.3ms     | 5.3 MB/s    |
-| HTJ2K Lossy        | ~4.2ms      | 16 MB/s     | ~21.3ms     | 3.1 MB/s    |
+| HTJ2K Lossless     | ~3.1ms      | 21 MB/s     | ~20.1ms     | 3.3 MB/s    |
+| HTJ2K RPCL Lossless| ~3.2ms      | 20 MB/s     | ~21.1ms     | 3.1 MB/s    |
+| HTJ2K Lossy        | ~5.3ms      | 12 MB/s     | ~21.7ms     | 3.0 MB/s    |
 
 Run `go test -bench=BenchmarkCodec -benchtime=3s ./...` to reproduce on your platform.
 

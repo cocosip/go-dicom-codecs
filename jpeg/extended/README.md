@@ -2,121 +2,83 @@
 
 **Transfer Syntax UID**: 1.2.840.10008.1.2.4.51
 
-## 状态
+Lossy sequential DCT for 8-bit and 12-bit samples (ITU-T T.81 Process 2 and 4).
 
-✅ **已完成** - 支持 8-bit 和 12-bit，所有测试通过
+## Implementation
 
-## 技术规范
+- **8-bit** input is encoded with the [`jpeg/baseline`](../baseline) encoder and
+  therefore starts with SOF0, the same marker that the fo-dicom Native codec
+  writes for this transfer syntax. Eight-bit decoding uses Go's `image/jpeg`
+  decoder.
+- **12-bit** input uses the native sequential DCT implementation in this
+  package: SOF1 with precision 12, its own forward and inverse DCT, per-image
+  optimal Huffman tables, and a JFIF APP0 header. The 12-bit path is
+  monochrome only (`components == 1`).
 
-JPEG Extended (SOF1) 支持：
-- **位深度**: 8-bit 和 12-bit
-- **压缩类型**: 有损 (DCT-based)
-- **颜色空间**: Grayscale, RGB
-- **质量控制**: 1-100 (可配置)
+In the benchmark corpus, the 12-bit encoder output is byte-identical to
+libjpeg-turbo through the C/C++ reference adapter. The 12-bit decoder differs
+from libjpeg-turbo by at most one sample per pixel because of IDCT rounding.
 
-## 实现方法
+## Usage
 
-当前实现使用 Go 标准库的 `image/jpeg` 作为基础，并进行扩展：
-
-### 8-bit 编码
-1. 使用标准 JPEG 编码器直接编码
-2. 保持 SOF0 标记
-
-### 12-bit 编码
-1. 将 12-bit 像素数据缩放到 8-bit (0-4095 → 0-255)
-2. 使用标准 JPEG 编码器编码
-3. 修改 SOF0 标记为 SOF1
-4. 更新精度字段为 12
-
-### 解码
-1. 检测 SOF 标记中的精度字段
-2. 对于 12-bit 数据，临时转换 SOF1 → SOF0
-3. 使用标准解码器解码
-4. 将 8-bit 结果缩放回 12-bit (0-255 → 0-4095)
-
-## 测试结果
-
-所有测试通过，验证了以下功能：
-
-### 8-bit 性能
-- ✅ 压缩比: 2.37x
-- ✅ 最大像素差: 17
-- ✅ 平均像素差: 1.69
-
-### 12-bit 性能
-- ✅ 压缩比: 12.74x
-- ✅ 最大像素差: 32
-- ✅ 平均像素差: 11.88
-
-### RGB 支持
-- ✅ 压缩比: 4.23x
-- ✅ 最大像素差: 8
-
-### 其他功能
-- ✅ 参数验证
-- ✅ 质量级别控制
-- ✅ Codec 注册
-- ✅ DICOM 集成
-
-## 使用示例
+### Direct functions
 
 ```go
 import "github.com/cocosip/go-dicom-codecs/jpeg/extended"
 
-// 编码 12-bit 灰度图像
-jpegData, err := extended.Encode(pixelData, width, height, 1, 12, 85)
+// 12-bit monochrome: samples are 16-bit little-endian words.
+encoded, err := extended.Encode(pixelData, width, height, 1, 12, 90)
 
-// 解码
-pixels, w, h, comp, bitDepth, err := extended.Decode(jpegData)
-
-// 使用 Codec 接口
-codec := extended.NewExtendedCodec(12, 85)
-encoded, err := codec.Encode(frameData)
-decoded, err := codec.Decode(encoded)
+decoded, w, h, components, bitDepth, err := extended.Decode(encoded)
 ```
 
-## 注册到 DICOM
+`EncodeSimple` and `DecodeSimple` are aliases that take the same arguments.
+
+### Codec interface
 
 ```go
-import (
-    "github.com/cocosip/go-dicom-codecs/jpeg/extended"
-    "github.com/cocosip/go-dicom/pkg/dicom/transfer"
-)
-
-// 注册 12-bit Extended codec
-extended.RegisterExtendedCodec(12, 85)
-
-// 使用
-registry := codec.GetGlobalRegistry()
-codec, err := registry.GetCodec(transfer.JPEGExtended12Bit)
+c := extended.NewExtendedCodec(12, 90)      // bitDepth 8 or 12, quality 1-100
+params := extended.NewExtendedParameters().
+    WithQuality(90).
+    WithBitDepth(12)
+err := c.Encode(ctx, srcPixelData, dstPixelData, params) // codec.FrameSource/FrameSink
 ```
 
-## 实现说明
+`NewExtendedCodec` clamps an invalid bit depth to 12 and an invalid quality to
+90. `Codec.Encode` rejects source data with `BitsStored > 12`.
 
-**质量损失**: 12-bit 通过 8-bit 编码的方法会导致一定的质量损失：
-- 降采样: 12-bit → 8-bit 会丢失低 4-bit 的精度
-- 升采样: 8-bit → 12-bit 无法恢复原始精度
+### Registry
 
-**适用场景**:
-- ✅ 需要 12-bit 有损压缩
-- ✅ 压缩比比质量更重要
-- ❌ 需要无损 12-bit: 请使用 JPEG Lossless
+```go
+extended.RegisterExtendedCodec(12, 90) // replaces the registered .51 codec
 
-## 已知限制
+c, ok := codec.GlobalRegistry().Lookup(transfer.JPEGExtended12Bit)
+```
 
-1. **12-bit 质量**: 由于通过 8-bit 中转，12-bit 图像会有一定质量损失
-2. **精度限制**: 12-bit 实际精度约为 8-bit 的精度
-3. **替代方案**:
-   - 12-bit 无损: 使用 JPEG Lossless
-   - 原生 12-bit DCT: 需要完全定制的 DCT/IDCT 实现
+The parameters also accept the names `"quality"` and `"bitDepth"` through
+`SetParameter`.
 
-## 参考
+## Measured results
 
-- ITU-T T.81 (JPEG Standard) - Section on Extended Sequential DCT
-- DICOM PS3.5 - Section 8.2.1 (JPEG Image Compression)
-- Go image/jpeg: https://pkg.go.dev/image/jpeg
+Corpus: [benchmarks/fixtures](../../benchmarks/fixtures), quality 90, from
+`go run ./benchmarks -codec jpeg`.
 
----
+| Case | Raw bytes | Encoded | Max error | MSE |
+| --- | --- | --- | --- | --- |
+| `mono12-detail` 256×256, 12-bit | 131072 | 27690 | 14 | 7.35 |
+| `mono12-smooth` 288×288 frame 0 | 165888 | 5785 | 12 | 0.74 |
+| `mono12-smooth` 288×288 frame 1 | 165888 | 7173 | 15 | 1.03 |
 
-**测试状态**: ✅ 100% 通过 (11/11 tests)
-**最后更新**: 2025-11-10
+## Limits
+
+- The native 12-bit path supports one monochrome component. 12-bit color is
+  not implemented; encoding rejects it.
+- Eight-bit color input must be interleaved RGB; unlike the baseline codec,
+  this codec does not convert packed YBR or planar sources.
+- The codec is lossy. Use [JPEG Lossless](../lossless) for UID .57.
+
+## References
+
+- ITU-T T.81: Sequential DCT processes 2 and 4
+- DICOM PS3.5 A.4.1: JPEG image compression
+- [Validation guide](../../docs/codec-performance-validation.md)

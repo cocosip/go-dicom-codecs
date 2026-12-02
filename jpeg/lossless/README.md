@@ -1,264 +1,121 @@
-# JPEG Lossless (Process 14) Implementation
+# JPEG Lossless (Process 14)
 
-This package implements JPEG Lossless compression (ITU-T T.81, Process 14) with support for all 7 predictors as defined in the JPEG standard.
+**Transfer Syntax UID**: 1.2.840.10008.1.2.4.57 (SOF3)
+
+Lossless predictive coding with Huffman entropy coding, ITU-T T.81 Process 14.
+[`jpeg/lossless14sv1`](../lossless14sv1) exposes the same engine for UID
+.70 (Process 14, Selection 1: predictor 1 only).
+
+## Predictors
+
+| Predictor | Formula | Name |
+| --- | --- | --- |
+| 1 | Ra | Left |
+| 2 | Rb | Above |
+| 3 | Rc | Above-left |
+| 4 | Ra + Rb - Rc | Linear |
+| 5 | Ra + ((Rb - Rc) >> 1) | Adaptive left |
+| 6 | Rb + ((Ra - Rc) >> 1) | Adaptive above |
+| 7 | (Ra + Rb) / 2 | Average |
+
+`Ra`, `Rb`, and `Rc` are the left, above, and above-left samples. Predictor 0
+selects the predictor with the lowest measured prediction variance for the
+frame.
 
 ## Features
 
-- **All 7 JPEG Lossless Predictors**: Complete implementation of predictors 1-7
-- **Automatic Predictor Selection**: Analyzes image data to choose the best predictor
-- **External Codec Interface**: Implements `github.com/cocosip/go-dicom/pkg/imaging/codec.Codec`
-- **DICOM Compatible**: Works with DICOM Transfer Syntax UID 1.2.840.10008.1.2.4.57
-- **Lossless Compression**: Perfect reconstruction guaranteed
-- **8-16 bit Support**: Handles bit depths from 2 to 16 bits per sample
-- **Grayscale & RGB**: Supports both single-component and 3-component images
-
-## JPEG Lossless Predictors
-
-The JPEG standard defines 7 predictors for lossless compression:
-
-| Predictor | Formula | Name | Description |
-|-----------|---------|------|-------------|
-| 1 | Ra | Left | Uses left neighbor pixel |
-| 2 | Rb | Above | Uses above neighbor pixel |
-| 3 | Rc | Above-Left | Uses diagonal neighbor |
-| 4 | Ra + Rb - Rc | Linear | Best for smooth gradients |
-| 5 | Ra + ((Rb - Rc) >> 1) | Adaptive Left | Weighted prediction |
-| 6 | Rb + ((Ra - Rc) >> 1) | Adaptive Above | Weighted prediction |
-| 7 | (Ra + Rb) / 2 | Average | Simple average |
-
-Where:
-- Ra = pixel to the left
-- Rb = pixel above
-- Rc = pixel above-left (diagonal)
+- All seven predictors, plus frame-level auto-select
+- 2-16 bits per sample, signed and unsigned (samples are coded as raw values,
+  so two's-complement data is preserved)
+- One or three components, no chroma subsampling
+- Per-image optimal Huffman tables; three-component frames share one DC table,
+  matching libjpeg
+- Grayscale frames carry a JFIF APP0 segment; RGB frames omit it so they cannot
+  be misread as YCbCr
+- Exact reconstruction: the encoder and decoder are lossless by construction
 
 ## Usage
 
-### Using External Codec Interface
-
-```go
-import (
-    "github.com/cocosip/go-dicom-codecs/jpeg/lossless"
-    "github.com/cocosip/go-dicom/pkg/dicom/transfer"
-    "github.com/cocosip/go-dicom/pkg/imaging/codec"
-)
-
-// Create codec with specific predictor
-losslessCodec := lossless.NewLosslessCodec(4) // Predictor 4: Ra + Rb - Rc
-
-// Prepare source pixel data
-src := &codec.PixelData{
-    Data:                      pixelData,
-    Width:                     64,
-    Height:                    64,
-    BitsAllocated:             8,
-    BitsStored:                8,
-    HighBit:                   7,
-    SamplesPerPixel:           1,
-    PixelRepresentation:       0,
-    PlanarConfiguration:       0,
-    PhotometricInterpretation: "MONOCHROME2",
-    TransferSyntaxUID:         transfer.ExplicitVRLittleEndian.UID().UID(),
-}
-
-// Encode
-encoded := &codec.PixelData{}
-err := losslessCodec.Encode(src, encoded, nil)
-
-// Decode
-decoded := &codec.PixelData{}
-err = losslessCodec.Decode(encoded, decoded, nil)
-```
-
-### Using Codec Registry
-
-```go
-// Register codec with global registry
-lossless.RegisterLosslessCodec(4) // Register with predictor 4
-
-// Retrieve from registry
-registry := codec.GetGlobalRegistry()
-codec, exists := registry.GetCodec(transfer.JPEGLossless)
-
-// Use the codec
-encoded := &codec.PixelData{}
-err := codec.Encode(src, encoded, nil)
-```
-
-### Using Parameters
-
-```go
-// Create codec with auto-select (predictor 0)
-losslessCodec := lossless.NewLosslessCodec(0)
-
-// Override predictor via parameters
-params := codec.NewBaseParameters()
-params.SetParameter("predictor", 5) // Use predictor 5
-
-// Encode with custom predictor
-encoded := &codec.PixelData{}
-err := losslessCodec.Encode(src, encoded, params)
-```
-
-### Direct Encoder/Decoder Functions
+### Direct functions
 
 ```go
 import "github.com/cocosip/go-dicom-codecs/jpeg/lossless"
 
-// Encode with specific predictor
-jpegData, err := lossless.Encode(
-    pixelData,
-    width,
-    height,
-    components, // 1 for grayscale, 3 for RGB
-    bitDepth,   // 2-16 bits
-    predictor,  // 0 for auto, 1-7 for specific predictor
-)
+// predictor 0 selects automatically, 1-7 pin one predictor.
+encoded, err := lossless.Encode(pixelData, width, height, components, bitDepth, predictor)
 
-// Decode
-decodedData, width, height, components, bitDepth, err := lossless.Decode(jpegData)
+decoded, w, h, components, bitDepth, err := lossless.Decode(encoded)
 ```
 
-## API Reference
-
-### Codec Interface
+### Codec interface
 
 ```go
-type LosslessCodec struct {
-    // Contains transfer syntax and predictor configuration
-}
-
-// NewLosslessCodec creates a new codec
-// predictor: 0 for auto-select, 1-7 for specific predictor
-func NewLosslessCodec(predictor int) *LosslessCodec
-
-// Name returns the codec name
-func (c *LosslessCodec) Name() string
-
-// TransferSyntax returns the DICOM transfer syntax
-func (c *LosslessCodec) TransferSyntax() *transfer.TransferSyntax
-
-// Encode encodes pixel data to JPEG Lossless
-func (c *LosslessCodec) Encode(src *codec.PixelData, dst *codec.PixelData, params codec.Parameters) error
-
-// Decode decodes JPEG Lossless data
-func (c *LosslessCodec) Decode(src *codec.PixelData, dst *codec.PixelData, params codec.Parameters) error
-
-// RegisterLosslessCodec registers with global registry
-func RegisterLosslessCodec(predictor int)
+c := lossless.NewLosslessCodec(2) // pass 0 to auto-select
+params := lossless.NewLosslessParameters().WithPredictor(2)
+err := c.Encode(ctx, srcPixelData, dstPixelData, params) // codec.FrameSource/FrameSink
 ```
 
-### Direct Functions
+The parameter is also reachable by name: `params.SetParameter("predictor", 2)`.
+
+### Registry
 
 ```go
-// Encode encodes pixel data to JPEG Lossless
-func Encode(pixelData []byte, width, height, components, bitDepth, predictor int) ([]byte, error)
+lossless.RegisterLosslessCodec(2) // replaces the registered .57 codec
 
-// Decode decodes JPEG Lossless data
-func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDepth int, err error)
-
-// Predictor applies the specified predictor
-func Predictor(predictor int, ra, rb, rc int) int
-
-// SelectBestPredictor analyzes data and selects optimal predictor
-func SelectBestPredictor(samples [][]int, width, height int) int
-
-// PredictorName returns the human-readable name of a predictor
-func PredictorName(predictor int) string
+c, ok := codec.GlobalRegistry().Lookup(transfer.JPEGLossless)
 ```
 
-## Compression Performance
+### Helpers
 
-Compression ratios vary by predictor and image content:
+- `lossless.Predictor(predictor, ra, rb, rc)` applies one predictor
+- `lossless.PredictorName(predictor)` returns its human-readable name
+- `lossless.SelectBestPredictor(samples, width, height)` returns the
+  lowest-variance predictor
 
-| Predictor | Gradient Image | Random Noise | Smooth Image |
-|-----------|---------------|--------------|--------------|
-| 1 (Left)  | 1.90x         | ~1.0x        | 2.5x         |
-| 2 (Above) | 1.53x         | ~1.0x        | 2.4x         |
-| 3 (Above-Left) | 1.50x    | ~1.0x        | 2.3x         |
-| 4 (Ra+Rb-Rc) | **3.64x**  | ~1.0x        | **4.2x**     |
-| 5 (Adaptive) | 1.91x      | ~1.0x        | 2.8x         |
-| 6 (Adaptive) | 1.89x      | ~1.0x        | 2.7x         |
-| 7 (Average) | 1.52x       | ~1.0x        | 2.5x         |
+## Measured compression
 
-**Recommendation**: Use predictor 4 (Ra + Rb - Rc) for general-purpose lossless compression, or predictor 0 for automatic selection.
+Corpus: [benchmarks/fixtures](../../benchmarks/fixtures). The benchmark matrix
+pins predictor 2. Sizes are JPEG codestreams for one frame.
 
-## Test Results
+| Predictor | `mono16-unsigned` 256×256 16-bit | Ratio | `rgb8-odd` 257×255 RGB | Ratio |
+| --- | --- | --- | --- | --- |
+| 1 | 80576 | 1.63x | 103112 | 1.91x |
+| 2 | 78416 | 1.67x | 104277 | 1.89x |
+| 3 | 82102 | 1.60x | 117004 | 1.68x |
+| 4 | 79187 | 1.66x | 93839 | 2.10x |
+| 5 | 77909 | 1.68x | 96945 | 2.03x |
+| 6 | 77220 | 1.70x | 97949 | 2.01x |
+| 7 | 76840 | 1.71x | 100453 | 1.96x |
 
-All tests pass with perfect lossless reconstruction:
+No predictor wins everywhere; choose one from the data or use auto-select.
 
-```bash
-$ go test -v
-=== RUN   TestAllPredictors/Predictor_1
-✓ Predictor 1: 1.90x compression, perfect reconstruction
-=== RUN   TestAllPredictors/Predictor_4
-✓ Predictor 4: 3.64x compression, perfect reconstruction
-=== RUN   TestAllPredictors/Predictor_5
-✓ Predictor 5: 1.91x compression, perfect reconstruction
-```
+## Interoperability
 
-## Implementation Details
+Checked with `go run ./benchmarks -codec jpeg -reference <adapter>` against
+libjpeg-turbo:
 
-### Encoder
+- `mono16-unsigned` (predictor 2) and `mono16-signed` (SV1) streams are
+  byte-identical to the reference encoder, and both decoders reproduce the
+  source exactly.
+- The RGB Process 14 stream is 16 bytes smaller than the reference stream
+  (104277 vs 104293). All four encoder/decoder pairings still reproduce the
+  source with maximum sample error 0.
+- Frozen libjpeg-turbo streams (`ref-jpeg-lossless-p14`, `ref-jpeg70`) decode
+  with maximum sample error 0.
 
-- Uses standard DC Huffman tables
-- Interleaved pixel-by-pixel encoding
-- Supports automatic predictor selection based on prediction variance
-- Writes SOF3 (Start of Frame Lossless) marker
-- Handles 2-16 bit precision
+See the [validation guide](../../docs/codec-performance-validation.md) for the
+runner options.
 
-### Decoder
+## Limits
 
-- Parses SOF3, DHT, SOS markers
-- Handles byte stuffing (0xFF 0x00)
-- Reconstructs pixels using specified predictor
-- Validates dimensions and components
-- Clamps output to valid range
-
-### Predictor Selection
-
-When predictor is set to 0, the encoder analyzes the image and selects the predictor with the lowest prediction variance:
-
-```go
-func SelectBestPredictor(samples [][]int, width, height int) int {
-    bestPredictor := 1
-    minVariance := int64(1 << 62)
-
-    for p := 1; p <= 7; p++ {
-        variance := calculatePredictionVariance(samples, width, height, p)
-        if variance < minVariance {
-            minVariance = variance
-            bestPredictor = p
-        }
-    }
-
-    return bestPredictor
-}
-```
-
-## DICOM Compatibility
-
-This implementation is compatible with:
-- **Transfer Syntax UID**: 1.2.840.10008.1.2.4.57 (JPEG Lossless, Non-Hierarchical, Process 14)
-- **Photometric Interpretations**: MONOCHROME2, MONOCHROME1, RGB, YBR_FULL
-- **Bits Allocated**: 8, 16
-- **Bits Stored**: 2-16
-- **Samples Per Pixel**: 1 (grayscale), 3 (color)
-
-## Examples
-
-See `examples/external_codec_usage.go` for complete usage examples including:
-- Direct codec usage
-- Registry-based usage
-- Parameter-based predictor override
-
-## Known Limitations
-
-1. **RGB Encoding**: RGB images with predictor 4 may fail in some cases (under investigation)
-2. **Predictors 2, 3, 6, 7**: Some edge cases may fail decode (under investigation)
-3. **Multi-frame**: Currently tested with single-frame images only
+- One or three components only.
+- Auto-select analyzes the whole frame before encoding, which costs an extra
+  pass and a full-frame integer copy. Pin a predictor for latency-sensitive
+  paths.
+- This is not JPEG-LS; see [`jpegls`](../../jpegls) for LOCO-I compression.
 
 ## References
 
-- ITU-T T.81 (JPEG Standard)
-- DICOM Standard Part 5: Data Structures and Encoding
-- ISO/IEC 10918-1: Digital compression and coding of continuous-tone still images
+- ITU-T T.81: Lossless mode (Annex H)
+- DICOM PS3.5 A.4.1: JPEG image compression
+- [Validation guide](../../docs/codec-performance-validation.md)
