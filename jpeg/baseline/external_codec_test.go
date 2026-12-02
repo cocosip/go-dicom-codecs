@@ -8,6 +8,7 @@ import (
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/imaging/colorconv"
 	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
@@ -225,6 +226,92 @@ func TestBaselineCodecRGB(t *testing.T) {
 		t.Errorf("RGB appears corrupted: max diff %d", maxDiff)
 	} else {
 		t.Logf("RGB lossy compression completed (max diff within expected range)")
+	}
+}
+
+func TestBaselineCodecEncodesPackedYBR422Source(t *testing.T) {
+	const width, height = 8, 6
+	rgb := make([]byte, width*height*3)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			offset := (y*width + x) * 3
+			rgb[offset] = byte(x * 24)
+			rgb[offset+1] = byte(y * 32)
+			rgb[offset+2] = byte((x + y) * 16)
+		}
+	}
+	// YBR_FULL_422 stores Y1 Y2 Cb Cr for every pixel pair.
+	packed := make([]byte, 0, width*height*2)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x += 2 {
+			a := (y*width + x) * 3
+			b := a + 3
+			y1, y2, cb, cr := colorconv.RGBToYBRFull422(
+				rgb[a], rgb[a+1], rgb[a+2], rgb[b], rgb[b+1], rgb[b+2])
+			packed = append(packed, y1, y2, cb, cr)
+		}
+	}
+
+	frameInfo := &codec.FrameInfo{
+		Width:  width,
+		Height: height,
+
+		SamplesPerPixel: 3, BitDepth: pixel.BitDepth{BitsAllocated: 8, BitsStored: 8, HighBit: 7, IsSigned: pixel.Representation(0).IsSigned()}, PixelRepresentation: pixel.Representation(0), PlanarConfiguration: pixel.PlanarConfiguration(0), PhotometricInterpretation: *pixel.MustParsePhotometricInterpretation(photometricYbrFull422),
+	}
+	src := codecHelpers.NewTestPixelData(frameInfo)
+	if err := src.AddFrame(context.Background(), packed); err != nil {
+		t.Fatalf("AddFrame error: %v", err)
+	}
+
+	baselineCodec := NewBaselineCodec(95)
+	encoded := codecHelpers.NewTestPixelData(frameInfo)
+	if err := baselineCodec.Encode(context.Background(), src, encoded, nil); err != nil {
+		t.Fatalf("Encode of packed YBR_FULL_422 failed: %v", err)
+	}
+	if got := encoded.FrameInfo().PhotometricInterpretation.Value; got != pixel.YbrFull422.Value {
+		t.Fatalf("encoded photometric interpretation = %q, want %q", got, pixel.YbrFull422.Value)
+	}
+
+	decoded := codecHelpers.NewTestPixelData(frameInfo)
+	if err := baselineCodec.Decode(context.Background(), encoded, decoded, nil); err != nil {
+		t.Fatalf("Decode failed: %v", err)
+	}
+	out, err := decoded.Frame(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != len(rgb) {
+		t.Fatalf("decoded length = %d, want %d", len(out), len(rgb))
+	}
+	maxDiff := 0
+	for i := range rgb {
+		diff := int(rgb[i]) - int(out[i])
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > maxDiff {
+			maxDiff = diff
+		}
+	}
+	if maxDiff > 60 {
+		t.Fatalf("decoded RGB differs from the source by %d (expected <= 60 at quality 95)", maxDiff)
+	}
+}
+
+func TestBaselineCodecRejectsSixteenBitPackedYBR(t *testing.T) {
+	frameInfo := &codec.FrameInfo{
+		Width:  4,
+		Height: 2,
+
+		SamplesPerPixel: 3, BitDepth: pixel.BitDepth{BitsAllocated: 16, BitsStored: 8, HighBit: 7, IsSigned: pixel.Representation(0).IsSigned()}, PixelRepresentation: pixel.Representation(0), PlanarConfiguration: pixel.PlanarConfiguration(0), PhotometricInterpretation: *pixel.MustParsePhotometricInterpretation(photometricYbrFull422),
+	}
+	src := codecHelpers.NewTestPixelData(frameInfo)
+	if err := src.AddFrame(context.Background(), make([]byte, 4*2*2*2)); err != nil {
+		t.Fatalf("AddFrame error: %v", err)
+	}
+	dst := codecHelpers.NewTestPixelData(frameInfo)
+	if err := NewBaselineCodec(90).Encode(context.Background(), src, dst, nil); err == nil {
+		t.Fatal("expected Encode to reject 16-bit YBR_FULL_422")
 	}
 }
 

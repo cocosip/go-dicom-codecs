@@ -6,6 +6,7 @@ import (
 
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/imaging/colorconv"
 	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
@@ -77,7 +78,8 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		return fmt.Errorf("invalid JPEG Baseline parameters: %w", err)
 	}
 	quality := baselineParams.Quality
-	if frameInfo.SamplesPerPixel == 3 && frameInfo.PhotometricInterpretation.Value == pixel.RGBPhotometric.Value {
+	if frameInfo.SamplesPerPixel == 3 {
+		// The encoder always stores color as YCbCr 4:2:2.
 		if err := setOutputColorMetadata(newPixelData, frameInfo, pixel.YbrFull422, pixel.InterleavedPlanar); err != nil {
 			return fmt.Errorf("failed to set encoded frame metadata: %w", err)
 		}
@@ -97,6 +99,28 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 
 		if len(frameData) == 0 {
 			return fmt.Errorf("frame %d pixel data is empty", frameIndex)
+		}
+
+		// JPEG color encoding reads interleaved RGB. Convert packed YBR and
+		// planar sources so the frame API accepts the layouts DICOM permits.
+		if frameInfo.SamplesPerPixel == 3 &&
+			(frameInfo.PhotometricInterpretation.Value != pixel.RGBPhotometric.Value ||
+				frameInfo.PlanarConfiguration != pixel.InterleavedPlanar) {
+			switch frameInfo.PhotometricInterpretation.Value {
+			case pixel.YbrFull.Value, pixel.YbrFull422.Value, pixel.YbrPartial422.Value:
+				if frameInfo.BitDepth.BitsAllocated != 8 {
+					return fmt.Errorf("JPEG Baseline requires 8-bit allocated samples to convert %s on frame %d",
+						frameInfo.PhotometricInterpretation.Value, frameIndex)
+				}
+			}
+			frameData, err = colorconv.ConvertToRGBWithBitDepth(frameData,
+				int(frameInfo.Width), int(frameInfo.Height),
+				frameInfo.PhotometricInterpretation, frameInfo.PlanarConfiguration,
+				int(frameInfo.BitDepth.BitsAllocated), int(frameInfo.BitDepth.BitsStored),
+				int(frameInfo.BitDepth.HighBit))
+			if err != nil {
+				return fmt.Errorf("JPEG Baseline color conversion failed for frame %d: %w", frameIndex, err)
+			}
 		}
 
 		// Encode using the baseline encoder
