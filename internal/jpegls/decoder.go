@@ -1,23 +1,30 @@
-package lossless
+package jpegls
 
 import (
 	"bytes"
 	"fmt"
 	"io"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
-	"github.com/cocosip/go-dicom-codecs/jpegls/runmode"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
-// Decoder represents a JPEG-LS lossless decoder
+// Decoder represents a JPEG-LS decoder. The NEAR parameter is read from the
+// scan header, so one decoder handles both lossless (NEAR=0) and
+// near-lossless (NEAR>0) streams.
 type Decoder struct {
 	width      int
 	height     int
 	components int
 	bitDepth   int
 	maxVal     int
+	near       int
 	interleave int
 	traits     Traits
+	// LSE preset parameters, which precede the scan header and must be applied
+	// only once NEAR is known.
+	lseT1, lseT2, lseT3 int
+	lseReset            int
 
 	contextTable   *ContextTable
 	quantizer      *GradientQuantizer
@@ -37,24 +44,24 @@ func (dec *Decoder) computeErrorValue(delta int) int {
 	return int(int16(delta))
 }
 
-// Decode decodes JPEG-LS compressed data
-// Returns: pixelData, width, height, components, bitDepth, error
-func Decode(jpegLSData []byte) ([]byte, int, int, int, int, error) {
+// Decode decodes JPEG-LS compressed data.
+// Returns: pixelData, width, height, components, bitDepth, near, error
+func Decode(jpegLSData []byte) ([]byte, int, int, int, int, int, error) {
 	decoder := NewDecoder()
 	return decoder.decode(jpegLSData)
 }
 
 // decode performs the actual decoding
-func (dec *Decoder) decode(jpegLSData []byte) ([]byte, int, int, int, int, error) {
-	reader := standard.NewReader(jpegLSData)
+func (dec *Decoder) decode(jpegLSData []byte) ([]byte, int, int, int, int, int, error) {
+	reader := jpegseg.NewReader(jpegLSData)
 
 	// Read SOI marker
 	marker, err := reader.ReadMarker()
 	if err != nil {
-		return nil, 0, 0, 0, 0, err
+		return nil, 0, 0, 0, 0, 0, err
 	}
-	if marker != standard.MarkerSOI {
-		return nil, 0, 0, 0, 0, standard.ErrInvalidSOI
+	if marker != jpegseg.MarkerSOI {
+		return nil, 0, 0, 0, 0, 0, jpegseg.ErrInvalidSOI
 	}
 
 	// Parse segments
@@ -64,59 +71,59 @@ func (dec *Decoder) decode(jpegLSData []byte) ([]byte, int, int, int, int, error
 			if err == io.EOF {
 				break
 			}
-			return nil, 0, 0, 0, 0, err
+			return nil, 0, 0, 0, 0, 0, err
 		}
 
 		switch marker {
 		case 0xFFF7: // SOF55 (JPEG-LS)
 			if err := dec.parseSOF55(reader); err != nil {
-				return nil, 0, 0, 0, 0, err
+				return nil, 0, 0, 0, 0, 0, err
 			}
 
 		case 0xFFF8: // LSE (JPEG-LS parameters)
 			if err := dec.parseLSE(reader); err != nil {
-				return nil, 0, 0, 0, 0, err
+				return nil, 0, 0, 0, 0, 0, err
 			}
 
-		case standard.MarkerSOS:
+		case jpegseg.MarkerSOS:
 			if err := dec.parseSOS(reader); err != nil {
-				return nil, 0, 0, 0, 0, err
+				return nil, 0, 0, 0, 0, 0, err
 			}
 
 			// Decode scan data
 			pixelData, err := dec.decodeScan(reader)
 			if err != nil {
-				return nil, 0, 0, 0, 0, err
+				return nil, 0, 0, 0, 0, 0, err
 			}
 
-			return pixelData, dec.width, dec.height, dec.components, dec.bitDepth, nil
+			return pixelData, dec.width, dec.height, dec.components, dec.bitDepth, dec.near, nil
 
-		case standard.MarkerEOI:
-			return nil, 0, 0, 0, 0, fmt.Errorf("unexpected EOI before scan data")
+		case jpegseg.MarkerEOI:
+			return nil, 0, 0, 0, 0, 0, fmt.Errorf("unexpected EOI before scan data")
 
 		default:
 			// Skip unknown markers
-			if standard.HasLength(marker) {
+			if jpegseg.HasLength(marker) {
 				_, err := reader.ReadSegment()
 				if err != nil {
-					return nil, 0, 0, 0, 0, err
+					return nil, 0, 0, 0, 0, 0, err
 				}
 			}
 		}
 	}
 
-	return nil, 0, 0, 0, 0, fmt.Errorf("incomplete JPEG-LS data")
+	return nil, 0, 0, 0, 0, 0, fmt.Errorf("incomplete JPEG-LS data")
 }
 
 // parseSOF55 parses the SOF55 segment
-func (dec *Decoder) parseSOF55(reader *standard.Reader) error {
+func (dec *Decoder) parseSOF55(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 6 {
-		return standard.ErrInvalidSOF
+		return jpegseg.ErrInvalidSOF
 	}
 
 	dec.bitDepth = int(data[0])
@@ -125,35 +132,22 @@ func (dec *Decoder) parseSOF55(reader *standard.Reader) error {
 	dec.components = int(data[5])
 
 	if dec.width <= 0 || dec.height <= 0 {
-		return standard.ErrInvalidDimensions
+		return jpegseg.ErrInvalidDimensions
 	}
 
 	if dec.components != 1 && dec.components != 3 {
-		return standard.ErrInvalidComponents
+		return jpegseg.ErrInvalidComponents
 	}
 
 	dec.maxVal = (1 << uint(dec.bitDepth)) - 1
-	dec.traits = NewTraits(dec.maxVal, 0, 64)
-	dec.initCodingParameters(0, 0, 0)
+	dec.traits = NewTraits(dec.maxVal, dec.near, 64)
+	dec.applyCodingParameters()
 
 	return nil
 }
 
-// initCodingParameters recomputes derived parameters and contexts (legacy/bitDepth-based).
-func (dec *Decoder) initCodingParameters(t1, t2, t3 int) {
-	params := ComputeCodingParameters(dec.maxVal, 0, dec.traits.Reset)
-	if t1 == 0 || t2 == 0 || t3 == 0 {
-		t1, t2, t3 = params.T1, params.T2, params.T3
-	}
-
-	dec.traits = NewTraits(dec.maxVal, 0, params.Reset)
-	dec.quantizer = NewGradientQuantizer(t1, t2, t3, dec.traits.Near)
-	dec.contextTable = NewContextTable(dec.maxVal, 0, dec.traits.Reset)
-	dec.runModeScanner = NewRunModeScanner(dec.traits)
-}
-
 // parseLSE parses the LSE segment (JPEG-LS parameters)
-func (dec *Decoder) parseLSE(reader *standard.Reader) error {
+func (dec *Decoder) parseLSE(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
@@ -187,28 +181,33 @@ func (dec *Decoder) parseLSE(reader *standard.Reader) error {
 		if reset == 0 {
 			reset = 64
 		}
-		dec.traits.Reset = reset
-		dec.initCodingParameters(t1, t2, t3)
+		// Stash rather than apply: NEAR lives in the scan header, which comes
+		// after this segment, and every derived parameter depends on it.
+		dec.lseReset = reset
+		dec.lseT1, dec.lseT2, dec.lseT3 = t1, t2, t3
 	}
 
 	return nil
 }
 
 // parseSOS parses the SOS segment
-func (dec *Decoder) parseSOS(reader *standard.Reader) error {
+func (dec *Decoder) parseSOS(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 4 {
-		return standard.ErrInvalidSOS
+		return jpegseg.ErrInvalidSOS
 	}
 
 	numComponents := int(data[0])
 	if numComponents != dec.components {
 		return fmt.Errorf("SOS component count mismatch")
 	}
+
+	// NEAR sits at len-3 of the scan header: 0 = lossless, >0 = near-lossless.
+	dec.near = int(data[len(data)-3])
 	dec.interleave = int(data[len(data)-2])
 	if dec.components == 1 && dec.interleave != 0 {
 		return fmt.Errorf("invalid JPEG-LS interleave mode %d for grayscale scan", dec.interleave)
@@ -217,11 +216,40 @@ func (dec *Decoder) parseSOS(reader *standard.Reader) error {
 		return fmt.Errorf("unsupported JPEG-LS interleave mode %d for RGB scan", dec.interleave)
 	}
 
+	// Thresholds and contexts depend on NEAR, so they must be recomputed now.
+	dec.applyCodingParameters()
+
 	return nil
 }
 
+// applyCodingParameters recomputes derived parameters once NEAR is known.
+func (dec *Decoder) applyCodingParameters() {
+	reset := dec.traits.Reset
+	if reset <= 0 {
+		reset = 64
+	}
+	if dec.lseReset > 0 {
+		reset = dec.lseReset
+	}
+	params := ComputeCodingParameters(dec.maxVal, dec.near, reset)
+	// LSE preset parameters, when present, override the defaults.
+	if dec.lseT1 > 0 {
+		params.T1 = dec.lseT1
+	}
+	if dec.lseT2 > 0 {
+		params.T2 = dec.lseT2
+	}
+	if dec.lseT3 > 0 {
+		params.T3 = dec.lseT3
+	}
+	dec.traits = NewTraits(dec.maxVal, dec.near, params.Reset)
+	dec.quantizer = NewGradientQuantizer(params.T1, params.T2, params.T3, dec.near)
+	dec.contextTable = NewContextTable(dec.maxVal, dec.near, dec.traits.Reset)
+	dec.runModeScanner = NewRunModeScanner(dec.traits)
+}
+
 // decodeScan decodes the scan data
-func (dec *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
+func (dec *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 	// Read all remaining data until EOI
 	var scanData bytes.Buffer
 	for {
@@ -293,10 +321,11 @@ func (dec *Decoder) decodeSampleInterleaved(gr *GolombReader, pixels []int) erro
 		x := 0
 		for x < dec.width {
 			var ra, rb, rc, rd [3]int
-			var qs [3]int
+			var qs, q1s, q2s, q3s [3]int
 			for comp := 0; comp < dec.components; comp++ {
 				ra[comp], rb[comp], rc[comp], rd[comp] = dec.sampleNeighbors(pixels, x, y, comp, previousLineFirst[comp], previousPreviousLineFirst[comp])
 				q1, q2, q3 := dec.quantizer.ComputeContext(ra[comp], rb[comp], rc[comp], rd[comp])
+				q1s[comp], q2s[comp], q3s[comp] = q1, q2, q3
 				qs[comp] = ComputeContextID(q1, q2, q3)
 			}
 
@@ -310,7 +339,7 @@ func (dec *Decoder) decodeSampleInterleaved(gr *GolombReader, pixels []int) erro
 			}
 
 			for comp := 0; comp < dec.components; comp++ {
-				if err := dec.decodeRegularSample(gr, pixels, x, y, comp, qs[comp], ra[comp], rb[comp], rc[comp]); err != nil {
+				if err := dec.decodeRegularSample(gr, pixels, x, y, comp, qs[comp], q1s[comp], q2s[comp], q3s[comp], ra[comp], rb[comp], rc[comp]); err != nil {
 					return err
 				}
 			}
@@ -324,13 +353,11 @@ func (dec *Decoder) decodeSampleInterleaved(gr *GolombReader, pixels []int) erro
 	return nil
 }
 
-func (dec *Decoder) decodeRegularSample(gr *GolombReader, pixels []int, x, y, comp, qs, ra, rb, rc int) error {
+func (dec *Decoder) decodeRegularSample(gr *GolombReader, pixels []int, x, y, comp, qs, q1, q2, q3, ra, rb, rc int) error {
 	sign := BitwiseSign(qs)
-	contextIdx := ApplySign(qs, sign)
-	if contextIdx < 0 || contextIdx >= len(dec.contextTable.contexts) {
-		return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(dec.contextTable.contexts))
-	}
-	ctx := dec.contextTable.contexts[contextIdx]
+	// Resolve the context from the *quantized gradients*, not from the packed
+	// context ID: GetContext re-applies the sign symmetry internally.
+	ctx := dec.contextTable.GetContext(q1, q2, q3)
 	k := ctx.ComputeGolombParameter()
 	predictedValue := dec.traits.CorrectPrediction(Predict(ra, rb, rc) + ApplySign(ctx.C, sign))
 	mappedError, err := gr.DecodeValue(k, dec.traits.Limit, dec.traits.Qbpp)
@@ -339,9 +366,9 @@ func (dec *Decoder) decodeRegularSample(gr *GolombReader, pixels []int, x, y, co
 	}
 	errorValue := UnmapErrorValue(mappedError)
 	if k == 0 {
-		errorValue ^= ctx.GetErrorCorrection(k, 0)
+		errorValue ^= ctx.GetErrorCorrection(k, dec.near)
 	}
-	ctx.UpdateContext(errorValue, 0, dec.traits.Reset)
+	ctx.UpdateContext(errorValue, dec.near, dec.traits.Reset)
 	idx := (y*dec.width+x)*dec.components + comp
 	pixels[idx] = dec.traits.ComputeReconstructedSample(predictedValue, ApplySign(errorValue, sign))
 	return nil
@@ -478,13 +505,9 @@ func (dec *Decoder) decodeLine(gr *GolombReader, pixels []int, y, comp int, prev
 
 			// Extract sign and apply sign symmetry
 			sign := BitwiseSign(qs)
-			contextIdx := ApplySign(qs, sign)
-
-			// Get context with bounds check
-			if contextIdx < 0 || contextIdx >= len(dec.contextTable.contexts) {
-				return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(dec.contextTable.contexts))
-			}
-			ctx := dec.contextTable.contexts[contextIdx]
+			// Resolve from the quantized gradients; GetContext applies the sign
+			// symmetry itself and clamps out-of-range IDs.
+			ctx := dec.contextTable.GetContext(q1, q2, q3)
 
 			// Get Golomb parameter
 			k := ctx.ComputeGolombParameter()
@@ -502,11 +525,11 @@ func (dec *Decoder) decodeLine(gr *GolombReader, pixels []int, y, comp int, prev
 			// Unmap error (before sign)
 			errorValue := UnmapErrorValue(mappedError)
 			if k == 0 {
-				errorValue ^= ctx.GetErrorCorrection(k, 0)
+				errorValue ^= ctx.GetErrorCorrection(k, dec.near)
 			}
 
 			// Update context using unsigned error (before sign)
-			ctx.UpdateContext(errorValue, 0, dec.traits.Reset)
+			ctx.UpdateContext(errorValue, dec.near, dec.traits.Reset)
 
 			// Apply sign to error and reconstruct
 			signedError := ApplySign(errorValue, sign)

@@ -1,8 +1,9 @@
-package standard
+package jpegseg
 
 import "errors"
 
-// Common errors
+// JPEG format-level errors. These describe the byte container, not any
+// particular coding process, so they live here rather than in a codec package.
 var (
 	ErrInvalidMarker     = errors.New("invalid JPEG marker")
 	ErrInvalidSOI        = errors.New("missing SOI marker")

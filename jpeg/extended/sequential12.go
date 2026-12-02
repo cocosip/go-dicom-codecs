@@ -7,22 +7,23 @@ import (
 	"math/bits"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
 const sequential12Precision = 12
 
 func encodeSequential12(pixelData []byte, width, height, components, quality int) ([]byte, error) {
 	if width <= 0 || height <= 0 {
-		return nil, standard.ErrInvalidDimensions
+		return nil, jpegseg.ErrInvalidDimensions
 	}
 	if components != 1 {
 		return nil, fmt.Errorf("12-bit JPEG Extended supports only one monochrome component")
 	}
 	if quality < 1 || quality > 100 {
-		return nil, standard.ErrInvalidQuality
+		return nil, jpegseg.ErrInvalidQuality
 	}
 	if len(pixelData) < width*height*2 {
-		return nil, standard.ErrBufferTooSmall
+		return nil, jpegseg.ErrBufferTooSmall
 	}
 
 	encoder := sequential12Encoder{
@@ -38,8 +39,8 @@ func encodeSequential12(pixelData []byte, width, height, components, quality int
 	}
 
 	var output bytes.Buffer
-	writer := standard.NewWriter(&output)
-	if err := writer.WriteMarker(standard.MarkerSOI); err != nil {
+	writer := jpegseg.NewWriter(&output)
+	if err := writer.WriteMarker(jpegseg.MarkerSOI); err != nil {
 		return nil, err
 	}
 	if err := writer.WriteJFIFAPP0(); err != nil {
@@ -60,7 +61,7 @@ func encodeSequential12(pixelData []byte, width, height, components, quality int
 	if err := encoder.writeSOS(writer); err != nil {
 		return nil, err
 	}
-	if err := writer.WriteMarker(standard.MarkerEOI); err != nil {
+	if err := writer.WriteMarker(jpegseg.MarkerEOI); err != nil {
 		return nil, err
 	}
 	return output.Bytes(), nil
@@ -90,15 +91,15 @@ func (e *sequential12Encoder) prepareQuantTable() {
 	}
 }
 
-func (e *sequential12Encoder) writeDQT(writer *standard.Writer) error {
+func (e *sequential12Encoder) writeDQT(writer *jpegseg.Writer) error {
 	data := make([]byte, 65)
 	for i := 0; i < 64; i++ {
 		data[i+1] = byte(e.qtable[standard.ZigZag[i]])
 	}
-	return writer.WriteSegment(standard.MarkerDQT, data)
+	return writer.WriteSegment(jpegseg.MarkerDQT, data)
 }
 
-func (e *sequential12Encoder) writeSOF1(writer *standard.Writer) error {
+func (e *sequential12Encoder) writeSOF1(writer *jpegseg.Writer) error {
 	data := []byte{
 		sequential12Precision,
 		byte(e.height >> 8), byte(e.height),
@@ -106,11 +107,11 @@ func (e *sequential12Encoder) writeSOF1(writer *standard.Writer) error {
 		1,
 		1, 0x11, 0,
 	}
-	return writer.WriteSegment(standard.MarkerSOF1, data)
+	return writer.WriteSegment(jpegseg.MarkerSOF1, data)
 }
 
-func (e *sequential12Encoder) writeSOS(writer *standard.Writer) error {
-	if err := writer.WriteSegment(standard.MarkerSOS, []byte{1, 1, 0, 0, 63, 0}); err != nil {
+func (e *sequential12Encoder) writeSOS(writer *jpegseg.Writer) error {
+	if err := writer.WriteSegment(jpegseg.MarkerSOS, []byte{1, 1, 0, 0, 63, 0}); err != nil {
 		return err
 	}
 
@@ -412,13 +413,13 @@ func sequential12WriteMagnitude(encoder *standard.HuffmanEncoder, value, categor
 }
 
 func decodeSequential12(jpegData []byte) ([]byte, int, int, int, int, error) {
-	reader := standard.NewReader(jpegData)
+	reader := jpegseg.NewReader(jpegData)
 	marker, err := reader.ReadMarker()
 	if err != nil {
 		return nil, 0, 0, 0, 0, err
 	}
-	if marker != standard.MarkerSOI {
-		return nil, 0, 0, 0, 0, standard.ErrInvalidSOI
+	if marker != jpegseg.MarkerSOI {
+		return nil, 0, 0, 0, 0, jpegseg.ErrInvalidSOI
 	}
 
 	decoder := &sequential12Decoder{}
@@ -428,19 +429,19 @@ func decodeSequential12(jpegData []byte) ([]byte, int, int, int, int, error) {
 			return nil, 0, 0, 0, 0, err
 		}
 		switch marker {
-		case standard.MarkerDQT:
+		case jpegseg.MarkerDQT:
 			if err := decoder.parseDQT(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
-		case standard.MarkerSOF1:
+		case jpegseg.MarkerSOF1:
 			if err := decoder.parseSOF1(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
-		case standard.MarkerDHT:
+		case jpegseg.MarkerDHT:
 			if err := decoder.parseDHT(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
-		case standard.MarkerSOS:
+		case jpegseg.MarkerSOS:
 			if err := decoder.parseSOS(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
@@ -448,10 +449,10 @@ func decodeSequential12(jpegData []byte) ([]byte, int, int, int, int, error) {
 				return nil, 0, 0, 0, 0, err
 			}
 			return decoder.pixels, decoder.width, decoder.height, 1, sequential12Precision, nil
-		case standard.MarkerEOI:
+		case jpegseg.MarkerEOI:
 			return decoder.pixels, decoder.width, decoder.height, 1, sequential12Precision, nil
 		default:
-			if standard.HasLength(marker) {
+			if jpegseg.HasLength(marker) {
 				if _, err := reader.ReadSegment(); err != nil {
 					return nil, 0, 0, 0, 0, err
 				}
@@ -469,7 +470,7 @@ type sequential12Decoder struct {
 	dcPredictor   int
 }
 
-func (d *sequential12Decoder) parseSOF1(reader *standard.Reader) error {
+func (d *sequential12Decoder) parseSOF1(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
@@ -480,35 +481,35 @@ func (d *sequential12Decoder) parseSOF1(reader *standard.Reader) error {
 	d.height = int(data[1])<<8 | int(data[2])
 	d.width = int(data[3])<<8 | int(data[4])
 	if d.width <= 0 || d.height <= 0 {
-		return standard.ErrInvalidDimensions
+		return jpegseg.ErrInvalidDimensions
 	}
 	d.pixels = make([]byte, d.width*d.height*2)
 	return nil
 }
 
-func (d *sequential12Decoder) parseDQT(reader *standard.Reader) error {
+func (d *sequential12Decoder) parseDQT(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 	for offset := 0; offset < len(data); {
 		if offset >= len(data) {
-			return standard.ErrInvalidDQT
+			return jpegseg.ErrInvalidDQT
 		}
 		precisionAndID := data[offset]
 		offset++
 		tableID := precisionAndID & 0x0f
 		if tableID > 3 {
-			return standard.ErrInvalidDQT
+			return jpegseg.ErrInvalidDQT
 		}
 		bytesPerValue := 64
 		if precisionAndID>>4 == 1 {
 			bytesPerValue = 128
 		} else if precisionAndID>>4 != 0 {
-			return standard.ErrInvalidDQT
+			return jpegseg.ErrInvalidDQT
 		}
 		if offset+bytesPerValue > len(data) {
-			return standard.ErrInvalidDQT
+			return jpegseg.ErrInvalidDQT
 		}
 		for i := 0; i < 64; i++ {
 			if bytesPerValue == 64 {
@@ -522,19 +523,19 @@ func (d *sequential12Decoder) parseDQT(reader *standard.Reader) error {
 	return nil
 }
 
-func (d *sequential12Decoder) parseDHT(reader *standard.Reader) error {
+func (d *sequential12Decoder) parseDHT(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 	for offset := 0; offset < len(data); {
 		if offset+17 > len(data) {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 		classAndID := data[offset]
 		offset++
 		if classAndID&0x0f != 0 || classAndID>>4 > 1 {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 		table := &standard.HuffmanTable{}
 		count := 0
@@ -544,7 +545,7 @@ func (d *sequential12Decoder) parseDHT(reader *standard.Reader) error {
 		}
 		offset += 16
 		if offset+count > len(data) {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 		table.Values = append([]byte(nil), data[offset:offset+count]...)
 		offset += count
@@ -561,7 +562,7 @@ func (d *sequential12Decoder) parseDHT(reader *standard.Reader) error {
 	return nil
 }
 
-func (d *sequential12Decoder) parseSOS(reader *standard.Reader) error {
+func (d *sequential12Decoder) parseSOS(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
@@ -570,12 +571,12 @@ func (d *sequential12Decoder) parseSOS(reader *standard.Reader) error {
 		return fmt.Errorf("unsupported JPEG Extended SOS layout")
 	}
 	if d.dcTable == nil || d.acTable == nil {
-		return standard.ErrInvalidDHT
+		return jpegseg.ErrInvalidDHT
 	}
 	return nil
 }
 
-func (d *sequential12Decoder) decodeScan(reader *standard.Reader) error {
+func (d *sequential12Decoder) decodeScan(reader *jpegseg.Reader) error {
 	scan := reader.ReadEntropySegment()
 	decoder := standard.NewHuffmanDecoder(scan)
 	for blockY := 0; blockY < standard.DivCeil(d.height, 8); blockY++ {

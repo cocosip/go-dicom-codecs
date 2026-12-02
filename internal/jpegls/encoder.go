@@ -1,21 +1,23 @@
-package lossless
+package jpegls
 
 import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
-	"github.com/cocosip/go-dicom-codecs/jpegls/runmode"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
-// Encoder represents a JPEG-LS lossless encoder
+// Encoder represents a JPEG-LS encoder. Near=0 is lossless; Near>0 is
+// near-lossless, with Near as the maximum permitted per-sample error.
 type Encoder struct {
 	width      int
 	height     int
 	components int
 	bitDepth   int
 	maxVal     int // Maximum sample value (2^bitDepth - 1)
+	near       int // NEAR parameter: 0 = lossless
 
 	traits         Traits
 	contextTable   *ContextTable
@@ -23,10 +25,11 @@ type Encoder struct {
 	runModeScanner *RunModeScanner // Manages run mode state and operations
 }
 
-// NewEncoder creates a new JPEG-LS encoder
-func NewEncoder(width, height, components, bitDepth int) *Encoder {
+// NewEncoder creates a new JPEG-LS encoder.
+// near is the maximum per-sample error; 0 selects lossless coding.
+func NewEncoder(width, height, components, bitDepth, near int) *Encoder {
 	maxVal := (1 << uint(bitDepth)) - 1
-	traits := NewTraits(maxVal, 0, 64)
+	traits := NewTraits(maxVal, near, 64)
 
 	return &Encoder{
 		width:          width,
@@ -34,48 +37,58 @@ func NewEncoder(width, height, components, bitDepth int) *Encoder {
 		components:     components,
 		bitDepth:       bitDepth,
 		maxVal:         maxVal,
+		near:           near,
 		traits:         traits,
-		contextTable:   NewContextTable(maxVal, 0, traits.Reset),
+		contextTable:   NewContextTable(maxVal, near, traits.Reset),
 		quantizer:      NewGradientQuantizer(traits.T1, traits.T2, traits.T3, traits.Near),
 		runModeScanner: NewRunModeScanner(traits),
 	}
 }
 
-// Encode encodes pixel data to JPEG-LS format
+// Encode encodes pixel data to JPEG-LS format with Near=0 (lossless).
 // pixelData: raw pixel values (interleaved for multi-component)
 // Returns: JPEG-LS compressed data
 func Encode(pixelData []byte, width, height, components, bitDepth int) ([]byte, error) {
+	return EncodeWithNear(pixelData, width, height, components, bitDepth, 0)
+}
+
+// EncodeWithNear encodes pixel data to JPEG-LS format.
+// near=0 is lossless; near>0 selects near-lossless coding.
+func EncodeWithNear(pixelData []byte, width, height, components, bitDepth, near int) ([]byte, error) {
 	if width <= 0 || height <= 0 {
-		return nil, standard.ErrInvalidDimensions
+		return nil, jpegseg.ErrInvalidDimensions
 	}
 
 	if components != 1 && components != 3 {
-		return nil, standard.ErrInvalidComponents
+		return nil, jpegseg.ErrInvalidComponents
 	}
 
 	if bitDepth < 2 || bitDepth > 16 {
 		return nil, fmt.Errorf("invalid bit depth: %d (must be 2-16)", bitDepth)
 	}
 
-	encoder := NewEncoder(width, height, components, bitDepth)
+	if near < 0 || near > 255 {
+		return nil, fmt.Errorf("invalid NEAR parameter: %d (must be 0-255)", near)
+	}
+
+	encoder := NewEncoder(width, height, components, bitDepth, near)
 	return encoder.encode(pixelData)
 }
 
 // computeErrorValue implements CharLS compute_error_value: narrow to sample precision.
+// computeErrorValue delegates to the standard error quantisation, which for
+// NEAR=0 reduces to a modulo-range wrap of the sample precision.
 func (enc *Encoder) computeErrorValue(delta int) int {
-	if enc.bitDepth <= 8 {
-		return int(int8(delta))
-	}
-	return int(int16(delta))
+	return enc.traits.ComputeErrorValue(delta)
 }
 
 // encode performs the actual encoding
 func (enc *Encoder) encode(pixelData []byte) ([]byte, error) {
 	var buf bytes.Buffer
-	writer := standard.NewWriter(&buf)
+	writer := jpegseg.NewWriter(&buf)
 
 	// Write SOI marker
-	if err := writer.WriteMarker(standard.MarkerSOI); err != nil {
+	if err := writer.WriteMarker(jpegseg.MarkerSOI); err != nil {
 		return nil, err
 	}
 
@@ -104,7 +117,7 @@ func (enc *Encoder) encode(pixelData []byte) ([]byte, error) {
 	}
 
 	// Write EOI marker
-	if err := writer.WriteMarker(standard.MarkerEOI); err != nil {
+	if err := writer.WriteMarker(jpegseg.MarkerEOI); err != nil {
 		return nil, err
 	}
 
@@ -112,7 +125,7 @@ func (enc *Encoder) encode(pixelData []byte) ([]byte, error) {
 }
 
 // writeSOF55 writes Start of Frame marker for JPEG-LS
-func (enc *Encoder) writeSOF55(writer *standard.Writer) error {
+func (enc *Encoder) writeSOF55(writer *jpegseg.Writer) error {
 	// SOF55 = 0xFFF7
 	// Data length = 6 (fixed header) + components*3 (component specs)
 	// Note: WriteSegment adds the 2-byte length field automatically
@@ -138,7 +151,7 @@ func (enc *Encoder) writeSOF55(writer *standard.Writer) error {
 }
 
 // writePresetParameters writes the LSE preset coding parameters segment.
-func (enc *Encoder) writePresetParameters(writer *standard.Writer) error {
+func (enc *Encoder) writePresetParameters(writer *jpegseg.Writer) error {
 	data := make([]byte, 11)
 	data[0] = 1 // Preset coding parameters
 	binary.BigEndian.PutUint16(data[1:], uint16(enc.traits.MaxVal))
@@ -150,7 +163,7 @@ func (enc *Encoder) writePresetParameters(writer *standard.Writer) error {
 }
 
 // writeSOS writes Start of Scan marker
-func (enc *Encoder) writeSOS(writer *standard.Writer) error {
+func (enc *Encoder) writeSOS(writer *jpegseg.Writer) error {
 	length := 4 + enc.components*2
 	data := make([]byte, length)
 
@@ -163,8 +176,8 @@ func (enc *Encoder) writeSOS(writer *standard.Writer) error {
 		data[offset+1] = 0         // No AC/DC tables in JPEG-LS
 	}
 
-	// NEAR parameter (0 for lossless)
-	data[length-3] = 0
+	// NEAR parameter: 0 for lossless, >0 for near-lossless.
+	data[length-3] = byte(enc.near)
 
 	// DICOM RGB frames are interleaved (RGBRGB...), so emit a sample-interleaved
 	// JPEG-LS scan. A multi-component scan with ILV=0 is not a valid substitute.
@@ -175,25 +188,33 @@ func (enc *Encoder) writeSOS(writer *standard.Writer) error {
 	// Point transform (0)
 	data[length-1] = 0
 
-	return writer.WriteSegment(standard.MarkerSOS, data)
+	return writer.WriteSegment(jpegseg.MarkerSOS, data)
 }
 
 // encodeScan encodes the scan data
-func (enc *Encoder) encodeScan(writer *standard.Writer, pixelData []byte) error {
+func (enc *Encoder) encodeScan(writer *jpegseg.Writer, pixelData []byte) error {
 	// Create Golomb writer for entropy coding
 	var scanBuf bytes.Buffer
 	gw := NewGolombWriter(&scanBuf)
 
 	// Convert pixel data to integers
 	pixels := enc.pixelsToIntegers(pixelData)
+
+	// The encoder overwrites each sample with its reconstructed value so that
+	// later predictions see decoded values, as the decoder will. For near-lossless
+	// that reconstructed value differs from the source, so work on a copy and
+	// leave the caller's conversion untouched.
+	encodingPixels := make([]int, len(pixels))
+	copy(encodingPixels, pixels)
+
 	if enc.components > 1 {
-		if err := enc.encodeSampleInterleaved(gw, pixels); err != nil {
+		if err := enc.encodeSampleInterleaved(gw, encodingPixels); err != nil {
 			return err
 		}
 	} else {
 		// Grayscale has one component and is encoded as a single scan.
 		for comp := 0; comp < enc.components; comp++ {
-			if err := enc.encodeComponent(gw, pixels, comp); err != nil {
+			if err := enc.encodeComponent(gw, encodingPixels, comp); err != nil {
 				return err
 			}
 		}
@@ -249,6 +270,7 @@ func (enc *Encoder) encodeSampleInterleaved(gw *GolombWriter, pixels []int) erro
 
 func (enc *Encoder) encodeRegularSample(gw *GolombWriter, pixels []int, x, y, comp, qs, ra, rb, rc int) error {
 	sign := BitwiseSign(qs)
+	// qs is already the context ID from ComputeContextID; apply sign symmetry.
 	contextIdx := ApplySign(qs, sign)
 	if contextIdx < 0 || contextIdx >= len(enc.contextTable.contexts) {
 		return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(enc.contextTable.contexts))
@@ -258,12 +280,12 @@ func (enc *Encoder) encodeRegularSample(gw *GolombWriter, pixels []int, x, y, co
 	predicted := Predict(ra, rb, rc)
 	predictedValue := enc.traits.CorrectPrediction(predicted + ApplySign(ctx.C, sign))
 	idx := (y*enc.width+x)*enc.components + comp
-	errorValue := enc.computeErrorValue(ApplySign(pixels[idx]-predictedValue, sign))
-	mappedError := MapErrorValue(ctx.GetErrorCorrection(k, 0) ^ errorValue)
+	errorValue := enc.traits.ComputeErrorValue(ApplySign(pixels[idx]-predictedValue, sign))
+	mappedError := MapErrorValue(ctx.GetErrorCorrection(k|enc.near, enc.near) ^ errorValue)
 	if err := gw.EncodeMappedValue(k, mappedError, enc.traits.Limit, enc.traits.Qbpp); err != nil {
 		return err
 	}
-	ctx.UpdateContext(errorValue, 0, enc.traits.Reset)
+	ctx.UpdateContext(errorValue, enc.near, enc.traits.Reset)
 	pixels[idx] = enc.traits.ComputeReconstructedSample(predictedValue, ApplySign(errorValue, sign))
 	return nil
 }
@@ -277,7 +299,9 @@ func (enc *Encoder) encodeSampleRunMode(gw *GolombWriter, pixels []int, x, y int
 		for comp := 0; comp < enc.components; comp++ {
 			left[comp], _, _, _ = enc.sampleNeighbors(pixels, x+runLength, y, comp, previousLineFirst[comp], previousPreviousLineFirst[comp])
 			idx := ((y*enc.width)+(x+runLength))*enc.components + comp
-			if pixels[idx] != left[comp] {
+			// A run pixel is one whose value is within NEAR of its left neighbour.
+			// NEAR=0 reduces to exact equality, so lossless is a strict subset.
+			if runmode.Abs(pixels[idx]-left[comp]) > enc.near {
 				isRunPixel = false
 				break
 			}
@@ -409,13 +433,9 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 			if qs != 0 {
 				// Regular mode - matches CharLS do_regular
 				sign := BitwiseSign(qs)
-				contextIdx := ApplySign(qs, sign)
-
-				// Get context with bounds check
-				if contextIdx < 0 || contextIdx >= len(enc.contextTable.contexts) {
-					return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(enc.contextTable.contexts))
-				}
-				ctx := enc.contextTable.contexts[contextIdx]
+				// Resolve from the quantized gradients; GetContext applies the sign
+				// symmetry itself and clamps out-of-range IDs.
+				ctx := enc.contextTable.GetContext(q1, q2, q3)
 
 				// Get Golomb parameter
 				k := ctx.ComputeGolombParameter()
@@ -431,7 +451,7 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 				errorValue := enc.computeErrorValue(signedErr)
 
 				// Apply error correction and map (CharLS: map_error_value(context.get_error_correction(k | NEAR) ^ error_value))
-				errorCorrection := ctx.GetErrorCorrection(k, 0) // k|0 = k for lossless
+				errorCorrection := ctx.GetErrorCorrection(k|enc.near, enc.near)
 				correctedError := errorCorrection ^ errorValue
 				mappedError := MapErrorValue(correctedError)
 
@@ -442,7 +462,11 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 				}
 
 				// Update context
-				ctx.UpdateContext(errorValue, 0, enc.traits.Reset)
+				ctx.UpdateContext(errorValue, enc.near, enc.traits.Reset)
+
+				// Store the reconstructed value so later predictions see what the
+				// decoder will see. With NEAR>0 this differs from the source sample.
+				pixels[idx] = enc.traits.ComputeReconstructedSample(predictedValue, ApplySign(errorValue, sign))
 
 				x++
 			} else {
@@ -504,8 +528,8 @@ func (enc *Encoder) doRunMode(gw *GolombWriter, pixels []int, x, y, comp int, ra
 
 		currPixel := pixels[currIdx]
 
-		// In lossless mode, is_near means exact equality
-		if currPixel != ra {
+		// is_near: a run pixel is within NEAR of ra. NEAR=0 means exact equality.
+		if runmode.Abs(currPixel-ra) > enc.near {
 			break
 		}
 

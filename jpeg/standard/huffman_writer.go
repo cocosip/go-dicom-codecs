@@ -1,10 +1,12 @@
 // Package standard contains helpers for JPEG Huffman tables and stream writing.
 package standard
 
+import "github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+
 // WriteHuffmanTable writes a Huffman table to the JPEG stream
 // class: 0 for DC, 1 for AC
 // id: table ID (0 or 1)
-func WriteHuffmanTable(writer *Writer, class byte, id byte, table *HuffmanTable) error {
+func WriteHuffmanTable(writer *jpegseg.Writer, class byte, id byte, table *HuffmanTable) error {
 	// Calculate total number of values
 	totalValues := 0
 	for _, count := range table.Bits {
@@ -24,5 +26,5 @@ func WriteHuffmanTable(writer *Writer, class byte, id byte, table *HuffmanTable)
 	copy(data[17:], table.Values)
 
 	// Write DHT segment
-	return writer.WriteSegment(MarkerDHT, data)
+	return writer.WriteSegment(jpegseg.MarkerDHT, data)
 }

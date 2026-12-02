@@ -1,4 +1,4 @@
-package standard
+package jpegseg
 
 import (
 	"encoding/binary"

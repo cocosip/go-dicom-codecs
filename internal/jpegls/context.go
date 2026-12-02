@@ -1,6 +1,6 @@
-package lossless
+package jpegls
 
-import "github.com/cocosip/go-dicom-codecs/jpegls/runmode"
+import "github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
 
 // Context holds the statistical model for a specific context
 type Context struct {

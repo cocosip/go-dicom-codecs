@@ -1,28 +1,28 @@
 package extended
 
 import (
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 	"bytes"
 	"image"
 	"image/jpeg"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/baseline"
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
 
 // EncodeSimple encodes 8-bit JPEG Extended input through the Baseline encoder.
 // Twelve-bit input uses the native Sequential DCT implementation.
 func EncodeSimple(pixelData []byte, width, height, components, bitDepth, quality int) ([]byte, error) {
 	if width <= 0 || height <= 0 {
-		return nil, standard.ErrInvalidDimensions
+		return nil, jpegseg.ErrInvalidDimensions
 	}
 	if components != 1 && components != 3 {
-		return nil, standard.ErrInvalidComponents
+		return nil, jpegseg.ErrInvalidComponents
 	}
 	if bitDepth != 8 && bitDepth != sequential12Precision {
-		return nil, standard.ErrInvalidPrecision
+		return nil, jpegseg.ErrInvalidPrecision
 	}
 	if quality < 1 || quality > 100 {
-		return nil, standard.ErrInvalidQuality
+		return nil, jpegseg.ErrInvalidQuality
 	}
 	if bitDepth == sequential12Precision {
 		return encodeSequential12(pixelData, width, height, components, quality)

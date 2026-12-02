@@ -1,9 +1,9 @@
-package lossless
+package jpegls
 
 import (
 	"fmt"
 
-	runmode "github.com/cocosip/go-dicom-codecs/jpegls/runmode"
+	runmode "github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
 )
 
 // J array (JPEG-LS A.2.1)

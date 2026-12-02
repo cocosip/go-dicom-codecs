@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
 // Decoder represents a JPEG Lossless decoder
@@ -20,7 +21,7 @@ type Decoder struct {
 
 // Decode decodes JPEG Lossless data
 func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDepth int, err error) {
-	reader := standard.NewReader(jpegData)
+	reader := jpegseg.NewReader(jpegData)
 
 	decoder := &Decoder{}
 
@@ -29,8 +30,8 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 	if err != nil {
 		return nil, 0, 0, 0, 0, err
 	}
-	if marker != standard.MarkerSOI {
-		return nil, 0, 0, 0, 0, standard.ErrInvalidSOI
+	if marker != jpegseg.MarkerSOI {
+		return nil, 0, 0, 0, 0, jpegseg.ErrInvalidSOI
 	}
 
 	// Parse JPEG segments
@@ -41,17 +42,17 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 		}
 
 		switch marker {
-		case standard.MarkerSOF3:
+		case jpegseg.MarkerSOF3:
 			if err := decoder.parseSOF3(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
 
-		case standard.MarkerDHT:
+		case jpegseg.MarkerDHT:
 			if err := decoder.parseDHT(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
 
-		case standard.MarkerSOS:
+		case jpegseg.MarkerSOS:
 			if err := decoder.parseSOS(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
@@ -64,12 +65,12 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 
 			return pixelData, decoder.width, decoder.height, decoder.components, decoder.precision, nil
 
-		case standard.MarkerEOI:
+		case jpegseg.MarkerEOI:
 			return nil, 0, 0, 0, 0, fmt.Errorf("unexpected EOI before scan data")
 
 		default:
 			// Skip unknown markers
-			if standard.HasLength(marker) {
+			if jpegseg.HasLength(marker) {
 				_, err := reader.ReadSegment()
 				if err != nil {
 					return nil, 0, 0, 0, 0, err
@@ -80,14 +81,14 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 }
 
 // parseSOF3 parses Start of Frame (Lossless)
-func (d *Decoder) parseSOF3(reader *standard.Reader) error {
+func (d *Decoder) parseSOF3(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 6 {
-		return standard.ErrInvalidSOF
+		return jpegseg.ErrInvalidSOF
 	}
 
 	d.precision = int(data[0])
@@ -100,18 +101,18 @@ func (d *Decoder) parseSOF3(reader *standard.Reader) error {
 	d.components = int(data[5])
 
 	if d.width <= 0 || d.height <= 0 {
-		return standard.ErrInvalidDimensions
+		return jpegseg.ErrInvalidDimensions
 	}
 
 	if d.components != 1 && d.components != 3 {
-		return standard.ErrInvalidComponents
+		return jpegseg.ErrInvalidComponents
 	}
 
 	return nil
 }
 
 // parseDHT parses Define Huffman Table
-func (d *Decoder) parseDHT(reader *standard.Reader) error {
+func (d *Decoder) parseDHT(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
@@ -138,7 +139,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 		totalSymbols := 0
 		for i := 0; i < 16; i++ {
 			if offset >= len(data) {
-				return standard.ErrInvalidDHT
+				return jpegseg.ErrInvalidDHT
 			}
 			bits[i] = int(data[offset])
 			totalSymbols += bits[i]
@@ -147,7 +148,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 
 		// Read symbol values
 		if offset+totalSymbols > len(data) {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 		values := make([]byte, totalSymbols)
 		copy(values, data[offset:offset+totalSymbols])
@@ -168,14 +169,14 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 }
 
 // parseSOS parses Start of Scan
-func (d *Decoder) parseSOS(reader *standard.Reader) error {
+func (d *Decoder) parseSOS(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 1+d.components*2+3 {
-		return standard.ErrInvalidSOS
+		return jpegseg.ErrInvalidSOS
 	}
 
 	numComponents := int(data[0])
@@ -202,7 +203,7 @@ func (d *Decoder) parseSOS(reader *standard.Reader) error {
 }
 
 // decodeScan decodes the scan data straight into interleaved pixel bytes.
-func (d *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
+func (d *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 	var tables [3]*standard.HuffmanTable
 	for i := 0; i < d.components; i++ {
 		tables[i] = d.dcTables[d.dcTableSelectors[i]]
@@ -214,7 +215,7 @@ func (d *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
 }
 
 // DecodeScan reconstructs one lossless scan into interleaved pixel bytes.
-func DecodeScan(reader *standard.Reader, width, height, components, precision, predictor int, tables [3]*standard.HuffmanTable) ([]byte, error) {
+func DecodeScan(reader *jpegseg.Reader, width, height, components, precision, predictor int, tables [3]*standard.HuffmanTable) ([]byte, error) {
 	// A private copy keeps the decoder off the large file buffer.
 	scan := append([]byte(nil), reader.ReadEntropySegment()...)
 	huffDec := standard.NewHuffmanDecoder(scan)

@@ -1,12 +1,12 @@
 package lossless
 
 import (
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 	"bytes"
 	"context"
 	"testing"
 
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 	"github.com/cocosip/go-dicom/pkg/imaging/codec"
 	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
@@ -256,7 +256,7 @@ func TestLosslessCodecWithParameters(t *testing.T) {
 	if sos < 0 {
 		t.Fatal("missing SOS marker")
 	}
-	header, err := standard.NewReader(stream[sos+2:]).ReadSegment()
+	header, err := jpegseg.NewReader(stream[sos+2:]).ReadSegment()
 	if err != nil || len(header) != 6 {
 		t.Fatalf("invalid SOS header %x: %v", header, err)
 	}

@@ -1,10 +1,10 @@
-package lossless
+package jpegls
 
 import (
 	"bytes"
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpegls/runmode"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
 )
 
 func TestRunInterruptionSymmetry(t *testing.T) {

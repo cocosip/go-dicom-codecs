@@ -1,5 +1,7 @@
 package standard
 
+import "github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+
 // DecodeBlock decodes one sequential Huffman block into coef, applying the
 // zigzag order and dequantizing with qt, and returns the updated DC predictor.
 // Keeping the bit reader in one place avoids two calls per coefficient.
@@ -22,7 +24,7 @@ func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int
 				d.nBits -= int(entry & 0xFF)
 				k += int((entry >> 8) & 0xF)
 				if k >= 64 {
-					return 0, ErrInvalidData
+					return 0, jpegseg.ErrInvalidData
 				}
 				index := ZigZag[k]
 				coef[index] = int32(int16(uint16(entry>>16))) * qt[index]
@@ -43,7 +45,7 @@ func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int
 		}
 		k += run
 		if k >= 64 {
-			return 0, ErrInvalidData
+			return 0, jpegseg.ErrInvalidData
 		}
 		index := ZigZag[k]
 		coef[index] = int32(value) * qt[index]
@@ -120,7 +122,7 @@ func (d *HuffmanDecoder) receiveExtendFast(size int) (int, error) {
 			if d.readErr != nil {
 				return 0, d.readErr
 			}
-			return 0, ErrInvalidData
+			return 0, jpegseg.ErrInvalidData
 		}
 	}
 	d.nBits -= size

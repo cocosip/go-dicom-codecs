@@ -3,6 +3,7 @@ package lossless14sv1
 import (
 	"github.com/cocosip/go-dicom-codecs/jpeg/lossless"
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
 // Component represents a color component
@@ -26,7 +27,7 @@ type Decoder struct {
 
 // Decode decodes JPEG Lossless First-Order Prediction data
 func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDepth int, err error) {
-	reader := standard.NewReader(jpegData)
+	reader := jpegseg.NewReader(jpegData)
 
 	decoder := &Decoder{}
 
@@ -35,8 +36,8 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 	if err != nil {
 		return nil, 0, 0, 0, 0, err
 	}
-	if marker != standard.MarkerSOI {
-		return nil, 0, 0, 0, 0, standard.ErrInvalidSOI
+	if marker != jpegseg.MarkerSOI {
+		return nil, 0, 0, 0, 0, jpegseg.ErrInvalidSOI
 	}
 
 	// Parse JPEG segments
@@ -47,17 +48,17 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 		}
 
 		switch marker {
-		case standard.MarkerSOF3: // Lossless
+		case jpegseg.MarkerSOF3: // Lossless
 			if err := decoder.parseSOF3(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
 
-		case standard.MarkerDHT:
+		case jpegseg.MarkerDHT:
 			if err := decoder.parseDHT(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
 
-		case standard.MarkerSOS:
+		case jpegseg.MarkerSOS:
 			if err := decoder.parseSOS(reader); err != nil {
 				return nil, 0, 0, 0, 0, err
 			}
@@ -68,13 +69,13 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 			}
 			return pixelData, decoder.width, decoder.height, len(decoder.components), decoder.precision, nil
 
-		case standard.MarkerEOI:
+		case jpegseg.MarkerEOI:
 			// A stream without a scan carries no samples.
 			return nil, decoder.width, decoder.height, len(decoder.components), decoder.precision, nil
 
 		default:
 			// Skip unknown markers
-			if standard.HasLength(marker) {
+			if jpegseg.HasLength(marker) {
 				_, err := reader.ReadSegment()
 				if err != nil {
 					return nil, 0, 0, 0, 0, err
@@ -85,19 +86,19 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components, bitDe
 }
 
 // parseSOF3 parses Start of Frame (Lossless)
-func (d *Decoder) parseSOF3(reader *standard.Reader) error {
+func (d *Decoder) parseSOF3(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 6 {
-		return standard.ErrInvalidSOF
+		return jpegseg.ErrInvalidSOF
 	}
 
 	d.precision = int(data[0])
 	if d.precision < 2 || d.precision > 16 {
-		return standard.ErrInvalidBitDepth
+		return jpegseg.ErrInvalidBitDepth
 	}
 
 	d.height = int(data[1])<<8 | int(data[2])
@@ -105,15 +106,15 @@ func (d *Decoder) parseSOF3(reader *standard.Reader) error {
 	numComponents := int(data[5])
 
 	if d.width <= 0 || d.height <= 0 {
-		return standard.ErrInvalidDimensions
+		return jpegseg.ErrInvalidDimensions
 	}
 
 	if numComponents != 1 && numComponents != 3 {
-		return standard.ErrInvalidComponents
+		return jpegseg.ErrInvalidComponents
 	}
 
 	if len(data) < 6+numComponents*3 {
-		return standard.ErrInvalidSOF
+		return jpegseg.ErrInvalidSOF
 	}
 
 	// Parse component specifications
@@ -131,7 +132,7 @@ func (d *Decoder) parseSOF3(reader *standard.Reader) error {
 
 		// For lossless, sampling factors should be 1x1
 		if comp.H != 1 || comp.V != 1 {
-			return standard.ErrUnsupportedFormat
+			return jpegseg.ErrUnsupportedFormat
 		}
 
 		d.components[i] = comp
@@ -141,7 +142,7 @@ func (d *Decoder) parseSOF3(reader *standard.Reader) error {
 }
 
 // parseDHT parses Define Huffman Table marker
-func (d *Decoder) parseDHT(reader *standard.Reader) error {
+func (d *Decoder) parseDHT(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
@@ -158,7 +159,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 		th := tcTh & 0x0F // Table ID
 
 		if th > 3 {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 
 		offset++
@@ -168,7 +169,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 		totalCodes := 0
 		for i := 0; i < 16; i++ {
 			if offset >= len(data) {
-				return standard.ErrInvalidDHT
+				return jpegseg.ErrInvalidDHT
 			}
 			table.Bits[i] = int(data[offset])
 			totalCodes += table.Bits[i]
@@ -177,7 +178,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 
 		// Read the symbol values
 		if offset+totalCodes > len(data) {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 		table.Values = make([]byte, totalCodes)
 		copy(table.Values, data[offset:offset+totalCodes])
@@ -198,19 +199,19 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 }
 
 // parseSOS parses Start of Scan marker
-func (d *Decoder) parseSOS(reader *standard.Reader) error {
+func (d *Decoder) parseSOS(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 1 {
-		return standard.ErrInvalidSOS
+		return jpegseg.ErrInvalidSOS
 	}
 
 	ns := int(data[0]) // Number of components in scan
 	if len(data) < 1+ns*2+3 {
-		return standard.ErrInvalidSOS
+		return jpegseg.ErrInvalidSOS
 	}
 
 	// Parse component selectors
@@ -228,7 +229,7 @@ func (d *Decoder) parseSOS(reader *standard.Reader) error {
 		}
 
 		if comp == nil {
-			return standard.ErrInvalidSOS
+			return jpegseg.ErrInvalidSOS
 		}
 
 		comp.dcTableSelector = int(td)
@@ -237,20 +238,20 @@ func (d *Decoder) parseSOS(reader *standard.Reader) error {
 	// Get predictor selection (Ss field)
 	predictor := int(data[1+ns*2])
 	if predictor != 1 {
-		return standard.ErrInvalidPredictor
+		return jpegseg.ErrInvalidPredictor
 	}
 
 	return nil
 }
 
 // decodeScan decodes the scan data straight into interleaved pixel bytes.
-func (d *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
+func (d *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 	comps := len(d.components)
 	var tables [3]*standard.HuffmanTable
 	for i, comp := range d.components {
 		tables[i] = d.dcTables[comp.dcTableSelector]
 		if tables[i] == nil {
-			return nil, standard.ErrInvalidDHT
+			return nil, jpegseg.ErrInvalidDHT
 		}
 	}
 	// SV1 is first-order prediction, so it shares the lossless scan decoder.

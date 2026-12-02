@@ -1,4 +1,4 @@
-package lossless
+package jpegls
 
 // Traits captures derived JPEG-LS parameters (CharLS defaults).
 type Traits struct {

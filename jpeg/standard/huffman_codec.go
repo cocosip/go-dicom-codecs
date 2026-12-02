@@ -1,5 +1,7 @@
 package standard
 
+import "github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+
 // EncodeDC encodes a DC coefficient difference
 func EncodeDC(bw *BitWriter, diff int, dcCodes []HuffmanCode) error {
 	// Compute category and bits
@@ -7,7 +9,7 @@ func EncodeDC(bw *BitWriter, diff int, dcCodes []HuffmanCode) error {
 
 	// Write category using Huffman code
 	if cat < 0 || cat >= len(dcCodes) {
-		return ErrHuffmanDecode
+		return jpegseg.ErrHuffmanDecode
 	}
 
 	code := dcCodes[cat]
@@ -59,7 +61,7 @@ func EncodeAC(bw *BitWriter, block [64]int, acCodes []HuffmanCode) error {
 		symbol := (runLength << 4) | cat
 
 		if symbol < 0 || symbol >= len(acCodes) {
-			return ErrHuffmanDecode
+			return jpegseg.ErrHuffmanDecode
 		}
 
 		code := acCodes[symbol]
@@ -167,7 +169,7 @@ type BitWriter struct {
 }
 
 // NewBitWriter creates a new BitWriter
-func NewBitWriter(w *Writer) *BitWriter {
+func NewBitWriter(w *jpegseg.Writer) *BitWriter {
 	return &BitWriter{
 		enc: NewHuffmanEncoder(w),
 	}

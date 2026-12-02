@@ -1,4 +1,4 @@
-package lossless
+package jpegls
 
 import (
 	"bytes"
@@ -163,7 +163,7 @@ func TestSimpleEncode(t *testing.T) {
 	}
 
 	// Decode
-	decoded, w, h, c, b, err := Decode(encoded)
+	decoded, w, h, c, b, _, err := Decode(encoded)
 	if err != nil {
 		t.Fatalf("Decode failed: %v", err)
 	}
@@ -254,7 +254,7 @@ func Test16BitEncode(t *testing.T) {
 	}
 
 	// Try to decode
-	decoded, w, h, c, b, err := Decode(encoded)
+	decoded, w, h, c, b, _, err := Decode(encoded)
 	if err != nil {
 		t.Fatalf("Decode failed: %v", err)
 	}

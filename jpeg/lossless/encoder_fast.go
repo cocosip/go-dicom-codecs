@@ -1,11 +1,11 @@
 package lossless
 
 import (
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 	"bytes"
 	"encoding/binary"
 	"math/bits"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
 
 // computeDiffs returns the prediction difference of every sample in the same
@@ -143,7 +143,7 @@ type losslessCode struct {
 // encodeScan writes the entropy-coded differences. Bits are accumulated in a
 // 64-bit register and emitted MSB first, four bytes at a time; JPEG byte
 // stuffing is applied afterwards in a single pass.
-func (enc *Encoder) encodeScan(writer *standard.Writer, diffs []int16, frequencies [256]uint64) error {
+func (enc *Encoder) encodeScan(writer *jpegseg.Writer, diffs []int16, frequencies [256]uint64) error {
 	var codes [17]losslessCode
 	totalBits := 0
 	for cat := 0; cat <= 16; cat++ {

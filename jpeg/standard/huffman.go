@@ -1,6 +1,10 @@
 package standard
 
-import "io"
+import (
+	"io"
+
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+)
 
 // HuffmanTable represents a Huffman coding table
 type HuffmanTable struct {
@@ -32,7 +36,7 @@ func (h *HuffmanTable) Build() error {
 	for l := 0; l < 10; l++ {
 		for i := 0; i < h.Bits[l]; i++ {
 			if p >= len(h.Values) {
-				return ErrInvalidDHT
+				return jpegseg.ErrInvalidDHT
 			}
 			// Fill every 10-bit value whose prefix is this canonical code.
 			shift := 10 - (l + 1)
@@ -56,7 +60,7 @@ func (h *HuffmanTable) Build() error {
 			h.maxCode[l] = -1
 		} else {
 			if p+h.Bits[l] > len(h.Values) {
-				return ErrInvalidDHT
+				return jpegseg.ErrInvalidDHT
 			}
 			h.valPtr[l] = int32(p)
 			h.minCode[l] = code
@@ -114,7 +118,7 @@ func (d *HuffmanDecoder) refill(n int) {
 			}
 			if d.data[d.pos] != 0x00 {
 				// A marker ended the entropy-coded segment.
-				d.readErr = ErrInvalidData
+				d.readErr = jpegseg.ErrInvalidData
 				return
 			}
 			d.pos++ // skip the stuffed zero
@@ -199,7 +203,7 @@ func (d *HuffmanDecoder) Decode(table *HuffmanTable) (byte, error) {
 		}
 	}
 
-	return 0, ErrHuffmanDecode
+	return 0, jpegseg.ErrHuffmanDecode
 }
 
 // ReceiveExtend decodes a coefficient value.

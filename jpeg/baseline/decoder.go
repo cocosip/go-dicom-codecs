@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
 // Component represents a color component in the image
@@ -36,7 +37,7 @@ type Decoder struct {
 
 // Decode decodes JPEG Baseline data
 func Decode(jpegData []byte) (pixelData []byte, width, height, components int, err error) {
-	reader := standard.NewReader(jpegData)
+	reader := jpegseg.NewReader(jpegData)
 
 	decoder := &Decoder{}
 
@@ -45,8 +46,8 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components int, e
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
-	if marker != standard.MarkerSOI {
-		return nil, 0, 0, 0, standard.ErrInvalidSOI
+	if marker != jpegseg.MarkerSOI {
+		return nil, 0, 0, 0, jpegseg.ErrInvalidSOI
 	}
 
 	// Parse JPEG segments
@@ -57,27 +58,27 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components int, e
 		}
 
 		switch marker {
-		case standard.MarkerSOF0:
+		case jpegseg.MarkerSOF0:
 			if err := decoder.parseSOF(reader); err != nil {
 				return nil, 0, 0, 0, err
 			}
 
-		case standard.MarkerDQT:
+		case jpegseg.MarkerDQT:
 			if err := decoder.parseDQT(reader); err != nil {
 				return nil, 0, 0, 0, err
 			}
 
-		case standard.MarkerDHT:
+		case jpegseg.MarkerDHT:
 			if err := decoder.parseDHT(reader); err != nil {
 				return nil, 0, 0, 0, err
 			}
 
-		case standard.MarkerDRI:
+		case jpegseg.MarkerDRI:
 			if err := decoder.parseDRI(reader); err != nil {
 				return nil, 0, 0, 0, err
 			}
 
-		case standard.MarkerSOS:
+		case jpegseg.MarkerSOS:
 			if err := decoder.parseSOS(reader); err != nil {
 				return nil, 0, 0, 0, err
 			}
@@ -90,14 +91,14 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components int, e
 			pixelData = decoder.convertToPixels()
 			return pixelData, decoder.width, decoder.height, len(decoder.components), nil
 
-		case standard.MarkerEOI:
+		case jpegseg.MarkerEOI:
 			// End of image, convert to output format
 			pixelData = decoder.convertToPixels()
 			return pixelData, decoder.width, decoder.height, len(decoder.components), nil
 
 		default:
 			// Skip unknown markers
-			if standard.HasLength(marker) {
+			if jpegseg.HasLength(marker) {
 				_, err := reader.ReadSegment()
 				if err != nil {
 					return nil, 0, 0, 0, err
@@ -108,14 +109,14 @@ func Decode(jpegData []byte) (pixelData []byte, width, height, components int, e
 }
 
 // parseSOF parses Start of Frame marker
-func (d *Decoder) parseSOF(reader *standard.Reader) error {
+func (d *Decoder) parseSOF(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 6 {
-		return standard.ErrInvalidSOF
+		return jpegseg.ErrInvalidSOF
 	}
 
 	d.precision = int(data[0])
@@ -128,15 +129,15 @@ func (d *Decoder) parseSOF(reader *standard.Reader) error {
 	numComponents := int(data[5])
 
 	if d.width <= 0 || d.height <= 0 {
-		return standard.ErrInvalidDimensions
+		return jpegseg.ErrInvalidDimensions
 	}
 
 	if numComponents != 1 && numComponents != 3 {
-		return standard.ErrInvalidComponents
+		return jpegseg.ErrInvalidComponents
 	}
 
 	if len(data) < 6+numComponents*3 {
-		return standard.ErrInvalidSOF
+		return jpegseg.ErrInvalidSOF
 	}
 
 	// Parse component specifications
@@ -153,7 +154,7 @@ func (d *Decoder) parseSOF(reader *standard.Reader) error {
 		}
 
 		if comp.H <= 0 || comp.H > 4 || comp.V <= 0 || comp.V > 4 {
-			return standard.ErrInvalidSOF
+			return jpegseg.ErrInvalidSOF
 		}
 
 		if comp.H > maxH {
@@ -186,7 +187,7 @@ func (d *Decoder) parseSOF(reader *standard.Reader) error {
 }
 
 // parseDQT parses Define Quantization Table marker
-func (d *Decoder) parseDQT(reader *standard.Reader) error {
+func (d *Decoder) parseDQT(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
@@ -203,7 +204,7 @@ func (d *Decoder) parseDQT(reader *standard.Reader) error {
 		tq := pqTq & 0x0F // Table ID
 
 		if tq > 3 {
-			return standard.ErrInvalidDQT
+			return jpegseg.ErrInvalidDQT
 		}
 
 		offset++
@@ -211,7 +212,7 @@ func (d *Decoder) parseDQT(reader *standard.Reader) error {
 		if pq == 0 {
 			// 8-bit quantization table
 			if offset+64 > len(data) {
-				return standard.ErrInvalidDQT
+				return jpegseg.ErrInvalidDQT
 			}
 			for i := 0; i < 64; i++ {
 				d.qtables[tq][standard.ZigZag[i]] = int32(data[offset+i])
@@ -220,7 +221,7 @@ func (d *Decoder) parseDQT(reader *standard.Reader) error {
 		} else {
 			// 16-bit quantization table
 			if offset+128 > len(data) {
-				return standard.ErrInvalidDQT
+				return jpegseg.ErrInvalidDQT
 			}
 			for i := 0; i < 64; i++ {
 				d.qtables[tq][standard.ZigZag[i]] = int32(data[offset+i*2])<<8 | int32(data[offset+i*2+1])
@@ -233,7 +234,7 @@ func (d *Decoder) parseDQT(reader *standard.Reader) error {
 }
 
 // parseDHT parses Define Huffman Table marker
-func (d *Decoder) parseDHT(reader *standard.Reader) error {
+func (d *Decoder) parseDHT(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
@@ -250,7 +251,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 		th := tcTh & 0x0F // Table ID
 
 		if th > 3 {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 
 		offset++
@@ -260,7 +261,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 		totalCodes := 0
 		for i := 0; i < 16; i++ {
 			if offset >= len(data) {
-				return standard.ErrInvalidDHT
+				return jpegseg.ErrInvalidDHT
 			}
 			table.Bits[i] = int(data[offset])
 			totalCodes += table.Bits[i]
@@ -269,7 +270,7 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 
 		// Read the symbol values
 		if offset+totalCodes > len(data) {
-			return standard.ErrInvalidDHT
+			return jpegseg.ErrInvalidDHT
 		}
 		table.Values = make([]byte, totalCodes)
 		copy(table.Values, data[offset:offset+totalCodes])
@@ -293,14 +294,14 @@ func (d *Decoder) parseDHT(reader *standard.Reader) error {
 }
 
 // parseDRI parses Define Restart Interval marker
-func (d *Decoder) parseDRI(reader *standard.Reader) error {
+func (d *Decoder) parseDRI(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) != 2 {
-		return standard.ErrInvalidData
+		return jpegseg.ErrInvalidData
 	}
 
 	d.restartInt = int(data[0])<<8 | int(data[1])
@@ -308,19 +309,19 @@ func (d *Decoder) parseDRI(reader *standard.Reader) error {
 }
 
 // parseSOS parses Start of Scan marker
-func (d *Decoder) parseSOS(reader *standard.Reader) error {
+func (d *Decoder) parseSOS(reader *jpegseg.Reader) error {
 	data, err := reader.ReadSegment()
 	if err != nil {
 		return err
 	}
 
 	if len(data) < 1 {
-		return standard.ErrInvalidSOS
+		return jpegseg.ErrInvalidSOS
 	}
 
 	ns := int(data[0]) // Number of components in scan
 	if len(data) < 1+ns*2+3 {
-		return standard.ErrInvalidSOS
+		return jpegseg.ErrInvalidSOS
 	}
 
 	// Parse component selectors
@@ -340,7 +341,7 @@ func (d *Decoder) parseSOS(reader *standard.Reader) error {
 		}
 
 		if comp == nil {
-			return standard.ErrInvalidSOS
+			return jpegseg.ErrInvalidSOS
 		}
 
 		comp.dcTableSelector = td
@@ -354,7 +355,7 @@ func (d *Decoder) parseSOS(reader *standard.Reader) error {
 }
 
 // decodeScan decodes the scan data
-func (d *Decoder) decodeScan(reader *standard.Reader) error {
+func (d *Decoder) decodeScan(reader *jpegseg.Reader) error {
 	scan := reader.ReadEntropySegment()
 	huffDec := standard.NewHuffmanDecoder(scan)
 
@@ -384,11 +385,11 @@ func (d *Decoder) decodeScan(reader *standard.Reader) error {
 func (d *Decoder) decodeBlock(huffDec *standard.HuffmanDecoder, comp *Component, blockX, blockY int) error {
 	dcTable := d.dcTables[comp.dcTableSelector]
 	if dcTable == nil {
-		return standard.ErrInvalidDHT
+		return jpegseg.ErrInvalidDHT
 	}
 	acTable := d.acTables[comp.acTableSelector]
 	if acTable == nil {
-		return standard.ErrInvalidDHT
+		return jpegseg.ErrInvalidDHT
 	}
 
 	var coef [64]int32

@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
 // Encoder represents a JPEG Lossless encoder (supporting all 7 predictors)
@@ -23,25 +24,25 @@ type Encoder struct {
 // bitDepth: 2-16 bits per sample
 func Encode(pixelData []byte, width, height, components, bitDepth, predictor int) ([]byte, error) {
 	if width <= 0 || height <= 0 {
-		return nil, standard.ErrInvalidDimensions
+		return nil, jpegseg.ErrInvalidDimensions
 	}
 
 	if components != 1 && components != 3 {
-		return nil, standard.ErrInvalidComponents
+		return nil, jpegseg.ErrInvalidComponents
 	}
 
 	if bitDepth < 2 || bitDepth > 16 {
-		return nil, standard.ErrInvalidBitDepth
+		return nil, jpegseg.ErrInvalidBitDepth
 	}
 
 	if predictor < 0 || predictor > 7 {
-		return nil, standard.ErrInvalidPredictor
+		return nil, jpegseg.ErrInvalidPredictor
 	}
 
 	bytesPerSample := (bitDepth + 7) / 8
 	expectedSize := width * height * components * bytesPerSample
 	if len(pixelData) < expectedSize {
-		return nil, standard.ErrBufferTooSmall
+		return nil, jpegseg.ErrBufferTooSmall
 	}
 
 	enc := &Encoder{
@@ -65,10 +66,10 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 	enc.dcCodes[0] = standard.BuildHuffmanCodes(enc.dcTables[0])
 
 	var buf bytes.Buffer
-	writer := standard.NewWriter(&buf)
+	writer := jpegseg.NewWriter(&buf)
 
 	// Write SOI
-	if err := writer.WriteMarker(standard.MarkerSOI); err != nil {
+	if err := writer.WriteMarker(jpegseg.MarkerSOI); err != nil {
 		return nil, err
 	}
 	// JFIF would identify a three-component lossless frame as YCbCr.
@@ -94,7 +95,7 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 	}
 
 	// Write EOI
-	if err := writer.WriteMarker(standard.MarkerEOI); err != nil {
+	if err := writer.WriteMarker(jpegseg.MarkerEOI); err != nil {
 		return nil, err
 	}
 
@@ -102,7 +103,7 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 }
 
 // writeSOF3 writes Start of Frame (Lossless)
-func (enc *Encoder) writeSOF3(writer *standard.Writer) error {
+func (enc *Encoder) writeSOF3(writer *jpegseg.Writer) error {
 	data := make([]byte, 6+enc.components*3)
 
 	data[0] = byte(enc.precision)   // Precision
@@ -127,11 +128,11 @@ func (enc *Encoder) writeSOF3(writer *standard.Writer) error {
 		}
 	}
 
-	return writer.WriteSegment(standard.MarkerSOF3, data)
+	return writer.WriteSegment(jpegseg.MarkerSOF3, data)
 }
 
 // writeDHT writes Define Huffman Table segments
-func (enc *Encoder) writeDHT(writer *standard.Writer) error {
+func (enc *Encoder) writeDHT(writer *jpegseg.Writer) error {
 	for i := 0; i < 1; i++ {
 		table := enc.dcTables[i]
 		totalValues := 0
@@ -148,7 +149,7 @@ func (enc *Encoder) writeDHT(writer *standard.Writer) error {
 
 		copy(data[17:], table.Values)
 
-		if err := writer.WriteSegment(standard.MarkerDHT, data); err != nil {
+		if err := writer.WriteSegment(jpegseg.MarkerDHT, data); err != nil {
 			return err
 		}
 	}
@@ -157,7 +158,7 @@ func (enc *Encoder) writeDHT(writer *standard.Writer) error {
 }
 
 // writeSOS writes Start of Scan and scan data
-func (enc *Encoder) writeSOS(writer *standard.Writer, diffs []int16, frequencies [256]uint64) error {
+func (enc *Encoder) writeSOS(writer *jpegseg.Writer, diffs []int16, frequencies [256]uint64) error {
 	// Write SOS header
 	data := make([]byte, 1+enc.components*2+3)
 	data[0] = byte(enc.components)
@@ -177,7 +178,7 @@ func (enc *Encoder) writeSOS(writer *standard.Writer, diffs []int16, frequencies
 	data[2+enc.components*2] = 0                   // Se: not used
 	data[3+enc.components*2] = 0                   // Ah/Al: not used
 
-	if err := writer.WriteSegment(standard.MarkerSOS, data); err != nil {
+	if err := writer.WriteSegment(jpegseg.MarkerSOS, data); err != nil {
 		return err
 	}
 

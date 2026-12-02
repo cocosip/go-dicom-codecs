@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
 
 // coefsPool reuses the quantized-coefficient cache across frames; for large
@@ -87,19 +88,19 @@ type Options struct {
 // EncodeWithOptions encodes pixel data with explicit options.
 func EncodeWithOptions(pixelData []byte, width, height, components, quality int, opts Options) ([]byte, error) {
 	if width <= 0 || height <= 0 {
-		return nil, standard.ErrInvalidDimensions
+		return nil, jpegseg.ErrInvalidDimensions
 	}
 
 	if components != 1 && components != 3 {
-		return nil, standard.ErrInvalidComponents
+		return nil, jpegseg.ErrInvalidComponents
 	}
 
 	if quality < 1 || quality > 100 {
-		return nil, standard.ErrInvalidQuality
+		return nil, jpegseg.ErrInvalidQuality
 	}
 
 	if len(pixelData) < width*height*components {
-		return nil, standard.ErrBufferTooSmall
+		return nil, jpegseg.ErrBufferTooSmall
 	}
 
 	enc := &Encoder{
@@ -130,10 +131,10 @@ func EncodeWithOptions(pixelData []byte, width, height, components, quality int,
 	}
 
 	var buf bytes.Buffer
-	writer := standard.NewWriter(&buf)
+	writer := jpegseg.NewWriter(&buf)
 
 	// Write SOI
-	if err := writer.WriteMarker(standard.MarkerSOI); err != nil {
+	if err := writer.WriteMarker(jpegseg.MarkerSOI); err != nil {
 		return nil, err
 	}
 
@@ -158,7 +159,7 @@ func EncodeWithOptions(pixelData []byte, width, height, components, quality int,
 	}
 
 	// Write EOI
-	if err := writer.WriteMarker(standard.MarkerEOI); err != nil {
+	if err := writer.WriteMarker(jpegseg.MarkerEOI); err != nil {
 		return nil, err
 	}
 
@@ -166,7 +167,7 @@ func EncodeWithOptions(pixelData []byte, width, height, components, quality int,
 }
 
 // writeDQT writes Define Quantization Table segments
-func (enc *Encoder) writeDQT(writer *standard.Writer) error {
+func (enc *Encoder) writeDQT(writer *jpegseg.Writer) error {
 	numTables := 1
 	if enc.components == 3 {
 		numTables = 2
@@ -181,7 +182,7 @@ func (enc *Encoder) writeDQT(writer *standard.Writer) error {
 			data[1+j] = byte(enc.qtables[i][standard.ZigZag[j]])
 		}
 
-		if err := writer.WriteSegment(standard.MarkerDQT, data); err != nil {
+		if err := writer.WriteSegment(jpegseg.MarkerDQT, data); err != nil {
 			return err
 		}
 	}
@@ -190,7 +191,7 @@ func (enc *Encoder) writeDQT(writer *standard.Writer) error {
 }
 
 // writeSOF0 writes Start of Frame (Baseline DCT).
-func (enc *Encoder) writeSOF0(writer *standard.Writer) error {
+func (enc *Encoder) writeSOF0(writer *jpegseg.Writer) error {
 	data := make([]byte, 6+enc.components*3)
 
 	data[0] = 8                     // Precision: 8 bits
@@ -224,11 +225,11 @@ func (enc *Encoder) writeSOF0(writer *standard.Writer) error {
 		data[14] = 1    // Quantization table 1
 	}
 
-	return writer.WriteSegment(standard.MarkerSOF0, data)
+	return writer.WriteSegment(jpegseg.MarkerSOF0, data)
 }
 
 // writeDHT writes Define Huffman Table segments
-func (enc *Encoder) writeDHT(writer *standard.Writer) error {
+func (enc *Encoder) writeDHT(writer *jpegseg.Writer) error {
 	tables := []struct {
 		class byte
 		id    byte
@@ -268,7 +269,7 @@ func (enc *Encoder) writeDHT(writer *standard.Writer) error {
 
 		copy(data[17:], t.table.Values)
 
-		if err := writer.WriteSegment(standard.MarkerDHT, data); err != nil {
+		if err := writer.WriteSegment(jpegseg.MarkerDHT, data); err != nil {
 			return err
 		}
 	}
@@ -277,7 +278,7 @@ func (enc *Encoder) writeDHT(writer *standard.Writer) error {
 }
 
 // writeSOS writes Start of Scan and scan data
-func (enc *Encoder) writeSOS(writer *standard.Writer, pixelData []byte) error {
+func (enc *Encoder) writeSOS(writer *jpegseg.Writer, pixelData []byte) error {
 	// Write SOS header
 	data := make([]byte, 1+enc.components*2+3)
 	data[0] = byte(enc.components)
@@ -299,7 +300,7 @@ func (enc *Encoder) writeSOS(writer *standard.Writer, pixelData []byte) error {
 	data[2+enc.components*2] = 63 // End of spectral selection
 	data[3+enc.components*2] = 0  // Successive approximation
 
-	if err := writer.WriteSegment(standard.MarkerSOS, data); err != nil {
+	if err := writer.WriteSegment(jpegseg.MarkerSOS, data); err != nil {
 		return err
 	}
 
@@ -400,7 +401,7 @@ func (enc *Encoder) installStandardTable(idx int, dcBits [16]int, dcValues []byt
 }
 
 // encodeScan encodes the scan data
-func (enc *Encoder) encodeScan(writer *standard.Writer, _ []byte) error {
+func (enc *Encoder) encodeScan(writer *jpegseg.Writer, _ []byte) error {
 	var scanBuf bytes.Buffer
 	huffEnc := standard.NewHuffmanEncoder(&scanBuf)
 
