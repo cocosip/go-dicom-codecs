@@ -213,7 +213,7 @@ func (dec *Decoder) parseSOS(reader *standard.Reader) error {
 	if dec.components == 1 && dec.interleave != 0 {
 		return fmt.Errorf("invalid JPEG-LS interleave mode %d for grayscale scan", dec.interleave)
 	}
-	if dec.components > 1 && dec.interleave != 2 {
+	if dec.components > 1 && dec.interleave != 1 && dec.interleave != 2 {
 		return fmt.Errorf("unsupported JPEG-LS interleave mode %d for RGB scan", dec.interleave)
 	}
 
@@ -268,12 +268,17 @@ func (dec *Decoder) decodeScan(reader *standard.Reader) ([]byte, error) {
 	totalPixels := dec.width * dec.height * dec.components
 	pixels := make([]int, totalPixels)
 
-	if dec.components > 1 {
-		if err := dec.decodeSampleInterleaved(gr, pixels); err != nil {
+	switch {
+	case dec.components == 1:
+		if err := dec.decodeComponent(gr, pixels, 0); err != nil {
 			return nil, err
 		}
-	} else {
-		if err := dec.decodeComponent(gr, pixels, 0); err != nil {
+	case dec.interleave == 1:
+		if err := dec.decodeLineInterleaved(gr, pixels); err != nil {
+			return nil, err
+		}
+	default:
+		if err := dec.decodeSampleInterleaved(gr, pixels); err != nil {
 			return nil, err
 		}
 	}
@@ -400,111 +405,131 @@ func (dec *Decoder) sampleNeighbors(pixels []int, x, y, comp, previousLineFirst,
 
 // decodeComponent decodes a single component with RUN mode support
 func (dec *Decoder) decodeComponent(gr *GolombReader, pixels []int, comp int) error {
+	prevFirstPrev := 0 // first pixel of previous line (y-1)
+	prevNeg1 := 0      // stored previous_line[-1] value (line y-2 first pixel)
+	for y := 0; y < dec.height; y++ {
+		if err := dec.decodeLine(gr, pixels, y, comp, &prevFirstPrev, &prevNeg1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// decodeLineInterleaved decodes an ILV 1 scan: one component line at a time.
+func (dec *Decoder) decodeLineInterleaved(gr *GolombReader, pixels []int) error {
+	var prevFirstPrev, prevNeg1 [3]int
+	var runIndex [3]int
+	for y := 0; y < dec.height; y++ {
+		for comp := 0; comp < dec.components; comp++ {
+			dec.runModeScanner.RunIndex = runIndex[comp]
+			if err := dec.decodeLine(gr, pixels, y, comp, &prevFirstPrev[comp], &prevNeg1[comp]); err != nil {
+				return err
+			}
+			runIndex[comp] = dec.runModeScanner.RunIndex
+		}
+	}
+	return nil
+}
+
+// decodeLine decodes one line of one component.
+func (dec *Decoder) decodeLine(gr *GolombReader, pixels []int, y, comp int, prevFirstPrev, prevNeg1 *int) error {
 	stride := dec.components
 	offset := comp
 
-	prevFirstPrev := 0 // first pixel of previous line (y-1)
-	prevNeg1 := 0      // stored previous_line[-1] value (line y-2 first pixel)
+	// Reset run index at start of each line (JPEG-LS standard)
+	dec.runModeScanner.ResetLine()
 
-	// Process line by line
-	for y := 0; y < dec.height; y++ {
-		// Reset run index at start of each line (JPEG-LS standard)
-		dec.runModeScanner.ResetLine()
+	x := 0
+	for x < dec.width {
+		idx := (y*dec.width+x)*stride + offset
 
-		x := 0
-		for x < dec.width {
-			idx := (y*dec.width+x)*stride + offset
-
-			// Get neighboring pixels (ra=left, rb=top, rc=top-left, rd=top-right)
-			var ra, rb, rc, rd int
-			if x == 0 {
-				ra = prevFirstPrev
-				rb = 0
-				if y > 0 {
-					rb = prevFirstPrev
-				}
-				rc = prevNeg1
-				if y > 0 && dec.width > 1 {
-					rdIdx := ((y-1)*dec.width+(x+1))*stride + offset
-					if rdIdx < len(pixels) {
-						rd = pixels[rdIdx]
-					} else {
-						rd = rb
-					}
+		// Get neighboring pixels (ra=left, rb=top, rc=top-left, rd=top-right)
+		var ra, rb, rc, rd int
+		if x == 0 {
+			ra = *prevFirstPrev
+			if y > 0 {
+				rb = *prevFirstPrev
+			}
+			rc = *prevNeg1
+			if y > 0 && dec.width > 1 {
+				rdIdx := ((y-1)*dec.width+(x+1))*stride + offset
+				if rdIdx < len(pixels) {
+					rd = pixels[rdIdx]
 				} else {
 					rd = rb
 				}
 			} else {
-				ra, rb, rc, rd = dec.getNeighbors(pixels, x, y, comp)
+				rd = rb
 			}
-
-			// Compute prediction
-			predicted := Predict(ra, rb, rc)
-
-			// Compute context ID with sign symmetry
-			q1, q2, q3 := dec.quantizer.ComputeContext(ra, rb, rc, rd)
-			qs := ComputeContextID(q1, q2, q3)
-
-			// Check if we should use RUN mode (qs == 0 means flat region)
-			if qs != 0 {
-				// Regular mode - matches CharLS do_regular for decoder
-
-				// Extract sign and apply sign symmetry
-				sign := BitwiseSign(qs)
-				contextIdx := ApplySign(qs, sign)
-
-				// Get context with bounds check
-				if contextIdx < 0 || contextIdx >= len(dec.contextTable.contexts) {
-					return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(dec.contextTable.contexts))
-				}
-				ctx := dec.contextTable.contexts[contextIdx]
-
-				// Get Golomb parameter
-				k := ctx.ComputeGolombParameter()
-
-				// Apply prediction correction (CharLS: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
-				correctionC := ApplySign(ctx.C, sign)
-				predictedValue := dec.traits.CorrectPrediction(predicted + correctionC)
-
-				// In REGULAR MODE, use limit directly (J[RunIndex] is only for RUN MODE)
-				mappedError, err := gr.DecodeValue(k, dec.traits.Limit, dec.traits.Qbpp)
-				if err != nil {
-					return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
-				}
-
-				// Unmap error (before sign)
-				errorValue := UnmapErrorValue(mappedError)
-				if k == 0 {
-					errorValue ^= ctx.GetErrorCorrection(k, 0)
-				}
-
-				// Update context using unsigned error (before sign)
-				ctx.UpdateContext(errorValue, 0, dec.traits.Reset)
-
-				// Apply sign to error and reconstruct
-				signedError := ApplySign(errorValue, sign)
-				reconstructed := dec.traits.ComputeReconstructedSample(predictedValue, signedError)
-
-				pixels[idx] = reconstructed
-				x++
-			} else {
-				// RUN mode (qs == 0, flat region)
-				pixelsProcessed, err := dec.doRunMode(gr, pixels, x, y, comp, ra)
-				if err != nil {
-					return fmt.Errorf("decode run at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
-				}
-				x += pixelsProcessed
-			}
+		} else {
+			ra, rb, rc, rd = dec.getNeighbors(pixels, x, y, comp)
 		}
 
-		firstIdx := (y*dec.width+0)*stride + offset
-		if firstIdx < len(pixels) {
-			nextFirst := pixels[firstIdx]
-			prevNeg1 = prevFirstPrev
-			prevFirstPrev = nextFirst
+		// Compute prediction
+		predicted := Predict(ra, rb, rc)
+
+		// Compute context ID with sign symmetry
+		q1, q2, q3 := dec.quantizer.ComputeContext(ra, rb, rc, rd)
+		qs := ComputeContextID(q1, q2, q3)
+
+		// Check if we should use RUN mode (qs == 0 means flat region)
+		if qs != 0 {
+			// Regular mode - matches CharLS do_regular for decoder
+
+			// Extract sign and apply sign symmetry
+			sign := BitwiseSign(qs)
+			contextIdx := ApplySign(qs, sign)
+
+			// Get context with bounds check
+			if contextIdx < 0 || contextIdx >= len(dec.contextTable.contexts) {
+				return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(dec.contextTable.contexts))
+			}
+			ctx := dec.contextTable.contexts[contextIdx]
+
+			// Get Golomb parameter
+			k := ctx.ComputeGolombParameter()
+
+			// Apply prediction correction (CharLS: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
+			correctionC := ApplySign(ctx.C, sign)
+			predictedValue := dec.traits.CorrectPrediction(predicted + correctionC)
+
+			// In REGULAR MODE, use limit directly (J[RunIndex] is only for RUN MODE)
+			mappedError, err := gr.DecodeValue(k, dec.traits.Limit, dec.traits.Qbpp)
+			if err != nil {
+				return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
+			}
+
+			// Unmap error (before sign)
+			errorValue := UnmapErrorValue(mappedError)
+			if k == 0 {
+				errorValue ^= ctx.GetErrorCorrection(k, 0)
+			}
+
+			// Update context using unsigned error (before sign)
+			ctx.UpdateContext(errorValue, 0, dec.traits.Reset)
+
+			// Apply sign to error and reconstruct
+			signedError := ApplySign(errorValue, sign)
+			reconstructed := dec.traits.ComputeReconstructedSample(predictedValue, signedError)
+
+			pixels[idx] = reconstructed
+			x++
+		} else {
+			// RUN mode (qs == 0, flat region)
+			pixelsProcessed, err := dec.doRunMode(gr, pixels, x, y, comp, ra)
+			if err != nil {
+				return fmt.Errorf("decode run at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
+			}
+			x += pixelsProcessed
 		}
 	}
 
+	firstIdx := (y*dec.width+0)*stride + offset
+	if firstIdx < len(pixels) {
+		nextFirst := pixels[firstIdx]
+		*prevNeg1 = *prevFirstPrev
+		*prevFirstPrev = nextFirst
+	}
 	return nil
 }
 

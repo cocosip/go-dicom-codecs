@@ -2,6 +2,7 @@ package nearlossless
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
@@ -80,6 +81,15 @@ func (enc *Encoder) encode(pixelData []byte) ([]byte, error) {
 		return nil, err
 	}
 
+	// The JPEG-LS reference encoder writes the preset coding parameters for
+	// samples wider than 12 bits; DICOM PS3.5 A.4.3 also requires the
+	// interchange format to carry all parameter specifications.
+	if enc.bitDepth > 12 {
+		if err := enc.writePresetParameters(writer); err != nil {
+			return nil, err
+		}
+	}
+
 	// Write SOS marker with NEAR parameter
 	if err := enc.writeSOS(writer); err != nil {
 		return nil, err
@@ -121,6 +131,18 @@ func (enc *Encoder) writeSOF55(writer *standard.Writer) error {
 	}
 
 	return writer.WriteSegment(0xFFF7, data)
+}
+
+// writePresetParameters writes the LSE preset coding parameters segment.
+func (enc *Encoder) writePresetParameters(writer *standard.Writer) error {
+	data := make([]byte, 11)
+	data[0] = 1 // Preset coding parameters
+	binary.BigEndian.PutUint16(data[1:], uint16(enc.traits.MaxVal))
+	binary.BigEndian.PutUint16(data[3:], uint16(enc.traits.T1))
+	binary.BigEndian.PutUint16(data[5:], uint16(enc.traits.T2))
+	binary.BigEndian.PutUint16(data[7:], uint16(enc.traits.T3))
+	binary.BigEndian.PutUint16(data[9:], uint16(enc.traits.Reset))
+	return writer.WriteSegment(0xFFF8, data)
 }
 
 // writeSOS writes Start of Scan marker with NEAR parameter
