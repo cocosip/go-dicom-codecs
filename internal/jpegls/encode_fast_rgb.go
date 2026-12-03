@@ -25,9 +25,7 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 
 	gradOffset := maxVal
 	grad := make([]int8, 2*maxVal+1)
-	for d := -maxVal; d <= maxVal; d++ {
-		grad[d+gradOffset] = int8(quantizeGrad(d, near, t1, t2, t3))
-	}
+	buildGradientTable(grad, maxVal, near, t1, t2, t3)
 
 	var prevFirstPrev, prevPrevFirst [comps]int
 	rowStride := width * comps

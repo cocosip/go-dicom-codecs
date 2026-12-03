@@ -73,6 +73,33 @@ func quantizeGradient(d int) int {
 	return 4
 }
 
+// buildGradientTable fills grad with the quantization of every difference in
+// [-maxVal, maxVal]. The mapping is piecewise constant, so nine range fills are
+// much cheaper than one branch-heavy call per entry, which matters for 16-bit
+// data where the table has 131071 entries.
+func buildGradientTable(grad []int8, maxVal, near, t1, t2, t3 int) {
+	fill := func(lo, hi int, q int8) {
+		if lo < -maxVal {
+			lo = -maxVal
+		}
+		if hi > maxVal {
+			hi = maxVal
+		}
+		for d := lo; d <= hi; d++ {
+			grad[d+maxVal] = q
+		}
+	}
+	fill(-maxVal, -t3, -4)
+	fill(-t3+1, -t2, -3)
+	fill(-t2+1, -t1, -2)
+	fill(-t1+1, -near-1, -1)
+	fill(-near, near, 0)
+	fill(near+1, t1-1, 1)
+	fill(t1, t2-1, 2)
+	fill(t2, t3-1, 3)
+	fill(t3, maxVal, 4)
+}
+
 // NewGradientQuantizer creates a quantizer with thresholds and NEAR.
 func NewGradientQuantizer(t1, t2, t3, near int) *GradientQuantizer {
 	return &GradientQuantizer{

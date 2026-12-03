@@ -1,30 +1,5 @@
 package jpegls
 
-// quantizeGrad quantizes one gradient into the JPEG-LS bins, matching
-// GradientQuantizer.quantizeGradient.
-func quantizeGrad(d, near, t1, t2, t3 int) int {
-	switch {
-	case d <= -t3:
-		return -4
-	case d <= -t2:
-		return -3
-	case d <= -t1:
-		return -2
-	case d < -near:
-		return -1
-	case d <= near:
-		return 0
-	case d < t1:
-		return 1
-	case d < t2:
-		return 2
-	case d < t3:
-		return 3
-	default:
-		return 4
-	}
-}
-
 // encodeComponentFast encodes a single-component scan. It mirrors
 // encodeComponent exactly but keeps the neighbors, predictor, context lookup,
 // and bit emission inline; the scan is serially dependent, so every saved
@@ -53,9 +28,7 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 	// d ranges over [-maxVal, maxVal].
 	gradOffset := maxVal
 	grad := make([]int8, 2*maxVal+1)
-	for d := -maxVal; d <= maxVal; d++ {
-		grad[d+gradOffset] = int8(quantizeGrad(d, near, t1, t2, t3))
-	}
+	buildGradientTable(grad, maxVal, near, t1, t2, t3)
 
 	prevFirstPrev := 0
 	prevNeg1 := 0

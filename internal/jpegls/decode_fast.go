@@ -69,9 +69,7 @@ func (dec *Decoder) gradientTable() []int8 {
 	maxVal := dec.traits.MaxVal
 	grad := make([]int8, 2*maxVal+1)
 	near, t1, t2, t3 := dec.near, dec.traits.T1, dec.traits.T2, dec.traits.T3
-	for d := -maxVal; d <= maxVal; d++ {
-		grad[d+maxVal] = int8(quantizeGrad(d, near, t1, t2, t3))
-	}
+	buildGradientTable(grad, maxVal, near, t1, t2, t3)
 	return grad
 }
 
