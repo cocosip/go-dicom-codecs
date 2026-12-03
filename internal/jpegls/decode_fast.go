@@ -327,12 +327,9 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 			return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
 		}
 
-		var errorValue int
-		if (mappedError & 1) == 0 {
-			errorValue = mappedError >> 1
-		} else {
-			errorValue = -((mappedError + 1) >> 1)
-		}
+		// Branchless unmap: the low bit is the sign, and on noisy data this
+		// branch mispredicts about half the time.
+		errorValue := (mappedError >> 1) ^ -(mappedError & 1)
 		if k == 0 && near == 0 && 2*b+n-1 < 0 {
 			errorValue ^= -1
 		}
