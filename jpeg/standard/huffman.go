@@ -40,8 +40,8 @@ func (h *HuffmanTable) Build() error {
 			}
 			// Fill every 10-bit value whose prefix is this canonical code.
 			shift := 10 - (l + 1)
-			start := canon << uint(shift)
-			end := (canon + 1) << uint(shift)
+			start := canon << uint(shift&63)
+			end := (canon + 1) << uint(shift&63)
 			entry := int16((l+1)<<8 | int(h.Values[p]))
 			for j := start; j < end; j++ {
 				h.lookupTable[j] = entry
@@ -139,7 +139,7 @@ func (d *HuffmanDecoder) readBit() (uint32, error) {
 		return 0, io.ErrUnexpectedEOF
 	}
 	d.nBits--
-	return uint32(d.bits>>uint(d.nBits)) & 1, nil
+	return uint32(d.bits>>uint(d.nBits&63)) & 1, nil
 }
 
 // ReadBit reads a single bit.
@@ -163,7 +163,7 @@ func (d *HuffmanDecoder) ReadBits(n int) (uint32, error) {
 		return 0, io.ErrUnexpectedEOF
 	}
 	d.nBits -= n
-	return uint32(d.bits>>uint(d.nBits)) & ((1 << uint(n)) - 1), nil
+	return uint32(d.bits>>uint(d.nBits&63)) & ((1 << uint(n&63)) - 1), nil
 }
 
 // Decode decodes the next Huffman symbol.
@@ -177,7 +177,7 @@ func (d *HuffmanDecoder) Decode(table *HuffmanTable) (byte, error) {
 		d.refill(16)
 	}
 	if d.nBits >= 10 {
-		peek := uint32(d.bits>>uint(d.nBits-10)) & 0x3FF
+		peek := uint32(d.bits>>uint(d.nBits-10&63)) & 0x3FF
 		entry := table.lookupTable[peek]
 		if entry >= 0 {
 			nbits := int(entry >> 8)
@@ -220,8 +220,8 @@ func (d *HuffmanDecoder) ReceiveExtend(ssss int) (int, error) {
 
 	// Extend: convert to signed value.
 	val := int(bits)
-	if val < (1 << uint(ssss-1)) {
-		val += (-1 << uint(ssss)) + 1
+	if val < (1 << uint(ssss-1&63)) {
+		val += (-1 << uint(ssss&63)) + 1
 	}
 
 	return val, nil
@@ -245,7 +245,7 @@ func (d *HuffmanDecoder) DecodeLossless(table *HuffmanTable) (int, error) {
 			return d.decodeLosslessSlow(table)
 		}
 	}
-	entry := table.lookupTable[uint32(d.bits>>uint(d.nBits-10))&0x3FF]
+	entry := table.lookupTable[uint32(d.bits>>uint(d.nBits-10&63))&0x3FF]
 	if entry >= 0 {
 		d.nBits -= int(entry >> 8)
 		category := int(entry & 0xFF)
@@ -265,9 +265,9 @@ func (d *HuffmanDecoder) DecodeLossless(table *HuffmanTable) (int, error) {
 			}
 		}
 		d.nBits -= category
-		value := int(uint32(d.bits>>uint(d.nBits)) & ((1 << uint(category)) - 1))
-		if value < 1<<uint(category-1) {
-			value += (-1 << uint(category)) + 1
+		value := int(uint32(d.bits>>uint(d.nBits&63)) & ((1 << uint(category&63)) - 1))
+		if value < 1<<uint(category-1&63) {
+			value += (-1 << uint(category&63)) + 1
 		}
 		return value, nil
 	}

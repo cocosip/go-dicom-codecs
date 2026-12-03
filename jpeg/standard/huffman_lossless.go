@@ -35,10 +35,10 @@ func buildCombinedLookup(table *HuffmanTable) []uint32 {
 		if category == 16 || length+category > 12 {
 			continue
 		}
-		amplitude := (prefix >> uint(12-length-category)) & ((1 << uint(category)) - 1)
+		amplitude := (prefix >> uint(12-length-category&63)) & ((1 << uint(category&63)) - 1)
 		value := amplitude
-		if category > 0 && value < 1<<uint(category-1) {
-			value += (-1 << uint(category)) + 1
+		if category > 0 && value < 1<<uint(category-1&63) {
+			value += (-1 << uint(category&63)) + 1
 		}
 		full[prefix] = uint32(length+category) | uint32(uint16(value))<<16
 	}
@@ -82,7 +82,7 @@ func (l *LosslessDecoder) Decode(dst []int32) error {
 				}
 				return nil
 			}
-			entry := lookup[(bits>>uint(nBits-12))&0xFFF]
+			entry := lookup[(bits>>uint(nBits-12&63))&0xFFF]
 			if entry != 0 {
 				nBits -= int(entry & 0xFFFF)
 				dst[i] = int32(int16(uint16(entry >> 16)))
@@ -134,7 +134,7 @@ func (l *LosslessDecoder) Decode(dst []int32) error {
 			return nil
 		}
 
-		entry := (*full)[comp][(bits>>uint(nBits-12))&0xFFF]
+		entry := (*full)[comp][(bits>>uint(nBits-12&63))&0xFFF]
 		if entry != 0 {
 			nBits -= int(entry & 0xFFFF)
 			dst[i] = int32(int16(uint16(entry >> 16)))

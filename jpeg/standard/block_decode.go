@@ -19,7 +19,7 @@ func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int
 			d.refill(16)
 		}
 		if acTable.acLookup != nil && d.nBits >= 12 {
-			entry := acTable.acLookup[(d.bits>>uint(d.nBits-12))&0xFFF]
+			entry := acTable.acLookup[(d.bits>>uint(d.nBits-12&63))&0xFFF]
 			if entry != 0 {
 				d.nBits -= int(entry & 0xFF)
 				k += int((entry >> 8) & 0xF)
@@ -66,7 +66,7 @@ func (d *HuffmanDecoder) DecodeReceive(table *HuffmanTable) (int, error) {
 			return d.ReceiveExtend(int(symbol))
 		}
 	}
-	entry := table.lookupTable[uint32(d.bits>>uint(d.nBits-10))&0x3FF]
+	entry := table.lookupTable[uint32(d.bits>>uint(d.nBits-10&63))&0x3FF]
 	size := 0
 	if entry >= 0 {
 		d.nBits -= int(entry >> 8)
@@ -92,7 +92,7 @@ func (d *HuffmanDecoder) decodeACRunSize(table *HuffmanTable) (run, size, value 
 	}
 	symbol := -1
 	if d.nBits >= 10 {
-		entry := table.lookupTable[uint32(d.bits>>uint(d.nBits-10))&0x3FF]
+		entry := table.lookupTable[uint32(d.bits>>uint(d.nBits-10&63))&0x3FF]
 		if entry >= 0 {
 			d.nBits -= int(entry >> 8)
 			symbol = int(entry & 0xFF)
@@ -126,9 +126,9 @@ func (d *HuffmanDecoder) receiveExtendFast(size int) (int, error) {
 		}
 	}
 	d.nBits -= size
-	value := int(uint32(d.bits>>uint(d.nBits)) & ((1 << uint(size)) - 1))
-	if value < 1<<uint(size-1) {
-		value += (-1 << uint(size)) + 1
+	value := int(uint32(d.bits>>uint(d.nBits&63)) & ((1 << uint(size&63)) - 1))
+	if value < 1<<uint(size-1&63) {
+		value += (-1 << uint(size&63)) + 1
 	}
 	return value, nil
 }

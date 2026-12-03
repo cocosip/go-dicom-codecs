@@ -541,7 +541,7 @@ func (enc *Encoder) encodeBlock(huffEnc *standard.HuffmanEncoder, coef []int32, 
 	dcCode := enc.dcCodes[tableIdx][cat]
 	// The code and its amplitude share one write call; the amplitude never
 	// exceeds 11 bits for 8-bit data.
-	if err := huffEnc.WriteBits(uint32(dcCode.Code)<<uint(cat)|bits, dcCode.Len+cat); err != nil {
+	if err := huffEnc.WriteBits(uint32(dcCode.Code)<<uint(cat&63)|bits, dcCode.Len+cat); err != nil {
 		return err
 	}
 
@@ -577,7 +577,7 @@ func (enc *Encoder) encodeBlock(huffEnc *standard.HuffmanEncoder, coef []int32, 
 		cat, bits := huffEnc.EncodeCategory(val)
 		rs := byte((zeroRun << 4) | cat)
 		code := acCode[rs]
-		if err := huffEnc.WriteBits(uint32(code.Code)<<uint(cat)|bits, code.Len+cat); err != nil {
+		if err := huffEnc.WriteBits(uint32(code.Code)<<uint(cat&63)|bits, code.Len+cat); err != nil {
 			return err
 		}
 

@@ -18,10 +18,10 @@ func (h *HuffmanTable) BuildACLookup() {
 		if size == 0 || length+size > 12 {
 			continue
 		}
-		amplitude := (prefix >> uint(12-length-size)) & ((1 << uint(size)) - 1)
+		amplitude := (prefix >> uint(12-length-size&63)) & ((1 << uint(size&63)) - 1)
 		value := amplitude
-		if value < 1<<uint(size-1) {
-			value += (-1 << uint(size)) + 1
+		if value < 1<<uint(size-1&63) {
+			value += (-1 << uint(size&63)) + 1
 		}
 		lookup[prefix] = uint32(length+size) |
 			uint32(run)<<8 | uint32(size)<<12 | uint32(uint16(value))<<16

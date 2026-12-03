@@ -25,11 +25,11 @@ func (e *HuffmanEncoder) WriteBits(bits uint32, n int) error {
 		return e.err
 	}
 
-	e.bits = (e.bits << uint(n)) | (uint64(bits) & ((1 << uint(n)) - 1))
+	e.bits = (e.bits << uint(n&63)) | (uint64(bits) & ((1 << uint(n&63)) - 1))
 	e.nBits += n
 
 	for e.nBits >= 8 {
-		b := byte(e.bits >> uint(e.nBits-8))
+		b := byte(e.bits >> uint(e.nBits-8&63))
 		e.writeByte(b)
 		e.nBits -= 8
 	}
@@ -64,7 +64,7 @@ func (e *HuffmanEncoder) flushBuf() {
 func (e *HuffmanEncoder) Flush() error {
 	if e.nBits > 0 {
 		// Pad with 1s
-		b := byte((e.bits << uint(8-e.nBits)) | ((1 << uint(8-e.nBits)) - 1))
+		b := byte((e.bits << uint(8-e.nBits&63)) | ((1 << uint(8-e.nBits&63)) - 1))
 		e.writeByte(b)
 		e.nBits = 0
 		e.bits = 0
@@ -122,7 +122,7 @@ func (e *HuffmanEncoder) EncodeCategory(val int) (cat int, magnitude uint32) {
 	if val > 0 {
 		magnitude = uint32(val)
 	} else {
-		magnitude = uint32((1 << uint(cat)) + val - 1)
+		magnitude = uint32((1 << uint(cat&63)) + val - 1)
 	}
 
 	return cat, magnitude
