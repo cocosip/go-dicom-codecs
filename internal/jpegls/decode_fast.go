@@ -280,8 +280,8 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		ctx := contexts[contextIdx]
 		a, b, n, c := ctx.A, ctx.B, ctx.N, ctx.C
 
-		// Smallest k with n<<k >= a; the cached value only ever moves by one
-		// step per sample, so adjusting it beats a division.
+		// Smallest k with n<<k >= a; the cached value only moves a step at a
+		// time, so adjusting it beats recomputing the ratio.
 		k := ctx.k
 		for (n<<uint(k)) < a && k < 16 {
 			k++

@@ -208,19 +208,18 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 				ctx.A, ctx.B, ctx.N, ctx.C = a, b, n, ctxC
 				ctx.k = k
 
+				if near == 0 {
+					// Lossless reconstruction equals the source sample.
+					continue
+				}
 				dequantizedError := (sign ^ errorValue) - sign
 				reconstructed := predictedValue + dequantizedError*nearScale
-				if near == 0 && (maxVal+1)&maxVal == 0 {
-					reconstructed &= maxVal
-				} else {
-					if reconstructed < -near {
-						reconstructed += rangeVal * nearScale
-					} else if reconstructed > maxVal+near {
-						reconstructed -= rangeVal * nearScale
-					}
-					reconstructed = max(0, min(maxVal, reconstructed))
+				if reconstructed < -near {
+					reconstructed += rangeVal * nearScale
+				} else if reconstructed > maxVal+near {
+					reconstructed -= rangeVal * nearScale
 				}
-				pixels[index] = reconstructed
+				pixels[index] = max(0, min(maxVal, reconstructed))
 			}
 			x++
 		}

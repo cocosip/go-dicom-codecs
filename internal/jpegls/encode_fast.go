@@ -242,19 +242,20 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 
 			// Reconstruct the sample for later predictions: the signed error is
 			// mapped back to the sample domain before dequantizing.
+			if near == 0 {
+				// Lossless reconstruction equals the source sample, so the
+				// pixel already holds the value the next samples need.
+				x++
+				continue
+			}
 			dequantizedError := (sign ^ errorValue) - sign
 			reconstructed := predictedValue + dequantizedError*nearScale
-			if near == 0 && (maxVal+1)&maxVal == 0 {
-				reconstructed &= maxVal
-			} else {
-				if reconstructed < -near {
-					reconstructed += rangeVal * nearScale
-				} else if reconstructed > maxVal+near {
-					reconstructed -= rangeVal * nearScale
-				}
-				reconstructed = max(0, min(maxVal, reconstructed))
+			if reconstructed < -near {
+				reconstructed += rangeVal * nearScale
+			} else if reconstructed > maxVal+near {
+				reconstructed -= rangeVal * nearScale
 			}
-			pixels[idx] = reconstructed
+			pixels[idx] = max(0, min(maxVal, reconstructed))
 			x++
 		}
 
