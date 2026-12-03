@@ -277,7 +277,7 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		// sign-symmetric index is always inside the 365-entry table.
 		sign := qs >> 63
 		contextIdx := (sign ^ qs) - sign
-		ctx := contexts[contextIdx]
+		ctx := &contexts[contextIdx]
 		a, b, n, c := ctx.A, ctx.B, ctx.N, ctx.C
 
 		// Smallest k with n<<k >= a; the cached value only moves a step at a
@@ -433,8 +433,9 @@ func (dec *Decoder) decodeRunFast(gr *GolombReader, cur, prev []int, x, ra int) 
 		runLength += int(val)
 	}
 
-	// Fill the run by doubling, so the bulk of it is a few vectorised copies.
-	if runLength >= 8 {
+	// Fill the run by doubling, so the bulk of it is a few vectorised copies;
+	// short runs are cheaper as a plain store loop because copy is a call.
+	if runLength >= 64 {
 		cur[x] = ra
 		for filled := 1; filled < runLength; {
 			m := min(filled, runLength-filled)

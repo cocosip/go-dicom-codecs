@@ -118,7 +118,7 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 				sign = -1
 			}
 			contextIdx := (sign ^ qs) - sign
-			ctx := contexts[contextIdx]
+			ctx := &contexts[contextIdx]
 			a, b, n, c := ctx.A, ctx.B, ctx.N, ctx.C
 
 			// Golomb parameter k: smallest k with N<<k >= A. Local copies keep

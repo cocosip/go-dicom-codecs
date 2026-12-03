@@ -287,7 +287,7 @@ func (enc *Encoder) encodeRegularSample(gw *GolombWriter, pixels []int, x, y, co
 	if contextIdx < 0 || contextIdx >= len(enc.contextTable.contexts) {
 		return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(enc.contextTable.contexts))
 	}
-	ctx := enc.contextTable.contexts[contextIdx]
+	ctx := &enc.contextTable.contexts[contextIdx]
 	k := ctx.ComputeGolombParameter()
 	predicted := Predict(ra, rb, rc)
 	predictedValue := enc.traits.CorrectPrediction(predicted + ApplySign(ctx.C, sign))

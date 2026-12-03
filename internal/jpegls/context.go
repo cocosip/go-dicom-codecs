@@ -115,7 +115,7 @@ func (ctx *Context) GetErrorCorrection(k int, nearLossless int) int {
 
 // ContextTable holds all contexts for encoding/decoding
 type ContextTable struct {
-	contexts []*Context
+	contexts []Context
 	maxVal   int // Maximum sample value (e.g., 255 for 8-bit)
 	rangeVal int // Dynamic range
 	near     int // NEAR parameter
@@ -131,9 +131,12 @@ func NewContextTable(maxVal, near, reset int) *ContextTable {
 		rangeVal = (maxVal+2*near)/(2*near+1) + 1
 	}
 
-	contexts := make([]*Context, numContexts)
+	// One contiguous allocation keeps the per-sample context lookups in a
+	// single cache-friendly block instead of 365 separate objects.
+	aInit := max(2, (rangeVal+32)/64)
+	contexts := make([]Context, numContexts)
 	for i := range contexts {
-		contexts[i] = NewContext(rangeVal)
+		contexts[i] = Context{A: aInit, N: 1}
 	}
 
 	if reset == 0 {
@@ -160,9 +163,9 @@ func (ct *ContextTable) GetContext(q1, q2, q3 int) *Context {
 
 	if id < 0 || id >= len(ct.contexts) {
 		// Safety fallback
-		return ct.contexts[0]
+		return &ct.contexts[0]
 	}
-	return ct.contexts[id]
+	return &ct.contexts[id]
 }
 
 // CodingParameters capture derived values needed for JPEG-LS coding.

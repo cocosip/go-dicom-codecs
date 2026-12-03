@@ -88,7 +88,7 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 					sign = -1
 				}
 				contextIdx := (sign ^ ctxQS) - sign
-				ctx := contexts[contextIdx]
+				ctx := &contexts[contextIdx]
 				a, b, n, ctxC := ctx.A, ctx.B, ctx.N, ctx.C
 
 				k := ctx.k
