@@ -411,7 +411,7 @@ func (d *Decoder) decodeBlock(huffDec *standard.HuffmanDecoder, comp *Component,
 	}
 
 	var coef [64]int32
-	dcPred, err := huffDec.DecodeBlock(dcTable, acTable, &d.qtables[comp.Tq], comp.dcPred, coef[:])
+	dcPred, acZero, err := huffDec.DecodeBlock(dcTable, acTable, &d.qtables[comp.Tq], comp.dcPred, coef[:])
 	if err != nil {
 		return err
 	}
@@ -421,6 +421,13 @@ func (d *Decoder) decodeBlock(huffDec *standard.HuffmanDecoder, comp *Component,
 	blockOffset := blockY*8*stride + blockX*8
 	if blockOffset+7*stride+8 > len(comp.data) {
 		// Block is outside the component data, skip it
+		return nil
+	}
+
+	if acZero {
+		// A block whose coefficients are all zero except the DC term is a flat
+		// square, so the transform would only repeat one value.
+		standard.FillDCBlock(coef[0], comp.data[blockOffset:], stride)
 		return nil
 	}
 

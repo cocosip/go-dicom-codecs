@@ -4,15 +4,18 @@ import "github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 
 // DecodeBlock decodes one sequential Huffman block into coef, applying the
 // zigzag order and dequantizing with qt, and returns the updated DC predictor.
-// Keeping the bit reader in one place avoids two calls per coefficient.
-func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int32, dcPred int, coef []int32) (int, error) {
+// Keeping the bit reader in one place avoids two calls per coefficient. The
+// second result reports that no AC coefficient left the scan, which lets the
+// caller skip the inverse transform for a flat block.
+func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int32, dcPred int, coef []int32) (int, bool, error) {
 	difference, err := d.DecodeReceive(dcTable)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	dcPred += difference
 	coef[0] = int32(dcPred) * qt[0]
 
+	acZero := true
 	k := 1
 	for k < 64 {
 		if acTable.acLookup != nil && d.nBits < 16 && !d.refillFast() {
@@ -24,17 +27,18 @@ func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int
 				d.nBits -= int(entry & 0xFF)
 				k += int((entry >> 8) & 0xF)
 				if k >= 64 {
-					return 0, jpegseg.ErrInvalidData
+					return 0, false, jpegseg.ErrInvalidData
 				}
 				index := ZigZag[k]
 				coef[index] = int32(int16(uint16(entry>>16))) * qt[index]
+				acZero = false
 				k++
 				continue
 			}
 		}
 		run, size, value, err := d.decodeACRunSize(acTable)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if size == 0 {
 			if run == 15 {
@@ -45,13 +49,14 @@ func (d *HuffmanDecoder) DecodeBlock(dcTable, acTable *HuffmanTable, qt *[64]int
 		}
 		k += run
 		if k >= 64 {
-			return 0, jpegseg.ErrInvalidData
+			return 0, false, jpegseg.ErrInvalidData
 		}
 		index := ZigZag[k]
 		coef[index] = int32(value) * qt[index]
+		acZero = false
 		k++
 	}
-	return dcPred, nil
+	return dcPred, acZero, nil
 }
 
 // DecodeReceive reads one Huffman symbol and its amplitude bits.

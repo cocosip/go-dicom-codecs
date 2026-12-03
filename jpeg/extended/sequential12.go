@@ -649,7 +649,7 @@ func (d *sequential12Decoder) decodeScan(reader *jpegseg.Reader) error {
 
 func (d *sequential12Decoder) decodeBlock(decoder *standard.HuffmanDecoder, blockX, blockY int) error {
 	var coefficients [64]int32
-	dcPred, err := decoder.DecodeBlock(d.dcTable, d.acTable, &d.qtable[0], d.dcPredictor, coefficients[:])
+	dcPred, _, err := decoder.DecodeBlock(d.dcTable, d.acTable, &d.qtable[0], d.dcPredictor, coefficients[:])
 	if err != nil {
 		return err
 	}
