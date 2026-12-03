@@ -292,11 +292,19 @@ func (dec *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 
 	switch {
 	case dec.components == 1:
-		if err := dec.decodeComponentFast(gr, out, bytesPerSample); err != nil {
+		if bytesPerSample == 1 {
+			if err := dec.decodeComponentFast8(gr, out); err != nil {
+				return nil, err
+			}
+		} else if err := dec.decodeComponentFast(gr, out, bytesPerSample); err != nil {
 			return nil, err
 		}
 	case dec.interleave == 1:
-		if err := dec.decodeLineInterleavedFast(gr, out, bytesPerSample); err != nil {
+		if bytesPerSample == 1 {
+			if err := dec.decodeLineInterleavedFast8(gr, out); err != nil {
+				return nil, err
+			}
+		} else if err := dec.decodeLineInterleavedFast(gr, out, bytesPerSample); err != nil {
 			return nil, err
 		}
 	case dec.interleave == 2 && dec.components == 3:
