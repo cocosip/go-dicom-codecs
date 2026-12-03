@@ -149,19 +149,20 @@ stays an open defect.
 
 Parity status: JPEG meets `1.15` in both directions, with the worst cases
 4:4:4 decode near 1.11 and the remaining rows below 1.00. JPEG-LS now holds
-`1.25` encode and `1.49` decode over sixteen runs. The acceptance threshold for
-this family is `1.20`: seven of the ten rows meet it, the mono rows sit at
-1.01-1.14, and the two line-interleaved colour decode rows (1.43-1.49) plus the
-colour near-lossless encode row (1.25) are what remains.
+`1.14` encode and `1.38` decode over sixteen runs. The acceptance threshold for
+this family is `1.20`: seven of the ten rows meet it, the other seven sit at
+0.93-1.14, and the two line-interleaved colour decode rows (1.33-1.38) plus the
+12-bit near-lossless decode row (1.22) are what remains.
 
-The colour decode rows were at 1.60-1.65 until the eight-bit scans moved to byte
-row buffers: the sample loop now stores one byte instead of an int, the three row
-buffers of a 512-wide scan shrank from 24 KiB to 3 KiB, and the interleaved
-output is produced by an SSSE3 kernel that takes sixteen pixels per iteration
-(nine `PSHUFB`, six `POR`) with a scalar tail and a pure-Go fallback. That is
-worth about eleven percent on those two rows. What is left there is the sample
-loop itself, which codes three components with the same per-sample cost as the
-mono rows (1.09-1.11). The
+The colour decode rows came down from 1.60-1.65 in three steps: eight-bit scans
+moved to byte row buffers (one byte per sample instead of an int, so the three
+row buffers of a 512-wide scan shrank from 24 KiB to 3 KiB), the interleaved
+output moved to an SSSE3 kernel that takes sixteen pixels per iteration (nine
+`PSHUFB`, six `POR`, scalar tail, pure-Go fallback), and the decoder now writes
+into destination storage lent by the frame sink instead of allocating a frame per
+call, which is what the native reference does with CharLS. What is left there is
+the sample loop itself, which codes three components at the same per-sample cost
+as the mono rows. The
 host shows roughly 10% run-to-run spread on those rows;
 JPEG 2000 needs SIMD kernels to close its 3-4x scalar gap. Lower an interim
 ceiling after its family meets the parity target in three consecutive
