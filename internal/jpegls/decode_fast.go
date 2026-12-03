@@ -97,7 +97,7 @@ func (dec *Decoder) decodeComponentFast(gr *GolombReader, out []byte, bytesPerSa
 		if err := dec.decodeRowFast(gr, cur, prev, prevNeg1, y, 0, grad); err != nil {
 			return err
 		}
-		writeRow(out, y*width*bytesPerSample, cur, dec.maxVal, bytesPerSample, 1, 0)
+		writeRow(out, y*width*bytesPerSample, cur, bytesPerSample)
 		prevNeg1 = prev[0]
 		cur, prev = prev, cur
 	}
@@ -129,6 +129,7 @@ func (dec *Decoder) decodeLineInterleavedFast(gr *GolombReader, out []byte, byte
 	}
 	var prevNeg1 [3]int
 	var runIndex [3]int
+	var decoded [3][]int
 	for y := 0; y < height; y++ {
 		for comp := 0; comp < comps; comp++ {
 			dec.runModeScanner.RunIndex = runIndex[comp]
@@ -138,23 +139,68 @@ func (dec *Decoder) decodeLineInterleavedFast(gr *GolombReader, out []byte, byte
 			runIndex[comp] = dec.runModeScanner.RunIndex
 			prevNeg1[comp] = prevRows[comp][0]
 			curRows[comp], prevRows[comp] = prevRows[comp], curRows[comp]
-			writeRow(out, y*width*comps*bytesPerSample, prevRows[comp], dec.maxVal, bytesPerSample, comps, comp)
+			decoded[comp] = prevRows[comp]
 		}
+		writeInterleavedRow(out, y*width*comps*bytesPerSample, decoded, comps, width, bytesPerSample)
 	}
 	return nil
 }
 
-// writeRow converts one decoded component row into output bytes. stride and
-// offset place the samples in an interleaved frame layout.
-func writeRow(out []byte, rowStart int, row []int, maxVal, bytesPerSample, stride, offset int) {
+// writeRow converts one decoded row into contiguous output bytes. Decoded
+// samples are already clamped to [0, maxVal], so the cast is exact.
+func writeRow(out []byte, rowStart int, row []int, bytesPerSample int) {
 	if bytesPerSample == 1 {
 		for x, v := range row {
-			out[rowStart+x*stride+offset] = byte(max(0, min(maxVal, v)))
+			out[rowStart+x] = byte(v)
 		}
 		return
 	}
 	for x, v := range row {
-		binary.LittleEndian.PutUint16(out[rowStart+(x*stride+offset)*2:], uint16(max(0, min(maxVal, v))))
+		binary.LittleEndian.PutUint16(out[rowStart+x*2:], uint16(v))
+	}
+}
+
+// writeInterleavedRow scatters the decoded component rows of one frame row
+// into the interleaved output in a single sequential pass.
+func writeInterleavedRow(out []byte, rowStart int, rows [3][]int, comps, width, bytesPerSample int) {
+	if bytesPerSample == 1 {
+		if comps == 3 {
+			r0, r1, r2 := rows[0], rows[1], rows[2]
+			p := rowStart
+			for x := 0; x < width; x++ {
+				out[p] = byte(r0[x])
+				out[p+1] = byte(r1[x])
+				out[p+2] = byte(r2[x])
+				p += 3
+			}
+			return
+		}
+		p := rowStart
+		for x := 0; x < width; x++ {
+			for c := 0; c < comps; c++ {
+				out[p] = byte(rows[c][x])
+				p++
+			}
+		}
+		return
+	}
+	if comps == 3 {
+		r0, r1, r2 := rows[0], rows[1], rows[2]
+		p := rowStart
+		for x := 0; x < width; x++ {
+			binary.LittleEndian.PutUint16(out[p:], uint16(r0[x]))
+			binary.LittleEndian.PutUint16(out[p+2:], uint16(r1[x]))
+			binary.LittleEndian.PutUint16(out[p+4:], uint16(r2[x]))
+			p += 6
+		}
+		return
+	}
+	p := rowStart
+	for x := 0; x < width; x++ {
+		for c := 0; c < comps; c++ {
+			binary.LittleEndian.PutUint16(out[p:], uint16(rows[c][x]))
+			p += 2
+		}
 	}
 }
 
@@ -200,7 +246,7 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 			}
 		} else {
 			ra = prev[0]
-			rb = prev[0]
+			rb = ra
 			rc = prevNeg1
 			if width > 1 {
 				rd = prev[1]
