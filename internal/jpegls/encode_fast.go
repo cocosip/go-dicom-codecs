@@ -15,6 +15,10 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 	width, height := enc.width, enc.height
 	near := enc.near
 	nearScale := 2*near + 1
+	// Exact reciprocal of nearScale for the near-lossless quantisation. The
+	// numerators are below 2^17 and nearScale below 2^17, so a 40-bit shift
+	// stays exact while replacing an integer divide on every sample.
+	nearRecip := (uint64(1)<<40 + uint64(nearScale) - 1) / uint64(nearScale)
 	traits := enc.traits
 	maxVal, reset := traits.MaxVal, traits.Reset
 	t1, t2, t3 := traits.T1, traits.T2, traits.T3
@@ -111,9 +115,9 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 			// computeErrorValue: quantize (lossless: identity) then modulo range.
 			if near != 0 {
 				if errorValue > 0 {
-					errorValue = (errorValue + near) / nearScale
+					errorValue = int(uint64(errorValue+near) * nearRecip >> 40)
 				} else {
-					errorValue = -(near - errorValue) / nearScale
+					errorValue = -int(uint64(near-errorValue) * nearRecip >> 40)
 				}
 			}
 			if errorValue < 0 {

@@ -14,6 +14,9 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 
 	near := enc.near
 	nearScale := 2*near + 1
+	// Exact reciprocal of nearScale for the near-lossless quantisation; see
+	// encodeComponentFast.
+	nearRecip := (uint64(1)<<40 + uint64(nearScale) - 1) / uint64(nearScale)
 	traits := enc.traits
 	maxVal, reset := traits.MaxVal, traits.Reset
 	t1, t2, t3 := traits.T1, traits.T2, traits.T3
@@ -116,9 +119,9 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 				errorValue := (sign ^ (sample - predictedValue)) - sign
 				if near != 0 {
 					if errorValue > 0 {
-						errorValue = (errorValue + near) / nearScale
+						errorValue = int(uint64(errorValue+near) * nearRecip >> 40)
 					} else {
-						errorValue = -(near - errorValue) / nearScale
+						errorValue = -int(uint64(near-errorValue) * nearRecip >> 40)
 					}
 				}
 				if errorValue < 0 {
