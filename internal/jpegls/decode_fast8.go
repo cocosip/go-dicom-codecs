@@ -287,6 +287,10 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 		}
 		runLength += int(val)
 	}
+	if runLength > remaining {
+		// A malformed stream must not write past the line.
+		return 0, fmt.Errorf("run length %d exceeds the %d samples left in the line", runLength, remaining)
+	}
 
 	// Fill the run by doubling, so the bulk of it is a few vectorised copies;
 	// short runs are cheaper as a plain store loop because copy is a call.
