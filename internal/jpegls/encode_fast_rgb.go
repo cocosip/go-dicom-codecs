@@ -31,44 +31,39 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 
 	var prevFirstPrev, prevPrevFirst [comps]int
 	rowStride := width * comps
+	// left and prevLeft carry the two neighbours that are already known from
+	// the previous pixel: curated below, they replace two loads per component.
+	var left, prevLeft, nextLeft [comps]int
 
 	for y := 0; y < height; y++ {
 		scanner.ResetLine()
 		rowStart := y * rowStride
 		prevRowStart := rowStart - rowStride
+		for c := 0; c < comps; c++ {
+			left[c] = prevFirstPrev[c]
+			prevLeft[c] = prevPrevFirst[c]
+		}
 		x := 0
 		for x < width {
-			var ra, rb, rc, rd [comps]int
+			var rb, rd [comps]int
 			var qs [comps]int
 			pixelIdx := rowStart + x*comps
 			prevPixelIdx := prevRowStart + x*comps
 			for c := 0; c < comps; c++ {
-				if x > 0 {
-					ra[c] = pixels[pixelIdx-comps+c]
-					if y > 0 {
-						rb[c] = pixels[prevPixelIdx+c]
-						rc[c] = pixels[prevPixelIdx-comps+c]
-						if x < width-1 {
-							rd[c] = pixels[prevPixelIdx+comps+c]
-						} else {
-							rd[c] = rb[c]
-						}
-					}
-				} else {
-					ra[c] = prevFirstPrev[c]
-					if y > 0 {
-						rb[c] = prevFirstPrev[c]
-					}
-					rc[c] = prevPrevFirst[c]
-					if y > 0 && width > 1 {
-						rd[c] = pixels[prevRowStart+comps+c]
+				if y > 0 {
+					rb[c] = pixels[prevPixelIdx+c]
+					if x < width-1 {
+						rd[c] = pixels[prevPixelIdx+comps+c]
 					} else {
 						rd[c] = rb[c]
 					}
+				} else {
+					rb[c] = 0
+					rd[c] = 0
 				}
 				q1 := int(grad[rd[c]-rb[c]+gradOffset])
-				q2 := int(grad[rb[c]-rc[c]+gradOffset])
-				q3 := int(grad[rc[c]-ra[c]+gradOffset])
+				q2 := int(grad[rb[c]-prevLeft[c]+gradOffset])
+				q3 := int(grad[prevLeft[c]-left[c]+gradOffset])
 				qs[c] = (q1*9+q2)*9 + q3
 			}
 
@@ -78,6 +73,21 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 					return err
 				}
 				x += processed
+				if x > 0 {
+					for c := 0; c < comps; c++ {
+						left[c] = pixels[rowStart+(x-1)*comps+c]
+						if y > 0 {
+							prevLeft[c] = pixels[prevRowStart+(x-1)*comps+c]
+						} else {
+							prevLeft[c] = 0
+						}
+					}
+				} else {
+					for c := 0; c < comps; c++ {
+						left[c] = prevFirstPrev[c]
+						prevLeft[c] = prevPrevFirst[c]
+					}
+				}
 				continue
 			}
 
@@ -100,7 +110,7 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 				}
 
 				correction := (sign ^ ctxC) - sign
-				predicted := min(max(ra[c]+rb[c]-rc[c], min(ra[c], rb[c])), max(ra[c], rb[c]))
+				predicted := min(max(left[c]+rb[c]-prevLeft[c], min(left[c], rb[c])), max(left[c], rb[c]))
 				index := pixelIdx + c
 				sample := pixels[index]
 				predictedValue := max(0, min(maxVal, predicted+correction))
@@ -210,6 +220,7 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 
 				if near == 0 {
 					// Lossless reconstruction equals the source sample.
+					nextLeft[c] = sample
 					continue
 				}
 				dequantizedError := (sign ^ errorValue) - sign
@@ -219,7 +230,13 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 				} else if reconstructed > maxVal+near {
 					reconstructed -= rangeVal * nearScale
 				}
-				pixels[index] = max(0, min(maxVal, reconstructed))
+				reconstructed = max(0, min(maxVal, reconstructed))
+				pixels[index] = reconstructed
+				nextLeft[c] = reconstructed
+			}
+			for c := 0; c < comps; c++ {
+				prevLeft[c] = rb[c]
+				left[c] = nextLeft[c]
 			}
 			x++
 		}
