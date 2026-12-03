@@ -303,17 +303,31 @@ func (enc *Encoder) encodeRegularSample(gw *GolombWriter, pixels []int, x, y, co
 }
 
 func (enc *Encoder) encodeSampleRunMode(gw *GolombWriter, pixels []int, x, y int, previousLineFirst, previousPreviousLineFirst [3]int) (int, error) {
-	remaining := enc.width - x
+	comps := enc.components
+	rowStart := (y * enc.width) * comps
+	near := enc.near
+
+	// The run value is the left neighbour of the first sample, and every run
+	// pixel is overwritten with it, so the comparison value stays fixed for the
+	// whole run: no neighbour fetch is needed inside the loop.
+	var runValue [3]int
+	if x == 0 {
+		runValue = previousLineFirst
+	} else {
+		base := rowStart + (x-1)*comps
+		for comp := 0; comp < comps; comp++ {
+			runValue[comp] = pixels[base+comp]
+		}
+	}
+
 	runLength := 0
-	for runLength < remaining {
-		var left [3]int
+	for x+runLength < enc.width {
+		idx := rowStart + (x+runLength)*comps
 		isRunPixel := true
-		for comp := 0; comp < enc.components; comp++ {
-			left[comp], _, _, _ = enc.sampleNeighbors(pixels, x+runLength, y, comp, previousLineFirst[comp], previousPreviousLineFirst[comp])
-			idx := ((y*enc.width)+(x+runLength))*enc.components + comp
-			// A run pixel is one whose value is within NEAR of its left neighbour.
+		for comp := 0; comp < comps; comp++ {
+			// A run pixel is one whose value is within NEAR of the run value.
 			// NEAR=0 reduces to exact equality, so lossless is a strict subset.
-			if runmode.Abs(pixels[idx]-left[comp]) > enc.near {
+			if runmode.Abs(pixels[idx+comp]-runValue[comp]) > near {
 				isRunPixel = false
 				break
 			}
@@ -321,9 +335,8 @@ func (enc *Encoder) encodeSampleRunMode(gw *GolombWriter, pixels []int, x, y int
 		if !isRunPixel {
 			break
 		}
-		for comp := 0; comp < enc.components; comp++ {
-			idx := ((y*enc.width)+(x+runLength))*enc.components + comp
-			pixels[idx] = left[comp]
+		for comp := 0; comp < comps; comp++ {
+			pixels[idx+comp] = runValue[comp]
 		}
 		runLength++
 	}
