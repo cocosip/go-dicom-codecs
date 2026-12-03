@@ -320,25 +320,45 @@ func (enc *Encoder) encodeSampleRunMode(gw *GolombWriter, pixels []int, x, y int
 		}
 	}
 
+	// With NEAR=0 a run pixel equals the run value, so writing it back is a
+	// no-op and only near-lossless needs the store.
+	storeRunPixels := near != 0
 	runLength := 0
-	for x+runLength < enc.width {
-		idx := rowStart + (x+runLength)*comps
-		isRunPixel := true
-		for comp := 0; comp < comps; comp++ {
+	if comps == 3 {
+		r0, r1, r2 := runValue[0], runValue[1], runValue[2]
+		for x+runLength < enc.width {
+			idx := rowStart + (x+runLength)*3
 			// A run pixel is one whose value is within NEAR of the run value.
-			// NEAR=0 reduces to exact equality, so lossless is a strict subset.
-			if runmode.Abs(pixels[idx+comp]-runValue[comp]) > near {
-				isRunPixel = false
+			if runmode.Abs(pixels[idx]-r0) > near ||
+				runmode.Abs(pixels[idx+1]-r1) > near ||
+				runmode.Abs(pixels[idx+2]-r2) > near {
 				break
 			}
+			if storeRunPixels {
+				pixels[idx], pixels[idx+1], pixels[idx+2] = r0, r1, r2
+			}
+			runLength++
 		}
-		if !isRunPixel {
-			break
+	} else {
+		for x+runLength < enc.width {
+			idx := rowStart + (x+runLength)*comps
+			isRunPixel := true
+			for comp := 0; comp < comps; comp++ {
+				if runmode.Abs(pixels[idx+comp]-runValue[comp]) > near {
+					isRunPixel = false
+					break
+				}
+			}
+			if !isRunPixel {
+				break
+			}
+			if storeRunPixels {
+				for comp := 0; comp < comps; comp++ {
+					pixels[idx+comp] = runValue[comp]
+				}
+			}
+			runLength++
 		}
-		for comp := 0; comp < comps; comp++ {
-			pixels[idx+comp] = runValue[comp]
-		}
-		runLength++
 	}
 	return enc.finishSampleRun(gw, pixels, x, y, runLength, previousLineFirst, runValue)
 }
