@@ -438,7 +438,17 @@ func (dec *Decoder) decodeRunFast(gr *GolombReader, cur, prev []int, x, ra int) 
 			filled += m
 		}
 	} else {
-		for i := x; i < x+runLength; i++ {
+		// Four stores per iteration: a scalar run fill is store-bound and the
+		// runs are usually short, so the loop control is a real share of it.
+		i := x
+		end := x + runLength
+		for ; i+4 <= end; i += 4 {
+			cur[i] = ra
+			cur[i+1] = ra
+			cur[i+2] = ra
+			cur[i+3] = ra
+		}
+		for ; i < end; i++ {
 			cur[i] = ra
 		}
 	}
