@@ -469,14 +469,44 @@ func (dec *Decoder) decodeRunFast(gr *GolombReader, cur, prev []int, x, ra int) 
 	} else {
 		ctx = scanner.RunModeContexts[1]
 	}
-	k := ctx.GetGolombCode()
+	// The three context helpers are inlined here: this block runs once per run,
+	// and on smooth data runs carry most of the scan.
+	temp := ctx.A + (ctx.N>>1)*ctx.runInterruptionType
+	nTest := ctx.N
+	k := 0
+	for nTest < temp {
+		nTest <<= 1
+		k++
+		if k > 32 {
+			break
+		}
+	}
 	limitMinusJ := traits.Limit - J[scanner.RunIndex] - 1
 	mapped, err := gr.decodeValueFast(k, limitMinusJ, traits.Qbpp)
 	if err != nil {
 		return 0, fmt.Errorf("run interruption (bits=%d): %w", gr.bitsRead, err)
 	}
-	errValue := ctx.ComputeErrorValue(mapped+ctx.runInterruptionType, k)
-	ctx.UpdateVariables(errValue, mapped, traits.Reset)
+	interruptType := ctx.runInterruptionType
+	mappedTemp := mapped + interruptType
+	mapBit := mappedTemp & 1
+	errAbs := (mappedTemp + mapBit) >> 1
+	mapCondition := k != 0 || (2*ctx.NN >= ctx.N)
+	var errValue int
+	if mapCondition == (mapBit != 0) {
+		errValue = -errAbs
+	} else {
+		errValue = errAbs
+	}
+	if errValue < 0 {
+		ctx.NN++
+	}
+	ctx.A += (mapped + 1 - interruptType) >> 1
+	if ctx.N == traits.Reset {
+		ctx.A >>= 1
+		ctx.N >>= 1
+		ctx.NN >>= 1
+	}
+	ctx.N++
 	if useContext0 {
 		errValue = dec.computeErrorValue(errValue * signInt(rb-ra))
 	} else {
