@@ -56,6 +56,19 @@ func (gw *GolombWriter) WriteBit(bit int) error {
 	return gw.WriteBits(uint32(bit&1), 1)
 }
 
+// writeBitsFast appends bits when the buffer still has room. It is small
+// enough to inline, so the coding loops keep the common case in their own
+// body and only pay a call when a flush is due.
+func (gw *GolombWriter) writeBitsFast(bits uint32, bitCount int) bool {
+	free := gw.freeBitCount - bitCount
+	if free < 0 {
+		return false
+	}
+	gw.bitBuffer |= bits << uint(free)
+	gw.freeBitCount = free
+	return true
+}
+
 // WriteBits writes n bits (matches CharLS append_to_bit_stream)
 func (gw *GolombWriter) WriteBits(bits uint32, bitCount int) error {
 	gw.freeBitCount -= bitCount

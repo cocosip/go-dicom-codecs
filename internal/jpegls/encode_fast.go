@@ -162,23 +162,31 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 			if highBits < limit-(qbpp+1) {
 				remainder := mappedError & (1<<uint(k) - 1)
 				if highBits+1+k <= 31 && k > 0 {
-					if err := gw.WriteBits(uint32(1)<<uint(k)|uint32(remainder), highBits+1+k); err != nil {
-						return err
+					if !gw.writeBitsFast(uint32(1)<<uint(k)|uint32(remainder), highBits+1+k) {
+						if err := gw.WriteBits(uint32(1)<<uint(k)|uint32(remainder), highBits+1+k); err != nil {
+							return err
+						}
 					}
 				} else if k == 0 && highBits+1 <= 31 {
-					if err := gw.WriteBits(1, highBits+1); err != nil {
-						return err
+					if !gw.writeBitsFast(1, highBits+1) {
+						if err := gw.WriteBits(1, highBits+1); err != nil {
+							return err
+						}
 					}
 				} else {
 					if err := gw.WriteZeros(highBits); err != nil {
 						return err
 					}
-					if err := gw.WriteBits(1, 1); err != nil {
-						return err
+					if !gw.writeBitsFast(1, 1) {
+						if err := gw.WriteBits(1, 1); err != nil {
+							return err
+						}
 					}
 					if k > 0 {
-						if err := gw.WriteBits(uint32(remainder), k); err != nil {
-							return err
+						if !gw.writeBitsFast(uint32(remainder), k) {
+							if err := gw.WriteBits(uint32(remainder), k); err != nil {
+								return err
+							}
 						}
 					}
 				}
@@ -198,12 +206,16 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 						return err
 					}
 				}
-				if err := gw.WriteBits(1, 1); err != nil {
-					return err
+				if !gw.writeBitsFast(1, 1) {
+					if err := gw.WriteBits(1, 1); err != nil {
+						return err
+					}
 				}
 				value := (mappedError - 1) & (1<<uint(qbpp) - 1)
-				if err := gw.WriteBits(uint32(value), qbpp); err != nil {
-					return err
+				if !gw.writeBitsFast(uint32(value), qbpp) {
+					if err := gw.WriteBits(uint32(value), qbpp); err != nil {
+						return err
+					}
 				}
 			}
 
