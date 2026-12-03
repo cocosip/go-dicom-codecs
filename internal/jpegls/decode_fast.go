@@ -1,6 +1,7 @@
 package jpegls
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 )
@@ -74,43 +75,106 @@ func (dec *Decoder) gradientTable() []int8 {
 	return grad
 }
 
-// decodeComponentFast decodes a single-component scan.
-func (dec *Decoder) decodeComponentFast(gr *GolombReader, pixels []int) error {
-	if len(pixels) < dec.width*dec.height {
-		return dec.decodeComponent(gr, pixels, 0)
-	}
-	grad := dec.gradientTable()
-	prevFirstPrev := 0
-	prevNeg1 := 0
-	for y := 0; y < dec.height; y++ {
-		if err := dec.decodeLineFast(gr, pixels, y, 0, 1, 0, grad, &prevFirstPrev, &prevNeg1); err != nil {
+// decodeComponentFast decodes a single-component scan straight into output
+// bytes; bytesPerSample selects the sample width.
+func (dec *Decoder) decodeComponentFast(gr *GolombReader, out []byte, bytesPerSample int) error {
+	width, height := dec.width, dec.height
+	if dec.components != 1 || len(out) < width*height*bytesPerSample {
+		pixels := acquirePixelInts(width * height)
+		defer releasePixelInts(pixels)
+		if err := dec.decodeComponent(gr, pixels, 0); err != nil {
 			return err
 		}
+		writePixelsToBytes(out, pixels, dec.maxVal, bytesPerSample)
+		return nil
+	}
+
+	grad := dec.gradientTable()
+	cur := make([]int, width)
+	prev := make([]int, width)
+	prevNeg1 := 0
+	for y := 0; y < height; y++ {
+		if err := dec.decodeRowFast(gr, cur, prev, prevNeg1, y, 0, grad); err != nil {
+			return err
+		}
+		writeRow(out, y*width*bytesPerSample, cur, dec.maxVal, bytesPerSample, 1, 0)
+		prevNeg1 = prev[0]
+		cur, prev = prev, cur
 	}
 	return nil
 }
 
-// decodeLineInterleavedFast decodes an ILV 1 scan: one component line at a time.
-func (dec *Decoder) decodeLineInterleavedFast(gr *GolombReader, pixels []int) error {
-	stride := dec.components
+// decodeLineInterleavedFast decodes an ILV 1 scan: one component line at a
+// time, each written straight into the interleaved output.
+func (dec *Decoder) decodeLineInterleavedFast(gr *GolombReader, out []byte, bytesPerSample int) error {
+	comps := dec.components
+	width, height := dec.width, dec.height
+	if comps <= 1 || comps > 3 || len(out) < width*height*comps*bytesPerSample {
+		pixels := acquirePixelInts(width * height * comps)
+		defer releasePixelInts(pixels)
+		if err := dec.decodeLineInterleaved(gr, pixels); err != nil {
+			return err
+		}
+		writePixelsToBytes(out, pixels, dec.maxVal, bytesPerSample)
+		return nil
+	}
+
 	grad := dec.gradientTable()
-	var prevFirstPrev, prevNeg1 [3]int
+	// Each component keeps its own row pair: a component line is decoded
+	// between lines of the other components.
+	var curRows, prevRows [3][]int
+	for c := 0; c < comps; c++ {
+		curRows[c] = make([]int, width)
+		prevRows[c] = make([]int, width)
+	}
+	var prevNeg1 [3]int
 	var runIndex [3]int
-	for y := 0; y < dec.height; y++ {
-		for comp := 0; comp < dec.components; comp++ {
+	for y := 0; y < height; y++ {
+		for comp := 0; comp < comps; comp++ {
 			dec.runModeScanner.RunIndex = runIndex[comp]
-			if err := dec.decodeLineFast(gr, pixels, y, comp, stride, comp, grad, &prevFirstPrev[comp], &prevNeg1[comp]); err != nil {
+			if err := dec.decodeRowFast(gr, curRows[comp], prevRows[comp], prevNeg1[comp], y, comp, grad); err != nil {
 				return err
 			}
 			runIndex[comp] = dec.runModeScanner.RunIndex
+			prevNeg1[comp] = prevRows[comp][0]
+			curRows[comp], prevRows[comp] = prevRows[comp], curRows[comp]
+			writeRow(out, y*width*comps*bytesPerSample, prevRows[comp], dec.maxVal, bytesPerSample, comps, comp)
 		}
 	}
 	return nil
 }
 
-// decodeLineFast decodes one line of one component with the neighbors,
-// prediction, context lookup, and symbol read kept inline.
-func (dec *Decoder) decodeLineFast(gr *GolombReader, pixels []int, y, comp, stride, offset int, grad []int8, prevFirstPrev, prevNeg1 *int) error {
+// writeRow converts one decoded component row into output bytes. stride and
+// offset place the samples in an interleaved frame layout.
+func writeRow(out []byte, rowStart int, row []int, maxVal, bytesPerSample, stride, offset int) {
+	if bytesPerSample == 1 {
+		for x, v := range row {
+			out[rowStart+x*stride+offset] = byte(max(0, min(maxVal, v)))
+		}
+		return
+	}
+	for x, v := range row {
+		binary.LittleEndian.PutUint16(out[rowStart+(x*stride+offset)*2:], uint16(max(0, min(maxVal, v))))
+	}
+}
+
+// writePixelsToBytes converts a whole integer frame to output bytes.
+func writePixelsToBytes(out []byte, pixels []int, maxVal, bytesPerSample int) {
+	if bytesPerSample == 1 {
+		for i, v := range pixels {
+			out[i] = byte(max(0, min(maxVal, v)))
+		}
+		return
+	}
+	for i, v := range pixels {
+		binary.LittleEndian.PutUint16(out[i*2:], uint16(max(0, min(maxVal, v))))
+	}
+}
+
+// decodeRowFast decodes one row of one component into cur, using prev as the
+// previous row and prevNeg1 as the first sample two rows up. cur and prev
+// alternate between lines, so cur is fully overwritten.
+func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y, comp int, grad []int8) error {
 	width := dec.width
 	near := dec.near
 	nearScale := 2*near + 1
@@ -122,32 +186,24 @@ func (dec *Decoder) decodeLineFast(gr *GolombReader, pixels []int, y, comp, stri
 
 	dec.runModeScanner.ResetLine()
 
-	rowStart := y * width * stride
-	prevRowStart := rowStart - width*stride
 	x := 0
 	for x < width {
-		idx := rowStart + x*stride + offset
-
 		var ra, rb, rc, rd int
 		if x > 0 {
-			ra = pixels[idx-stride]
-			if y > 0 {
-				rb = pixels[prevRowStart+x*stride+offset]
-				rc = pixels[prevRowStart+(x-1)*stride+offset]
-				if x < width-1 {
-					rd = pixels[prevRowStart+(x+1)*stride+offset]
-				} else {
-					rd = rb
-				}
+			ra = cur[x-1]
+			rb = prev[x]
+			rc = prev[x-1]
+			if x < width-1 {
+				rd = prev[x+1]
+			} else {
+				rd = rb
 			}
 		} else {
-			ra = *prevFirstPrev
-			if y > 0 {
-				rb = *prevFirstPrev
-			}
-			rc = *prevNeg1
-			if y > 0 && width > 1 {
-				rd = pixels[prevRowStart+stride+offset]
+			ra = prev[0]
+			rb = prev[0]
+			rc = prevNeg1
+			if width > 1 {
+				rd = prev[1]
 			} else {
 				rd = rb
 			}
@@ -161,7 +217,7 @@ func (dec *Decoder) decodeLineFast(gr *GolombReader, pixels []int, y, comp, stri
 		qs := (q1*9+q2)*9 + q3
 
 		if qs == 0 {
-			processed, err := dec.doRunModeFast(gr, pixels, x, y, stride, offset, ra)
+			processed, err := dec.decodeRunFast(gr, cur, prev, x, ra)
 			if err != nil {
 				return err
 			}
@@ -198,11 +254,8 @@ func (dec *Decoder) decodeLineFast(gr *GolombReader, pixels []int, y, comp, stri
 			errorValue ^= -1
 		}
 
-		if errorValue < 0 {
-			a -= errorValue
-		} else {
-			a += errorValue
-		}
+		errSign := errorValue >> 63
+		a += (errorValue ^ errSign) - errSign
 		b += errorValue * nearScale
 		if n == reset {
 			a >>= 1
@@ -241,46 +294,32 @@ func (dec *Decoder) decodeLineFast(gr *GolombReader, pixels []int, y, comp, stri
 			}
 			reconstructed = max(0, min(maxVal, reconstructed))
 		}
-		pixels[idx] = reconstructed
+		cur[x] = reconstructed
 		x++
-	}
-
-	firstIdx := rowStart + offset
-	if firstIdx < len(pixels) {
-		nextFirst := pixels[firstIdx]
-		*prevNeg1 = *prevFirstPrev
-		*prevFirstPrev = nextFirst
 	}
 	return nil
 }
 
-// doRunModeFast decodes a run with the same semantics as doRunMode.
-func (dec *Decoder) doRunModeFast(gr *GolombReader, pixels []int, x, y, stride, offset int, ra int) (int, error) {
-	startIdx := y*dec.width + x
+// decodeRunFast decodes a run of equal samples into cur and the sample that
+// interrupts it; rb comes from the previous row.
+func (dec *Decoder) decodeRunFast(gr *GolombReader, cur, prev []int, x, ra int) (int, error) {
 	remaining := dec.width - x
-
 	runLength, err := dec.runModeScanner.DecodeRunLength(gr, remaining)
 	if err != nil {
 		return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
 	}
-	end := (startIdx + runLength) * stride
-	for p := startIdx*stride + offset; p < end; p += stride {
-		pixels[p] = ra
+	for i := x; i < x+runLength; i++ {
+		cur[i] = ra
 	}
 	if runLength >= remaining {
 		return runLength, nil
 	}
-
-	interruptIdx := (startIdx + runLength) * stride
-	rb := 0
-	if y > 0 {
-		rb = pixels[interruptIdx-dec.width*stride+offset]
-	}
-	reconstructed, err := dec.decodeRunInterruptionPixel(gr, ra, rb)
+	interrupt := x + runLength
+	reconstructed, err := dec.decodeRunInterruptionPixel(gr, ra, prev[interrupt])
 	if err != nil {
 		return 0, err
 	}
-	pixels[interruptIdx+offset] = reconstructed
+	cur[interrupt] = reconstructed
 	dec.runModeScanner.DecRunIndex()
 	return runLength + 1, nil
 }

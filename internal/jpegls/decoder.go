@@ -284,29 +284,46 @@ func (dec *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 	// Create Golomb reader
 	gr := newGolombReaderBytes(scanData)
 
-	// Allocate pixel array; every sample is written by the scan decode, so the
-	// buffer is reusable without clearing.
-	totalPixels := dec.width * dec.height * dec.components
-	pixels := acquirePixelInts(totalPixels)
-	defer releasePixelInts(pixels)
+	bytesPerSample := 1
+	if dec.bitDepth > 8 {
+		bytesPerSample = 2
+	}
+	out := make([]byte, dec.width*dec.height*dec.components*bytesPerSample)
 
 	switch {
 	case dec.components == 1:
-		if err := dec.decodeComponentFast(gr, pixels); err != nil {
+		if err := dec.decodeComponentFast(gr, out, bytesPerSample); err != nil {
 			return nil, err
 		}
 	case dec.interleave == 1:
-		if err := dec.decodeLineInterleavedFast(gr, pixels); err != nil {
+		if err := dec.decodeLineInterleavedFast(gr, out, bytesPerSample); err != nil {
 			return nil, err
 		}
 	default:
+		pixels := acquirePixelInts(dec.width * dec.height * dec.components)
+		defer releasePixelInts(pixels)
 		if err := dec.decodeSampleInterleaved(gr, pixels); err != nil {
 			return nil, err
 		}
+		writePixelsToBytes(out, pixels, dec.maxVal, bytesPerSample)
 	}
+	return out, nil
+}
 
-	// Convert integers to bytes
-	return dec.integersToPixels(pixels), nil
+// decodeLineInterleaved decodes an ILV 1 scan: one component line at a time.
+func (dec *Decoder) decodeLineInterleaved(gr *GolombReader, pixels []int) error {
+	var prevFirstPrev, prevNeg1 [4]int
+	var runIndex [4]int
+	for y := 0; y < dec.height; y++ {
+		for comp := 0; comp < dec.components; comp++ {
+			dec.runModeScanner.RunIndex = runIndex[comp]
+			if err := dec.decodeLine(gr, pixels, y, comp, &prevFirstPrev[comp], &prevNeg1[comp]); err != nil {
+				return err
+			}
+			runIndex[comp] = dec.runModeScanner.RunIndex
+		}
+	}
+	return nil
 }
 
 func (dec *Decoder) decodeSampleInterleaved(gr *GolombReader, pixels []int) error {
@@ -656,35 +673,4 @@ func (dec *Decoder) getNeighbors(pixels []int, x, y, comp int) (int, int, int, i
 	}
 
 	return a, b, c, d
-}
-
-// integersToPixels converts integer array to pixel bytes
-func (dec *Decoder) integersToPixels(pixels []int) []byte {
-	if dec.bitDepth <= 8 {
-		// 8-bit: one byte per sample
-		pixelData := make([]byte, len(pixels))
-		for i, val := range pixels {
-			if val < 0 {
-				val = 0
-			} else if val > dec.maxVal {
-				val = dec.maxVal
-			}
-			pixelData[i] = byte(val)
-		}
-		return pixelData
-	}
-
-	// 9-16 bit: two bytes per sample (little-endian)
-	pixelData := make([]byte, len(pixels)*2)
-	for i, val := range pixels {
-		if val < 0 {
-			val = 0
-		} else if val > dec.maxVal {
-			val = dec.maxVal
-		}
-		idx := i * 2
-		pixelData[idx] = byte(val & 0xFF)
-		pixelData[idx+1] = byte((val >> 8) & 0xFF)
-	}
-	return pixelData
 }
