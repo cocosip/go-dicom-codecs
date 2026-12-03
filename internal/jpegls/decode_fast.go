@@ -220,6 +220,8 @@ func writePixelsToBytes(out []byte, pixels []int, maxVal, bytesPerSample int) {
 // decodeRowFast decodes one row of one component into cur, using prev as the
 // previous row and prevNeg1 as the first sample two rows up. cur and prev
 // alternate between lines, so cur is fully overwritten.
+//
+//nolint:gocyclo // the per-sample body is inlined on purpose: call overhead dominates.
 func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y, comp int, grad []int8) error {
 	width := dec.width
 	near := dec.near
@@ -291,7 +293,38 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		correction := (sign ^ c) - sign
 		predictedValue := max(0, min(maxVal, predicted+correction))
 
-		mappedError, err := gr.decodeValueFast(k, limit, qbpp)
+		// Inline the common symbol read: the unary prefix ends inside the
+		// cache and the escape code is out of reach.
+		var mappedError int
+		var err error
+		escapeLimit := limit - (qbpp + 1)
+		if gr.validBits > 0 {
+			zeros := bits.LeadingZeros64(gr.readCache)
+			if zeros < int(gr.validBits) && zeros < escapeLimit {
+				shift := uint(zeros + 1)
+				gr.readCache <<= shift
+				gr.validBits -= int32(shift)
+				gr.bitsRead += int64(shift)
+				if k == 0 {
+					mappedError = zeros
+				} else if gr.validBits >= int32(k) {
+					mappedError = zeros<<uint(k) | int(uint32(gr.readCache>>uint(cacheTBitCount-k)))
+					gr.readCache <<= uint(k)
+					gr.validBits -= int32(k)
+					gr.bitsRead += int64(k)
+				} else {
+					remainder, bitErr := gr.ReadBits(k)
+					if bitErr != nil {
+						return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, bitErr)
+					}
+					mappedError = zeros<<uint(k) | int(remainder)
+				}
+			} else {
+				mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+			}
+		} else {
+			mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+		}
 		if err != nil {
 			return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
 		}
