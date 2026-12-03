@@ -119,8 +119,28 @@ Correctness checks gate a case first. Timings then pass or fail at two levels.
 The **parity target** is the definition of done: JPEG, JPEG-LS, and JPEG 2000
 encode and decode stay at or below `1.15` on every case. The **interim
 ceiling** keeps releases moving and catches regressions until a family reaches
-parity. Measure with `-runs 9`; rerun a case within 10% of a ceiling before
-recording a result. HTJ2K lossy rows are diagnostic, not a gate.
+parity. Measure with `-runs 9` on a pinned core (see below); rerun a case within
+10% of a ceiling before recording a result. HTJ2K lossy rows are diagnostic, not
+a gate.
+
+### Pin both sides to one core
+
+The host carries other work, and a batch drifts by up to 10% between runs, which
+is larger than most of the remaining gaps. Bind the harness to a single CPU so
+that the Go side and the native reference it spawns inherit the same affinity,
+and alternate the two builds under test so that first-run warmth cannot favour
+either:
+
+```powershell
+# affinity mask 2 pins the process (and its reference subprocess) to CPU 1
+cmd /c "start `"`" /affinity 2 /wait /b bench.exe -codec jpeg -runs 9 ..."
+```
+
+`runtime.NumCPU` then reports one CPU, the harness sets `GOMAXPROCS=1` to match
+what the reference does, and the lock contention that a 22-way `GOMAXPROCS`
+adds to a single-threaded workload disappears from the profile. Compare the two
+builds in alternating order over at least five pairs and take the median of the
+per-pair ratios; absolute medians from different batches are not comparable.
 
 | Family | Native reference | Interim encode | Interim decode | Parity target |
 | --- | --- | ---: | ---: | ---: |
@@ -131,7 +151,8 @@ recording a result. HTJ2K lossy rows are diagnostic, not a gate.
 | HTJ2K | OpenJPH | 7.25 | 60.0 | 2.00 enc / 3.00 dec |
 
 The 2026-12-03 go-dicom v1.1.0 run is the current baseline. Worst measured
-ratio per family and direction across two runs: JPEG 0.97/1.11, JPEG-LS
+ratio per family and direction across five pinned runs: JPEG 1.04/1.20,
+JPEG-LS
 1.23/1.64, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The JPEG figure reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -147,13 +168,29 @@ gates. The HTJ2K decode ratio is noise-dominated because the native call is
 below a millisecond; its ceiling is regression-only, and the 37-52 range
 stays an open defect.
 
-Parity status: JPEG meets `1.15` in both directions, with the worst cases
-4:4:4 decode near 1.11 and the remaining rows below 1.00. JPEG-LS now holds
-`1.16` encode and `1.38` decode over sixteen runs. The acceptance threshold for
-this family is `1.20`: eight of the twelve rows meet it at 0.93-1.20, and the
-line-interleaved colour decode rows (1.37-1.38), the sample-interleaved colour
-decode row (1.30), and the 12-bit near-lossless decode row (1.25) are what
+Parity status: JPEG holds the `1.20` acceptance threshold on every row of the
+pinned matrix. The worst row is 4:4:4 baseline decode at `1.20`; 4:2:2 decode
+is `0.99`, lossless p14 decode `1.01`, twelve-bit Extended decode `0.92`, SV1
+decode `0.45`, and the encode rows run `0.95` to `1.04`. The `1.15` parity
+target is not met yet and rests on the 4:4:4 decode row, whose profile is 36%
+IDCT, 26% Huffman, and 16% colour conversion. JPEG-LS holds `1.10` encode and
+`1.39` decode over five pinned runs. The acceptance threshold for this family
+is `1.20`: six of the twelve rows meet it at 0.95-1.20, and the
+line-interleaved colour decode rows (1.31-1.39), the sample-interleaved colour
+decode row (1.21), and the 12-bit near-lossless decode row (1.28) are what
 remains.
+
+Both families gained from masking shift counts: Go defines a shift by the full
+width as zero, so a shift whose count is not a constant compiles to a guarded
+sequence (`SHL`, `CMP $64`, `SBB`, `AND`) and the entropy loops carry five to
+seven such shifts per sample. Masking the count with `63` leaves the value
+unchanged and drops the guard. The twelve-bit Extended encoder also gained a
+correctness fix: the IJG luminance tables stop at AC category ten and DC
+category eleven, twelve-bit coefficients exceed both, and the missing code was
+written as a zero-length code, which desynchronised the stream for this decoder
+and for the reference alike. The encoder now falls back to tables built from
+the stream's own statistics, and its output is byte-identical to the reference
+again (`mono12-detail`: 27690 bytes, sha256 `67bc60d7...`).
 
 The colour decode rows came down from 1.60-1.65 in four steps: eight-bit scans
 moved to byte row buffers (one byte per sample instead of an int, so the three
