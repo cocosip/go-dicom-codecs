@@ -27,6 +27,11 @@ const (
 	adapterHeight = 128
 )
 
+// frozenComment is the COM text recorded in the adapter baselines below. The
+// encoder's default is derived from the module version, so it is pinned here;
+// otherwise the frozen bytes change with any -X buildVersion injection.
+const frozenComment = "go-dicom-codecs devel"
+
 // TestJPEG2000AdapterBytesFrozen pins the bytes each public codec profile
 // produces for one fixed input.
 //
@@ -48,7 +53,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			name:    "lossless_mono_u16",
 			fixture: "adapter-lossless-mono-u16.j2c",
 			codec:   lossless.NewCodec(),
-			params:  lossless.NewLosslessParameters(),
+			params:  lossless.NewLosslessParameters().WithComment(frozenComment),
 			samples: 1,
 			bits:    16,
 			want:    "bf06395159aece3e77a9a3f11bee3b6e5fb38d8cdbd1de4f66c79848beb3eb10",
@@ -57,7 +62,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			name:    "lossy_rgb_u8",
 			fixture: "adapter-lossy-rgb-u8.j2c",
 			codec:   lossy.NewCodec(),
-			params:  lossy.NewLossyParameters(),
+			params:  lossy.NewLossyParameters().WithComment(frozenComment),
 			samples: 3,
 			bits:    8,
 			want:    "1f96ed160553f9b5565c1a1623f7e73c9f94ff3b77bd985615ab8d7593be448e",
@@ -66,7 +71,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			name:    "htj2k_lossless_mono_u16",
 			fixture: "adapter-htj2k-lossless-mono-u16.j2c",
 			codec:   htj2k.NewLosslessCodec(),
-			params:  htj2k.NewHTJ2KLosslessParameters(),
+			params:  htj2k.NewHTJ2KLosslessParameters().WithComment(frozenComment),
 			samples: 1,
 			bits:    16,
 			want:    "8158c8b30e438df7ad238797576aeb6a8c69cc9dacbb330a2166026e0373f362",
@@ -75,7 +80,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			name:    "htj2k_rpcl_mono_u16",
 			fixture: "adapter-htj2k-rpcl-mono-u16.j2c",
 			codec:   htj2k.NewLosslessRPCLCodec(),
-			params:  htj2k.NewHTJ2KLosslessParameters(),
+			params:  htj2k.NewHTJ2KLosslessParameters().WithComment(frozenComment),
 			samples: 1,
 			bits:    16,
 			want:    "8158c8b30e438df7ad238797576aeb6a8c69cc9dacbb330a2166026e0373f362",
@@ -84,7 +89,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			name:    "htj2k_lossy_rgb_u8",
 			fixture: "adapter-htj2k-lossy-rgb-u8.j2c",
 			codec:   htj2k.NewCodec(80),
-			params:  htj2k.NewHTJ2KParameters(),
+			params:  htj2k.NewHTJ2KParameters().WithComment(frozenComment),
 			samples: 3,
 			bits:    8,
 			want:    "9835fbf58eb850c487be3d9e68a6b3491f7c8fe3bb3abc9147814a0e61b79628",
