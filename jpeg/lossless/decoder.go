@@ -1,10 +1,11 @@
 package lossless
 
 import (
+	"encoding/binary"
 	"fmt"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
 
 // Decoder represents a JPEG Lossless decoder
@@ -216,9 +217,9 @@ func (d *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 
 // DecodeScan reconstructs one lossless scan into interleaved pixel bytes.
 func DecodeScan(reader *jpegseg.Reader, width, height, components, precision, predictor int, tables [3]*standard.HuffmanTable) ([]byte, error) {
-	// A private copy keeps the decoder off the large file buffer.
-	scan := append([]byte(nil), reader.ReadEntropySegment()...)
-	huffDec := standard.NewHuffmanDecoder(scan)
+	// The entropy segment is a read-only view of the input; the Huffman decoder
+	// never mutates it, so a private copy would only cost a memmove.
+	huffDec := standard.NewHuffmanDecoder(reader.ReadEntropySegment())
 
 	comps := components
 	bytesPerSample := (precision + 7) / 8
@@ -258,47 +259,68 @@ func DecodeScan(reader *jpegseg.Reader, width, height, components, precision, pr
 // reconstructRow applies the predictor to one row of differences.
 func reconstructRow(out []byte, diffs []int32, prev, cur []int32, comps, predictor, modulus, bytesPerSample int) {
 	rowSamples := len(diffs)
+	mask := int32(modulus - 1)
 	switch {
 	case predictor == 1 && bytesPerSample == 1:
 		// Predictor 1 (Ra) is the common case: every sample but the first of a
 		// row predicts from its left neighbour.
 		for index := 0; index < comps; index++ {
-			sample := int(prev[index]) + int(diffs[index])
-			if sample < 0 {
-				sample += modulus
-			} else if sample >= modulus {
-				sample -= modulus
-			}
-			cur[index] = int32(sample)
+			sample := (prev[index] + diffs[index]) & mask
+			cur[index] = sample
 			out[index] = byte(sample)
 		}
 		for index := comps; index < rowSamples; index++ {
-			sample := int(cur[index-comps]) + int(diffs[index])
-			if sample < 0 {
-				sample += modulus
-			} else if sample >= modulus {
-				sample -= modulus
-			}
-			cur[index] = int32(sample)
+			sample := (cur[index-comps] + diffs[index]) & mask
+			cur[index] = sample
 			out[index] = byte(sample)
 		}
 	case predictor == 1:
-		for index := 0; index < rowSamples; index++ {
-			predicted := int(prev[index])
-			if index >= comps {
-				predicted = int(cur[index-comps])
-			}
-			sample := predicted + int(diffs[index])
-			if sample < 0 {
-				sample += modulus
-			} else if sample >= modulus {
-				sample -= modulus
-			}
-			cur[index] = int32(sample)
-			out[index*2] = byte(sample)
-			out[index*2+1] = byte(sample >> 8)
+		for index := 0; index < comps; index++ {
+			sample := (prev[index] + diffs[index]) & mask
+			cur[index] = sample
+			binary.LittleEndian.PutUint16(out[index*2:], uint16(sample))
+		}
+		for index := comps; index < rowSamples; index++ {
+			sample := (cur[index-comps] + diffs[index]) & mask
+			cur[index] = sample
+			binary.LittleEndian.PutUint16(out[index*2:], uint16(sample))
 		}
 	default:
+		switch predictor {
+		case 2:
+			// Predictor 2 (Rb): every sample predicts from the row above.
+			for index := 0; index < rowSamples; index++ {
+				sample := (prev[index] + diffs[index]) & mask
+				cur[index] = sample
+				if bytesPerSample == 1 {
+					out[index] = byte(sample)
+				} else {
+					binary.LittleEndian.PutUint16(out[index*2:], uint16(sample))
+				}
+			}
+			return
+		case 3:
+			// Predictor 3 (Rc): above-left, except the first sample of a row.
+			for index := 0; index < comps; index++ {
+				sample := (prev[index] + diffs[index]) & mask
+				cur[index] = sample
+				if bytesPerSample == 1 {
+					out[index] = byte(sample)
+				} else {
+					binary.LittleEndian.PutUint16(out[index*2:], uint16(sample))
+				}
+			}
+			for index := comps; index < rowSamples; index++ {
+				sample := (prev[index-comps] + diffs[index]) & mask
+				cur[index] = sample
+				if bytesPerSample == 1 {
+					out[index] = byte(sample)
+				} else {
+					binary.LittleEndian.PutUint16(out[index*2:], uint16(sample))
+				}
+			}
+			return
+		}
 		for index := 0; index < rowSamples; index++ {
 			above := int(prev[index])
 			predicted := above
@@ -307,13 +329,12 @@ func reconstructRow(out []byte, diffs []int32, prev, cur []int32, comps, predict
 				aboveLeft := int(prev[index-comps])
 				predicted = Predictor(predictor, left, above, aboveLeft)
 			}
-			sample := (predicted + int(diffs[index])) & (modulus - 1)
-			cur[index] = int32(sample)
+			sample := int32(predicted+int(diffs[index])) & mask
+			cur[index] = sample
 			if bytesPerSample == 1 {
 				out[index] = byte(sample)
 			} else {
-				out[index*2] = byte(sample)
-				out[index*2+1] = byte(sample >> 8)
+				binary.LittleEndian.PutUint16(out[index*2:], uint16(sample))
 			}
 		}
 	}

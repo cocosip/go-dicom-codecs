@@ -2,10 +2,28 @@ package baseline
 
 import (
 	"fmt"
+	"sync"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
+
+// samplePool reuses the per-component sample planes across frames.
+var samplePool sync.Pool // stores *[]byte
+
+func acquirePlane(n int) []byte {
+	if pooled, ok := samplePool.Get().(*[]byte); ok && cap(*pooled) >= n {
+		return (*pooled)[:n]
+	}
+	return make([]byte, n)
+}
+
+func releasePlane(plane []byte) {
+	if plane != nil {
+		full := plane[:cap(plane)]
+		samplePool.Put(&full)
+	}
+}
 
 // Component represents a color component in the image
 type Component struct {
@@ -177,7 +195,7 @@ func (d *Decoder) parseSOF(reader *jpegseg.Reader) error {
 	for _, comp := range d.components {
 		comp.width = standard.DivCeil(d.width*comp.H, maxH*8)
 		comp.height = standard.DivCeil(d.height*comp.V, maxV*8)
-		comp.data = make([]byte, comp.width*8*comp.height*8)
+		comp.data = acquirePlane(comp.width * 8 * comp.height * 8)
 	}
 
 	_ = mcuCols
@@ -432,97 +450,91 @@ func (d *Decoder) convertToPixels() []byte {
 		for y := 0; y < d.height; y++ {
 			copy(pixelData[y*d.width:(y+1)*d.width], plane[y*planeWidth:y*planeWidth+d.width])
 		}
+		releasePlane(plane)
 		return pixelData
 	}
 
-	planes := make([][]byte, numComponents)
-	widths := make([]int, numComponents)
-	xmap := make([][]int, numComponents)
 	maxH, maxV := 1, 1
-	for i, comp := range d.components {
+	for _, comp := range d.components {
 		if comp.H > maxH {
 			maxH = comp.H
 		}
 		if comp.V > maxV {
 			maxV = comp.V
 		}
-		planes[i] = componentPlane(comp)
-		widths[i] = comp.width * 8
+	}
+	yPlane, cbPlane, crPlane := componentPlane(d.components[0]), componentPlane(d.components[1]), componentPlane(d.components[2])
+	yWidth, cbWidth, crWidth := d.components[0].width*8, d.components[1].width*8, d.components[2].width*8
+
+	if maxV == 1 && maxH == 2 && d.components[1].H == 1 && d.components[2].H == 1 {
+		if hasAVX2() {
+			d.convertPixels422AVX2(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
+		} else {
+			d.convertPixels422(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
+		}
+		d.releasePlanes()
+		return pixelData
+	}
+	if maxH == 1 && maxV == 1 {
+		if hasAVX2() {
+			d.convertPixels444AVX2(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
+		} else {
+			d.convertPixelsIdentity(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
+		}
+		d.releasePlanes()
+		return pixelData
+	}
+
+	// Generic resampling for the remaining sampling layouts.
+	xmap := make([][]int, numComponents)
+	for i, comp := range d.components {
 		xmap[i] = make([]int, d.width)
 		for x := 0; x < d.width; x++ {
 			xmap[i][x] = (x * comp.H) / maxH
 		}
 	}
-
-	yPlane, cbPlane, crPlane := planes[0], planes[1], planes[2]
-	yWidth, cbWidth, crWidth := widths[0], widths[1], widths[2]
 	yMap, cbMap, crMap := xmap[0], xmap[1], xmap[2]
-	identity := maxH == 1 && maxV == 1
-	if maxV == 1 && maxH == 2 && d.components[1].H == 1 && d.components[2].H == 1 {
-		d.convertPixels422(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
-		return pixelData
-	}
 	for y := 0; y < d.height; y++ {
 		yRow := yPlane[(y*d.components[0].V/maxV)*yWidth:]
 		cbRow := cbPlane[(y*d.components[1].V/maxV)*cbWidth:]
 		crRow := crPlane[(y*d.components[2].V/maxV)*crWidth:]
 		out := pixelData[y*d.width*3:]
-		if identity {
-			for x := 0; x < d.width; x++ {
-				yy := int(yRow[x])
-				cb, cr := cbRow[x], crRow[x]
-				r := yy + int(ycbcrCrR[cr])
-				g := yy + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr])
-				b := yy + int(ycbcrCbB[cb])
-				if r < 0 {
-					r = 0
-				} else if r > 255 {
-					r = 255
-				}
-				if g < 0 {
-					g = 0
-				} else if g > 255 {
-					g = 255
-				}
-				if b < 0 {
-					b = 0
-				} else if b > 255 {
-					b = 255
-				}
-				out[x*3] = byte(r)
-				out[x*3+1] = byte(g)
-				out[x*3+2] = byte(b)
-			}
-			continue
-		}
 		for x := 0; x < d.width; x++ {
 			yy := int(yRow[yMap[x]])
 			cb, cr := cbRow[cbMap[x]], crRow[crMap[x]]
-			r := yy + int(ycbcrCrR[cr])
-			g := yy + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr])
-			b := yy + int(ycbcrCbB[cb])
-			if r < 0 {
-				r = 0
-			} else if r > 255 {
-				r = 255
-			}
-			if g < 0 {
-				g = 0
-			} else if g > 255 {
-				g = 255
-			}
-			if b < 0 {
-				b = 0
-			} else if b > 255 {
-				b = 255
-			}
-			out[x*3] = byte(r)
-			out[x*3+1] = byte(g)
-			out[x*3+2] = byte(b)
+			out[x*3] = clampToByte(yy + int(ycbcrCrR[cr]))
+			out[x*3+1] = clampToByte(yy + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr]))
+			out[x*3+2] = clampToByte(yy + int(ycbcrCbB[cb]))
 		}
 	}
 
+	d.releasePlanes()
 	return pixelData
+}
+
+// releasePlanes returns the component planes to the reuse pool.
+func (d *Decoder) releasePlanes() {
+	for _, comp := range d.components {
+		releasePlane(comp.data)
+		comp.data = nil
+	}
+}
+
+// convertPixelsIdentity converts 4:4:4 planes to RGB without resampling.
+func (d *Decoder) convertPixelsIdentity(yPlane, cbPlane, crPlane []byte, yWidth, cbWidth, crWidth int, pixelData []byte) {
+	for y := 0; y < d.height; y++ {
+		yRow := yPlane[y*yWidth:]
+		cbRow := cbPlane[y*cbWidth:]
+		crRow := crPlane[y*crWidth:]
+		out := pixelData[y*d.width*3:]
+		for x := 0; x < d.width; x++ {
+			yy := int(yRow[x])
+			cb, cr := cbRow[x], crRow[x]
+			out[x*3] = clampToByte(yy + int(ycbcrCrR[cr]))
+			out[x*3+1] = clampToByte(yy + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr]))
+			out[x*3+2] = clampToByte(yy + int(ycbcrCbB[cb]))
+		}
+	}
 }
 
 var (

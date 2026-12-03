@@ -9,7 +9,7 @@ import (
 type HuffmanEncoder struct {
 	w     io.Writer
 	buf   []byte // Entropy bytes; written out on Flush
-	bits  uint32 // Bit buffer
+	bits  uint64 // Bit buffer
 	nBits int    // Number of bits in buffer
 	err   error  // First write error, surfaced by WriteBits and Flush
 }
@@ -25,7 +25,7 @@ func (e *HuffmanEncoder) WriteBits(bits uint32, n int) error {
 		return e.err
 	}
 
-	e.bits = (e.bits << uint(n)) | (bits & ((1 << uint(n)) - 1))
+	e.bits = (e.bits << uint(n)) | (uint64(bits) & ((1 << uint(n)) - 1))
 	e.nBits += n
 
 	for e.nBits >= 8 {

@@ -25,6 +25,11 @@ type JPEGExtendedParameters struct {
 	// from JPEG Baseline which only supports 8-bit.
 	BitDepth int
 
+	// OptimizeHuffmanTables builds image-specific Huffman tables. It shrinks
+	// the stream but costs an extra statistics pass; the reference encoder uses
+	// the standard IJG tables, so benchmarks set this to false to align settings.
+	OptimizeHuffmanTables bool
+
 	// internal storage for compatibility with generic parameter interface
 	params map[string]interface{}
 }
@@ -32,9 +37,10 @@ type JPEGExtendedParameters struct {
 // NewExtendedParameters creates a new JPEGExtendedParameters with default values
 func NewExtendedParameters() *JPEGExtendedParameters {
 	return &JPEGExtendedParameters{
-		Quality:  90, // Matches fo-dicom's default DicomJpegParams quality.
-		BitDepth: 12, // Default 12-bit (main feature of Extended)
-		params:   make(map[string]interface{}),
+		Quality:               90, // Matches fo-dicom's default DicomJpegParams quality.
+		BitDepth:              12, // Default 12-bit (main feature of Extended)
+		OptimizeHuffmanTables: true,
+		params:                make(map[string]interface{}),
 	}
 }
 
@@ -58,6 +64,8 @@ func (p *JPEGExtendedParameters) GetParameter(name string) interface{} {
 		return p.Quality
 	case "bitDepth":
 		return p.BitDepth
+	case "optimizeHuffmanTables":
+		return p.OptimizeHuffmanTables
 	default:
 		// Check custom parameters
 		return p.params[name]
@@ -74,6 +82,10 @@ func (p *JPEGExtendedParameters) SetParameter(name string, value interface{}) {
 	case "bitDepth":
 		if v, ok := value.(int); ok {
 			p.BitDepth = v
+		}
+	case "optimizeHuffmanTables":
+		if v, ok := value.(bool); ok {
+			p.OptimizeHuffmanTables = v
 		}
 	default:
 		// Store as custom parameter
@@ -105,5 +117,12 @@ func (p *JPEGExtendedParameters) WithQuality(quality int) *JPEGExtendedParameter
 // WithBitDepth sets the bit depth and returns the parameters for chaining
 func (p *JPEGExtendedParameters) WithBitDepth(bitDepth int) *JPEGExtendedParameters {
 	p.BitDepth = bitDepth
+	return p
+}
+
+// WithOptimizeHuffmanTables sets whether to build image-specific Huffman
+// tables and returns the parameters for chaining.
+func (p *JPEGExtendedParameters) WithOptimizeHuffmanTables(optimize bool) *JPEGExtendedParameters {
+	p.OptimizeHuffmanTables = optimize
 	return p
 }

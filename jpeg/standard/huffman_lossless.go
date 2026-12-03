@@ -53,6 +53,53 @@ func (l *LosslessDecoder) Decode(dst []int32) error {
 	bits := d.bits
 	nBits := d.nBits
 	pos := d.pos
+
+	if l.combined == 1 {
+		lookup := l.full[0]
+		for i := 0; i < len(dst); i++ {
+			if nBits < 16 {
+				if pos+4 <= len(data) && data[pos] != 0xFF && data[pos+1] != 0xFF &&
+					data[pos+2] != 0xFF && data[pos+3] != 0xFF {
+					bits = bits<<32 |
+						uint64(data[pos])<<24 | uint64(data[pos+1])<<16 |
+						uint64(data[pos+2])<<8 | uint64(data[pos+3])
+					nBits += 32
+					pos += 4
+				} else {
+					d.bits, d.nBits, d.pos = bits, nBits, pos
+					d.refill(16)
+					bits, nBits, pos = d.bits, d.nBits, d.pos
+				}
+			}
+			if nBits < 12 {
+				d.bits, d.nBits, d.pos = bits, nBits, pos
+				for ; i < len(dst); i++ {
+					value, err := d.DecodeLossless(l.tables[0])
+					if err != nil {
+						return err
+					}
+					dst[i] = int32(value)
+				}
+				return nil
+			}
+			entry := lookup[(bits>>uint(nBits-12))&0xFFF]
+			if entry != 0 {
+				nBits -= int(entry & 0xFFFF)
+				dst[i] = int32(int16(uint16(entry >> 16)))
+				continue
+			}
+			d.bits, d.nBits, d.pos = bits, nBits, pos
+			value, err := d.DecodeLossless(l.tables[0])
+			if err != nil {
+				return err
+			}
+			bits, nBits, pos = d.bits, d.nBits, d.pos
+			dst[i] = int32(value)
+		}
+		d.bits, d.nBits, d.pos = bits, nBits, pos
+		return nil
+	}
+
 	comp := 0
 	full := &l.full
 

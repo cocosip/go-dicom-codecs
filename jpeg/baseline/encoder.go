@@ -5,8 +5,8 @@ import (
 	"math/bits"
 	"sync"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
 
 // coefsPool reuses the quantized-coefficient cache across frames; for large
@@ -58,6 +58,8 @@ type Encoder struct {
 	acTables  [2]*standard.HuffmanTable
 	dcCodes   [2][]standard.HuffmanCode
 	acCodes   [2][]standard.HuffmanCode
+	// lastNZ holds, per block, the last zigzag index with a nonzero coefficient.
+	lastNZ []int32
 
 	// coefs caches the quantized coefficients of every block in scan order,
 	// so the DCT runs once instead of once per Huffman pass.
@@ -316,14 +318,15 @@ func (enc *Encoder) computeCoefficients(pixelData []byte) {
 	blockCount := blocksWide * blocksHigh
 
 	if enc.components == 1 {
-		enc.coefs = acquireCoefs(blockCount * 64)
+		enc.coefs = acquireCoefs(blockCount*64 + blockCount)
+		enc.lastNZ = enc.coefs[blockCount*64:]
 		index := 0
 		var dcPred [3]int
 		dataHeight := len(pixelData) / enc.width
 		for blockY := 0; blockY < blocksHigh; blockY++ {
 			for blockX := 0; blockX < blocksWide; blockX++ {
 				block := enc.coefs[index*64 : index*64+64]
-				enc.quantizeBlock(block, pixelData, dataHeight, blockX, blockY, enc.width, 0)
+				enc.lastNZ[index] = enc.quantizeBlock(block, pixelData, dataHeight, blockX, blockY, enc.width, 0)
 				enc.countBlock(block, 0, &dcPred[0])
 				index++
 			}
@@ -336,7 +339,9 @@ func (enc *Encoder) computeCoefficients(pixelData []byte) {
 	mcuRows := standard.DivCeil(enc.height, 8)
 	yStride := mcuCols * 16
 	cStride := mcuCols * 8
-	enc.coefs = acquireCoefs(mcuCols * mcuRows * 4 * 64)
+	blockCount = mcuCols * mcuRows * 4
+	enc.coefs = acquireCoefs(blockCount*64 + blockCount)
+	enc.lastNZ = enc.coefs[blockCount*64:]
 	index := 0
 	var dcPred [3]int
 	yHeight := len(enc.ycbcr.Y) / yStride
@@ -346,16 +351,16 @@ func (enc *Encoder) computeCoefficients(pixelData []byte) {
 			// 4:2:2 MCU: two full-resolution luma blocks and one Cb/Cr block.
 			for sub := 0; sub < 2; sub++ {
 				block := enc.coefs[index*64 : index*64+64]
-				enc.quantizeBlock(block, enc.ycbcr.Y, yHeight, 2*mcuX+sub, mcuY, yStride, 0)
+				enc.lastNZ[index] = enc.quantizeBlock(block, enc.ycbcr.Y, yHeight, 2*mcuX+sub, mcuY, yStride, 0)
 				enc.countBlock(block, 0, &dcPred[0])
 				index++
 			}
 			block := enc.coefs[index*64 : index*64+64]
-			enc.quantizeBlock(block, enc.ycbcr.Cb, cHeight, mcuX, mcuY, cStride, 1)
+			enc.lastNZ[index] = enc.quantizeBlock(block, enc.ycbcr.Cb, cHeight, mcuX, mcuY, cStride, 1)
 			enc.countBlock(block, 1, &dcPred[1])
 			index++
 			block = enc.coefs[index*64 : index*64+64]
-			enc.quantizeBlock(block, enc.ycbcr.Cr, cHeight, mcuX, mcuY, cStride, 1)
+			enc.lastNZ[index] = enc.quantizeBlock(block, enc.ycbcr.Cr, cHeight, mcuX, mcuY, cStride, 1)
 			enc.countBlock(block, 1, &dcPred[2])
 			index++
 		}
@@ -406,10 +411,10 @@ func (enc *Encoder) encodeScan(writer *jpegseg.Writer, _ []byte) error {
 	huffEnc := standard.NewHuffmanEncoder(&scanBuf)
 
 	var dcPred [3]int
-	for index := 0; index < len(enc.coefs)/64; index++ {
+	for index := 0; index < len(enc.lastNZ); index++ {
 		coef := enc.coefs[index*64 : index*64+64]
 		tableIdx, comp := enc.blockTable(index)
-		if err := enc.encodeBlock(huffEnc, coef, tableIdx, &dcPred[comp]); err != nil {
+		if err := enc.encodeBlock(huffEnc, coef, enc.lastNZ[index], tableIdx, &dcPred[comp]); err != nil {
 			return err
 		}
 	}
@@ -527,7 +532,7 @@ func clampSample(v int) byte {
 }
 
 // encodeBlock encodes one block of quantized coefficients.
-func (enc *Encoder) encodeBlock(huffEnc *standard.HuffmanEncoder, coef []int32, tableIdx int, dcPred *int) error {
+func (enc *Encoder) encodeBlock(huffEnc *standard.HuffmanEncoder, coef []int32, last int32, tableIdx int, dcPred *int) error {
 	// Encode DC coefficient
 	dcDiff := int(coef[0]) - *dcPred
 	*dcPred = int(coef[0])
@@ -544,8 +549,15 @@ func (enc *Encoder) encodeBlock(huffEnc *standard.HuffmanEncoder, coef []int32, 
 	acCode := enc.acCodes[tableIdx]
 	zeroRun := 0
 
-	for k := 1; k < 64; k++ {
-		val := int(coef[standard.ZigZag[k]])
+	// Flat blocks stop here: the quantizer already found the last nonzero, so an
+	// all-zero tail costs one comparison instead of 63 iterations.
+	if last == 0 {
+		code := acCode[0x00]
+		return huffEnc.WriteBits(uint32(code.Code), code.Len)
+	}
+
+	for k := 1; k <= int(last); k++ {
+		val := int(coef[k])
 
 		if val == 0 {
 			zeroRun++
@@ -572,8 +584,9 @@ func (enc *Encoder) encodeBlock(huffEnc *standard.HuffmanEncoder, coef []int32, 
 		zeroRun = 0
 	}
 
-	// EOB if there are trailing zeros
-	if zeroRun > 0 {
+	// EOB when the emitted run ends before coefficient 63, or the last raw
+	// coefficient quantized to zero.
+	if last < 63 || zeroRun > 0 {
 		code := acCode[0x00]
 		if err := huffEnc.WriteBits(uint32(code.Code), code.Len); err != nil {
 			return err
@@ -585,16 +598,18 @@ func (enc *Encoder) encodeBlock(huffEnc *standard.HuffmanEncoder, coef []int32, 
 
 // prepareQuantTable precomputes the quantization divisor and its reciprocal.
 func (enc *Encoder) prepareQuantTable(tableIdx int) {
-	for i := 0; i < 64; i++ {
-		divisor := uint32(enc.qtables[tableIdx][i] * 8)
-		enc.qdivisors[tableIdx][i] = divisor
+	// Store the tables in zigzag order: the quantizer and the entropy encoder
+	// then walk the coefficients sequentially.
+	for k := 0; k < 64; k++ {
+		divisor := uint32(enc.qtables[tableIdx][standard.ZigZag[k]] * 8)
+		enc.qdivisors[tableIdx][k] = divisor
 		// ceil(2^32/divisor): rounding a magnitude by (2x+divisor)*magic>>33
 		// equals (x + divisor/2) / divisor exactly for the DCT range.
-		enc.qmagic[tableIdx][i] = (uint64(1)<<32 + uint64(divisor) - 1) / uint64(divisor)
+		enc.qmagic[tableIdx][k] = (uint64(1)<<32 + uint64(divisor) - 1) / uint64(divisor)
 	}
 }
 
-func (enc *Encoder) quantizeBlock(dst []int32, data []byte, dataHeight, blockX, blockY, stride, tableIdx int) {
+func (enc *Encoder) quantizeBlock(dst []int32, data []byte, dataHeight, blockX, blockY, stride, tableIdx int) int32 {
 	// The DCT reads a strided block in place. Only the right and bottom edges
 	// need a copied, clamped block.
 	var block [64]byte
@@ -626,9 +641,19 @@ func (enc *Encoder) quantizeBlock(dst []int32, data []byte, dataHeight, blockX, 
 	}
 	divisors := &enc.qdivisors[tableIdx]
 	magic := &enc.qmagic[tableIdx]
-	for i := 0; i < 64; i++ {
-		c := coef[i]
-		divisor := divisors[i]
+	// Trailing zeros in scan order quantize to zero, so find the last nonzero
+	// coefficient first: a flat block then costs one probe per coefficient and
+	// no multiplies, while dense blocks pay only a few probes.
+	last := 0
+	for k := 63; k >= 1; k-- {
+		if coef[standard.ZigZag[k]] != 0 {
+			last = k
+			break
+		}
+	}
+	for k := 0; k <= last; k++ {
+		c := coef[standard.ZigZag[k]]
+		divisor := divisors[k]
 		var magnitude uint32
 		if c < 0 {
 			magnitude = uint32(-c)
@@ -636,12 +661,16 @@ func (enc *Encoder) quantizeBlock(dst []int32, data []byte, dataHeight, blockX, 
 			magnitude = uint32(c)
 		}
 		scaled := 2*uint64(magnitude) + uint64(divisor)
-		q := int32((scaled * magic[i]) >> 33)
+		q := int32((scaled * magic[k]) >> 33)
 		if c < 0 {
 			q = -q
 		}
-		dst[i] = q
+		dst[k] = q
 	}
+	if last < 63 {
+		clear(dst[last+1:])
+	}
+	return int32(last)
 }
 
 type huffmanFrequencies struct {
@@ -670,7 +699,7 @@ func countCoefficients(frequencies *huffmanFrequencies, coef []int32, tableIdx i
 
 	zeroRun := 0
 	for k := 1; k < 64; k++ {
-		value := int(coef[standard.ZigZag[k]])
+		value := int(coef[k])
 		if value == 0 {
 			zeroRun++
 			continue

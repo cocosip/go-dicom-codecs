@@ -45,7 +45,7 @@ func profiles() []profile {
 			baseline.NewBaselineParameters().WithOptimizeHuffmanTables(false),
 			[]string{fixtureMono8Flat, fixtureRGB8Odd}, []string{"ref-jpeg422", "ref-jpeg444"}, -1},
 		{familyJPEG, profileJPEGExtended, "quality=90; precision=12; huffman=standard", extended.NewExtendedCodec(12, 90),
-			extended.NewExtendedParameters().WithQuality(90).WithBitDepth(12),
+			extended.NewExtendedParameters().WithQuality(90).WithBitDepth(12).WithOptimizeHuffmanTables(false),
 			[]string{fixtureMono12Detail, fixtureMono12Smooth}, []string{"ref-jpeg-extended-12bit"}, -1},
 		{familyJPEG, profileJPEGLossless, "predictor=2; point-transform=0", lossless.NewLosslessCodec(2), nil,
 			[]string{"mono16-unsigned", fixtureRGB8Odd}, []string{"ref-jpeg-lossless-p14"}, 0},

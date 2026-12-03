@@ -5,14 +5,32 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+	"sync"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
+	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
 
 const sequential12Precision = 12
 
-func encodeSequential12(pixelData []byte, width, height, components, quality int) ([]byte, error) {
+// coefsPool12 reuses the quantized-coefficient cache across frames.
+var coefsPool12 sync.Pool // stores *[]int32
+
+func acquireCoefs12(n int) []int32 {
+	if pooled, ok := coefsPool12.Get().(*[]int32); ok && cap(*pooled) >= n {
+		return (*pooled)[:n]
+	}
+	return make([]int32, n)
+}
+
+func releaseCoefs12(coefs []int32) {
+	if coefs != nil {
+		full := coefs[:cap(coefs)]
+		coefsPool12.Put(&full)
+	}
+}
+
+func encodeSequential12(pixelData []byte, width, height, components, quality int, opts Options) ([]byte, error) {
 	if width <= 0 || height <= 0 {
 		return nil, jpegseg.ErrInvalidDimensions
 	}
@@ -33,10 +51,12 @@ func encodeSequential12(pixelData []byte, width, height, components, quality int
 		qtable: standard.ScaleQuantTable(standard.DefaultLuminanceQuantTable, quality),
 	}
 	encoder.prepareQuantTable()
-	encoder.computeCoefficients()
-	if err := encoder.buildHuffmanTables(); err != nil {
+	collect := opts.OptimizeHuffmanTables
+	if err := encoder.computeCoefficients(collect); err != nil {
 		return nil, err
 	}
+	defer releaseCoefs12(encoder.coefs)
+	encoder.buildHuffmanTables(collect)
 
 	var output bytes.Buffer
 	writer := jpegseg.NewWriter(&output)
@@ -77,17 +97,22 @@ type sequential12Encoder struct {
 	acCodes       []standard.HuffmanCode
 	// coefs caches the quantized coefficients so the DCT runs once.
 	coefs []int32
-	// qdiv and qmagic turn the quantization step into a reciprocal multiply.
+	// qdiv and qmagic turn the quantization step into a reciprocal multiply,
+	// stored in zigzag order so quantization and encoding walk sequentially.
 	qdiv   [64]uint32
 	qmagic [64]uint64
+	// dcFreq and acFreq accumulate symbol statistics while quantizing.
+	dcFreq [256]uint64
+	acFreq [256]uint64
+	dcPred int32
 }
 
 // prepareQuantTable precomputes the quantization divisors and reciprocals.
 func (e *sequential12Encoder) prepareQuantTable() {
-	for i := 0; i < 64; i++ {
-		divisor := uint32(e.qtable[i] << 3)
-		e.qdiv[i] = divisor
-		e.qmagic[i] = (uint64(1)<<32 + uint64(divisor) - 1) / uint64(divisor)
+	for k := 0; k < 64; k++ {
+		divisor := uint32(e.qtable[standard.ZigZag[k]] << 3)
+		e.qdiv[k] = divisor
+		e.qmagic[k] = (uint64(1)<<32 + uint64(divisor) - 1) / uint64(divisor)
 	}
 }
 
@@ -129,45 +154,17 @@ func (e *sequential12Encoder) writeSOS(writer *jpegseg.Writer) error {
 	return writer.WriteBytes(scan.Bytes())
 }
 
-func (e *sequential12Encoder) buildHuffmanTables() error {
-	var dcFrequency, acFrequency [256]uint64
-	dcPredictor := 0
-	for block := 0; block < len(e.coefs)/64; block++ {
-		{
-			coefficients := e.coefs[block*64 : block*64+64]
-			difference := int(coefficients[0]) - dcPredictor
-			dcPredictor = int(coefficients[0])
-			dcFrequency[sequential12Category(difference)]++
-
-			zeroRun := 0
-			for k := 1; k < 64; k++ {
-				value := int(coefficients[standard.ZigZag[k]])
-				if value == 0 {
-					zeroRun++
-					continue
-				}
-				for zeroRun >= 16 {
-					acFrequency[0xf0]++
-					zeroRun -= 16
-				}
-				category := sequential12Category(value)
-				if category > 15 {
-					return fmt.Errorf("12-bit JPEG Extended coefficient category %d is unsupported", category)
-				}
-				acFrequency[(zeroRun<<4)|category]++
-				zeroRun = 0
-			}
-			if zeroRun > 0 {
-				acFrequency[0]++
-			}
-		}
+func (e *sequential12Encoder) buildHuffmanTables(optimize bool) {
+	if optimize {
+		e.dcTable = standard.BuildOptimalHuffmanTable(e.dcFreq)
+		e.acTable = standard.BuildOptimalHuffmanTable(e.acFreq)
+	} else {
+		// The fixed IJG luminance tables, matching the reference encoder.
+		e.dcTable = &standard.HuffmanTable{Bits: standard.StandardDCLuminanceBits, Values: standard.StandardDCLuminanceValues}
+		e.acTable = &standard.HuffmanTable{Bits: standard.StandardACLuminanceBits, Values: standard.StandardACLuminanceValues}
 	}
-
-	e.dcTable = standard.BuildOptimalHuffmanTable(dcFrequency)
-	e.acTable = standard.BuildOptimalHuffmanTable(acFrequency)
 	e.dcCodes = standard.BuildHuffmanCodes(e.dcTable)
 	e.acCodes = standard.BuildHuffmanCodes(e.acTable)
-	return nil
 }
 
 func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, block int, dcPredictor *int) error {
@@ -180,7 +177,7 @@ func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, bloc
 
 	zeroRun := 0
 	for k := 1; k < 64; k++ {
-		value := int(coefficients[standard.ZigZag[k]])
+		value := int(coefficients[k])
 		if value == 0 {
 			zeroRun++
 			continue
@@ -197,10 +194,12 @@ func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, bloc
 			return fmt.Errorf("12-bit JPEG Extended coefficient category %d is unsupported", category)
 		}
 		code := e.acCodes[(zeroRun<<4)|category]
-		if err := encoder.WriteBits(uint32(code.Code), code.Len); err != nil {
-			return err
+		magnitude := uint32(value)
+		if value < 0 {
+			magnitude = uint32(value + (1 << uint(category)) - 1)
 		}
-		if err := sequential12WriteMagnitude(encoder, value, category); err != nil {
+		magnitude &= (1 << uint(category)) - 1
+		if err := encoder.WriteBits(uint32(code.Code)<<uint(category)|magnitude, code.Len+category); err != nil {
 			return err
 		}
 		zeroRun = 0
@@ -213,20 +212,26 @@ func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, bloc
 }
 
 // computeCoefficients runs the DCT and quantization once per block.
-func (e *sequential12Encoder) computeCoefficients() {
+func (e *sequential12Encoder) computeCoefficients(collect bool) error {
+	e.dcFreq = [256]uint64{}
+	e.acFreq = [256]uint64{}
+	e.dcPred = 0
 	blocksWide := standard.DivCeil(e.width, 8)
 	blocksHigh := standard.DivCeil(e.height, 8)
-	e.coefs = make([]int32, blocksWide*blocksHigh*64)
+	e.coefs = acquireCoefs12(blocksWide * blocksHigh * 64)
 	index := 0
 	for blockY := 0; blockY < blocksHigh; blockY++ {
 		for blockX := 0; blockX < blocksWide; blockX++ {
-			e.quantizeBlock(e.coefs[index*64:index*64+64], blockX, blockY)
+			if err := e.quantizeBlock(e.coefs[index*64:index*64+64], blockX, blockY, collect); err != nil {
+				return err
+			}
 			index++
 		}
 	}
+	return nil
 }
 
-func (e *sequential12Encoder) quantizeBlock(dst []int32, blockX, blockY int) {
+func (e *sequential12Encoder) quantizeBlock(dst []int32, blockX, blockY int, collect bool) error {
 	// Extract the 8x8 block, clamping only at the right and bottom edges.
 	var transformed [64]int32
 	startX := blockX * 8
@@ -251,20 +256,49 @@ func (e *sequential12Encoder) quantizeBlock(dst []int32, blockX, blockY int) {
 	}
 	sequential12DCTISlow(&transformed)
 
-	for i, coefficient := range transformed {
-		divisor := e.qdiv[i]
-		var magnitude uint32
-		if coefficient < 0 {
-			magnitude = uint32(-coefficient)
-		} else {
-			magnitude = uint32(coefficient)
-		}
-		q := int32(((2*uint64(magnitude) + uint64(divisor)) * e.qmagic[i]) >> 33)
-		if coefficient < 0 {
-			q = -q
-		}
-		dst[i] = q
+	// Permute into zigzag order once; quantization keeps dst sequential and the
+	// entropy encoder can then read it in scan order.
+	var zz [64]int32
+	for k := 0; k < 64; k++ {
+		zz[k] = transformed[standard.ZigZag[k]]
 	}
+
+	zeroRun := 0
+	for k := 0; k < 64; k++ {
+		coefficient := zz[k]
+		sign := coefficient >> 31
+		magnitude := uint32((coefficient ^ sign) - sign)
+		q := int32(((2*uint64(magnitude) + uint64(e.qdiv[k])) * e.qmagic[k]) >> 33)
+		q = (q ^ sign) - sign
+		dst[k] = q
+
+		if !collect {
+			continue
+		}
+		if k == 0 {
+			e.dcFreq[sequential12Category(int(q)-int(e.dcPred))]++
+			e.dcPred = q
+			continue
+		}
+		if q == 0 {
+			zeroRun++
+			continue
+		}
+		for zeroRun >= 16 {
+			e.acFreq[0xf0]++
+			zeroRun -= 16
+		}
+		category := sequential12Category(int(q))
+		if category > 15 {
+			return fmt.Errorf("12-bit JPEG Extended coefficient category %d is unsupported", category)
+		}
+		e.acFreq[(zeroRun<<4)|category]++
+		zeroRun = 0
+	}
+	if zeroRun > 0 {
+		e.acFreq[0]++
+	}
+	return nil
 }
 
 // sequential12DCTISlow is a direct port of libjpeg-turbo's 12-bit
@@ -395,21 +429,12 @@ func sequential12WriteValue(encoder *standard.HuffmanEncoder, codes []standard.H
 		return fmt.Errorf("12-bit JPEG Extended DC category %d is unsupported", category)
 	}
 	code := codes[category]
-	if err := encoder.WriteBits(uint32(code.Code), code.Len); err != nil {
-		return err
+	magnitude := uint32(value)
+	if value < 0 {
+		magnitude = uint32(value + (1 << uint(category)) - 1)
 	}
-	return sequential12WriteMagnitude(encoder, value, category)
-}
-
-func sequential12WriteMagnitude(encoder *standard.HuffmanEncoder, value, category int) error {
-	if category == 0 {
-		return nil
-	}
-	bits := value
-	if bits < 0 {
-		bits = (1 << category) - 1 + bits
-	}
-	return encoder.WriteBits(uint32(bits), category)
+	magnitude &= (1 << uint(category)) - 1
+	return encoder.WriteBits(uint32(code.Code)<<uint(category)|magnitude, code.Len+category)
 }
 
 func decodeSequential12(jpegData []byte) ([]byte, int, int, int, int, error) {
@@ -596,10 +621,6 @@ func (d *sequential12Decoder) decodeBlock(decoder *standard.HuffmanDecoder, bloc
 		return err
 	}
 	d.dcPredictor = dcPred
-
-	var transformed [64]int32
-	idct12Block(coefficients[:], &transformed)
-
 	maxX := d.width - blockX*8
 	if maxX > 8 {
 		maxX = 8
@@ -610,12 +631,6 @@ func (d *sequential12Decoder) decodeBlock(decoder *standard.HuffmanDecoder, bloc
 	}
 	rowOffset := (blockY*8*d.width + blockX*8) * 2
 	rowStride := d.width * 2
-	for y := 0; y < maxY; y++ {
-		row := d.pixels[rowOffset+y*rowStride:]
-		for x := 0; x < maxX; x++ {
-			value := min(max(int(transformed[y*8+x]), 0), 4095)
-			binary.LittleEndian.PutUint16(row[x*2:], uint16(value))
-		}
-	}
+	idct12PlaneBlock(coefficients[:], d.pixels, rowOffset, rowStride, maxX, maxY)
 	return nil
 }

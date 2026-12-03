@@ -111,7 +111,8 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		}
 
 		// Encode
-		encoded, err := Encode(frameData, width, height, components, bitDepth, quality)
+		encoded, err := EncodeWithOptions(frameData, width, height, components, bitDepth, quality,
+			Options{OptimizeHuffmanTables: extendedParams.OptimizeHuffmanTables})
 		if err != nil {
 			return fmt.Errorf("JPEG Extended encode failed for frame %d: %w", frameIndex, err)
 		}
