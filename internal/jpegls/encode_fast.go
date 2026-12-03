@@ -115,11 +115,12 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 			errorValue := (sign ^ (xSample - predictedValue)) - sign
 			// computeErrorValue: quantize (lossless: identity) then modulo range.
 			if near != 0 {
-				if errorValue > 0 {
-					errorValue = int(uint64(errorValue+near) * nearRecip >> 40)
-				} else {
-					errorValue = -int(uint64(near-errorValue) * nearRecip >> 40)
-				}
+				// Branchless: take |errorValue| through the reciprocal, then put
+				// the sign back. The branch mispredicts on noisy data.
+				branchSign := errorValue >> 63
+				branchAbs := (errorValue ^ branchSign) - branchSign
+				branchQ := int(uint64(branchAbs+near) * nearRecip >> 40)
+				errorValue = (branchQ ^ branchSign) - branchSign
 			}
 			if errorValue < 0 {
 				errorValue += rangeVal
