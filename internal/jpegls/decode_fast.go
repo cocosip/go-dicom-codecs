@@ -278,9 +278,15 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		ctx := contexts[contextIdx]
 		a, b, n, c := ctx.A, ctx.B, ctx.N, ctx.C
 
-		// Smallest k with n<<k >= a, i.e. ceil(log2(ceil(a/n))); a may have
-		// decayed to zero, hence the clamp of the ratio at one.
-		k := min(bits.Len(uint(max(1, (a+n-1)/n)-1)), 16)
+		// Smallest k with n<<k >= a; the cached value only ever moves by one
+		// step per sample, so adjusting it beats a division.
+		k := ctx.k
+		for (n<<uint(k)) < a && k < 16 {
+			k++
+		}
+		for k > 0 && (n<<uint(k-1)) >= a {
+			k--
+		}
 
 		correction := (sign ^ c) - sign
 		predictedValue := max(0, min(maxVal, predicted+correction))
@@ -327,6 +333,7 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 			}
 		}
 		ctx.A, ctx.B, ctx.N, ctx.C = a, b, n, c
+		ctx.k = k
 
 		signedError := (sign ^ errorValue) - sign
 		reconstructed := predictedValue + signedError*nearScale
