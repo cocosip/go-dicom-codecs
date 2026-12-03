@@ -3,7 +3,7 @@ package validation
 import (
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/openjpeg/t1"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
 )
 
 // TestT1ContextAlignmentToOpenJPEG verifies complete T1 context alignment

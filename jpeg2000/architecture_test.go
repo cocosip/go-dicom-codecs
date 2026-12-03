@@ -35,19 +35,19 @@ func TestCommonCodestreamOwnsSharedParserAndModels(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGConcreteEngineOwnsClassicImplementation(t *testing.T) {
+func TestClassicConcreteEngineOwnsClassicImplementation(t *testing.T) {
 	t.Parallel()
 	for _, path := range []string{
-		"openjpeg/encoder.go",
-		"openjpeg/decoder.go",
-		"openjpeg/mqc",
-		"openjpeg/t1",
-		"openjpeg/t2",
-		"openjpeg/colorspace",
-		"openjpeg/wavelet",
+		"internal/classic/encoder.go",
+		"internal/classic/decoder.go",
+		"internal/classic/mqc",
+		"internal/classic/t1",
+		"internal/classic/t2",
+		"internal/classic/colorspace",
+		"internal/classic/wavelet",
 	} {
 		if _, err := os.Stat(filepath.FromSlash(path)); err != nil {
-			t.Errorf("OpenJPEG-owned path %s: %v", path, err)
+			t.Errorf("classic engine path %s: %v", path, err)
 		}
 	}
 	for _, path := range []string{"mqc", "t1", "t2", "colorspace", "wavelet"} {
@@ -55,31 +55,31 @@ func TestOpenJPEGConcreteEngineOwnsClassicImplementation(t *testing.T) {
 			t.Errorf("legacy implementation path %s must be deleted, stat error = %v", path, err)
 		}
 	}
-	if !nonTestPackageImports(t, ".", jpeg2000ModulePath+"/openjpeg") {
-		t.Errorf("classic jpeg2000 facade does not import concrete OpenJPEG engine")
+	if !nonTestPackageImports(t, ".", jpeg2000ModulePath+"/internal/classic") {
+		t.Errorf("jpeg2000 facade does not import the concrete classic engine")
 	}
 }
 
-func TestOpenJPEGEngineContainsNoHTPolicy(t *testing.T) {
+func TestClassicEngineContainsNoHTPolicy(t *testing.T) {
 	t.Parallel()
-	violations := collectFamilyPolicyViolations(t, "openjpeg")
+	violations := collectFamilyPolicyViolations(t, "internal/classic")
 	if len(violations) != 0 {
-		t.Fatalf("OpenJPEG engine contains HT policy: %v", violations)
+		t.Fatalf("classic engine contains HT policy: %v", violations)
 	}
 }
 
-func TestOpenJPHOwnsCleanupDirectly(t *testing.T) {
+func TestHTBlockCoderOwnsTheKernelDirectly(t *testing.T) {
 	t.Parallel()
 	for _, path := range []string{
-		"htj2k/openjph/cleanup/encoder.go",
-		"htj2k/openjph/cleanup/decoder.go",
-		"htj2k/openjph/cleanup/mel.go",
-		"htj2k/openjph/cleanup/vlc.go",
-		"htj2k/openjph/cleanup/uvlc.go",
-		"htj2k/openjph/cleanup/magsgn.go",
+		"internal/ht/block/encoder.go",
+		"internal/ht/block/decoder.go",
+		"internal/ht/block/mel.go",
+		"internal/ht/block/vlc.go",
+		"internal/ht/block/uvlc.go",
+		"internal/ht/block/magsgn.go",
 	} {
 		if _, err := os.Stat(filepath.FromSlash(path)); err != nil {
-			t.Errorf("OpenJPH-owned cleanup path %s: %v", path, err)
+			t.Errorf("HT block coder path %s: %v", path, err)
 		}
 	}
 	for _, path := range []string{
@@ -89,14 +89,15 @@ func TestOpenJPHOwnsCleanupDirectly(t *testing.T) {
 		"htj2k/vlc_encoder.go",
 		"htj2k/openjph/mqc",
 		"htj2k/openjph/t1",
+		"htj2k/openjph",
 	} {
 		if _, err := os.Stat(filepath.FromSlash(path)); !os.IsNotExist(err) {
-			t.Errorf("legacy cleanup path %s must be deleted, stat error = %v", path, err)
+			t.Errorf("legacy path %s must be deleted, stat error = %v", path, err)
 		}
 	}
-	violations := collectIdentifierViolations(t, "htj2k/openjph", forbiddenOpenJPHTransitionIdentifier)
+	violations := collectIdentifierViolations(t, "internal/ht", forbiddenHTTransitionIdentifier)
 	if len(violations) != 0 {
-		t.Fatalf("OpenJPH engine contains transition policy: %v", violations)
+		t.Fatalf("HT engine contains transition policy: %v", violations)
 	}
 }
 
@@ -131,7 +132,7 @@ func collectIdentifierViolations(t *testing.T, root string, forbidden func(strin
 	return violations
 }
 
-func forbiddenOpenJPHTransitionIdentifier(name string) bool {
+func forbiddenHTTransitionIdentifier(name string) bool {
 	switch name {
 	case "HTJ2KMode", "isHTJ2K", "SetHTJ2KMode", "BlockEncoderFactory", "BlockDecoderFactory", "blockDecoderFactory", "SetBlockDecoderFactory":
 		return true
@@ -158,7 +159,7 @@ func collectFamilyPolicyViolations(t *testing.T, root string) []string {
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch value := node.(type) {
 			case *ast.Ident:
-				if forbiddenOpenJPEGFamilyIdentifier(value.Name) {
+				if forbiddenClassicFamilyIdentifier(value.Name) {
 					position := fset.Position(value.Pos())
 					violations = append(violations, architectureViolation("family-identifier", filepath.ToSlash(path), position.Line, value.Name))
 				}
@@ -179,10 +180,9 @@ func collectFamilyPolicyViolations(t *testing.T, root string) []string {
 	return violations
 }
 
-func forbiddenOpenJPEGFamilyIdentifier(name string) bool {
+func forbiddenClassicFamilyIdentifier(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.Contains(lower, "htj2k") ||
-		strings.Contains(lower, "openjph") ||
 		name == "BlockEncoderFactory" ||
 		name == "BlockDecoderFactory"
 }
@@ -295,21 +295,29 @@ func markerFamilyInference(expr *ast.BinaryExpr) bool {
 }
 
 func forbiddenJPEG2000Import(source, importPath string) string {
+	const (
+		classicRoot = jpeg2000ModulePath + "/internal/classic"
+		htRoot      = jpeg2000ModulePath + "/internal/ht"
+	)
 	switch {
 	case strings.HasPrefix(source, "internal/common/") &&
-		(importPath == jpeg2000ModulePath+"/openjpeg" ||
-			strings.HasPrefix(importPath, jpeg2000ModulePath+"/openjpeg/") ||
+		(importPath == classicRoot ||
+			strings.HasPrefix(importPath, classicRoot+"/") ||
+			importPath == htRoot ||
+			strings.HasPrefix(importPath, htRoot+"/") ||
 			importPath == jpeg2000ModulePath+"/htj2k" ||
 			strings.HasPrefix(importPath, jpeg2000ModulePath+"/htj2k/")):
 		return "common must not depend on a codec family"
-	case strings.HasPrefix(source, "openjpeg/") &&
-		(importPath == jpeg2000ModulePath+"/htj2k" || strings.HasPrefix(importPath, jpeg2000ModulePath+"/htj2k/")):
-		return "OpenJPEG must not depend on OpenJPH"
-	case strings.HasPrefix(source, "htj2k/openjph/") &&
-		(importPath == jpeg2000ModulePath+"/openjpeg" || strings.HasPrefix(importPath, jpeg2000ModulePath+"/openjpeg/")):
-		return "OpenJPH must not depend on OpenJPEG"
+	case strings.HasPrefix(source, "internal/classic/") &&
+		(importPath == htRoot || strings.HasPrefix(importPath, htRoot+"/") ||
+			importPath == jpeg2000ModulePath+"/htj2k" ||
+			strings.HasPrefix(importPath, jpeg2000ModulePath+"/htj2k/")):
+		return "the classic engine must not depend on the HT engine or the HT adapter"
+	case strings.HasPrefix(source, "internal/ht/") &&
+		(importPath == classicRoot || strings.HasPrefix(importPath, classicRoot+"/")):
+		return "the HT engine must not depend on the classic engine"
 	case strings.HasPrefix(source, "htj2k/") && importPath == jpeg2000ModulePath:
-		return "HTJ2K adapter must use its concrete OpenJPH engine"
+		return "HTJ2K adapter must use its concrete HT engine"
 	default:
 		return ""
 	}

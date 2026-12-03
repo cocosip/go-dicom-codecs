@@ -2,10 +2,11 @@
 package htj2k
 
 import (
+	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 	"context"
 	"fmt"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 	"github.com/cocosip/go-dicom/pkg/imaging/codec"
 	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
@@ -127,7 +128,7 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 	)
 
 	// Create encoder with HTJ2K enabled
-	encoder := openjph.NewEncoder(encParams)
+	encoder := ht.NewEncoder(encParams)
 
 	// Process all frames
 	frameCount := oldPixelData.FrameCount()
@@ -189,8 +190,8 @@ func validateHTJ2KEncodeFrameInfo(frameInfo codec.FrameInfo) error {
 	return nil
 }
 
-func openJPHEncodeParams(frameInfo codec.FrameInfo, params *Parameters, lossless, explicitProgression bool) *openjph.EncodeParams {
-	encParams := openjph.DefaultEncodeParams(
+func openJPHEncodeParams(frameInfo codec.FrameInfo, params *Parameters, lossless, explicitProgression bool) *j2kparams.EncodeParams {
+	encParams := ht.DefaultEncodeParams(
 		int(frameInfo.Width),
 		int(frameInfo.Height),
 		int(frameInfo.SamplesPerPixel),
@@ -335,7 +336,7 @@ func (c *Codec) Decode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		}
 
 		// Create JPEG 2000 decoder
-		decoder := openjph.NewDecoder()
+		decoder := ht.NewDecoder()
 
 		// Decode using full JPEG 2000 pipeline (T2 + HTJ2K block decoding + Inverse DWT)
 		if err := decoder.Decode(frameData); err != nil {

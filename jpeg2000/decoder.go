@@ -2,29 +2,29 @@ package jpeg2000
 
 import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/openjpeg"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic"
 )
 
 // Decoder decodes classic JPEG 2000 codestreams with the OpenJPEG engine.
-type Decoder = openjpeg.Decoder
+type Decoder = classic.Decoder
 
 // NewDecoder creates a classic JPEG 2000 decoder.
 func NewDecoder() *Decoder {
-	return openjpeg.NewDecoder()
+	return classic.NewDecoder()
 }
 
 // TileLayout describes the tile geometry derived from a SIZ segment.
-type TileLayout = openjpeg.TileLayout
+type TileLayout = classic.TileLayout
 
 // TileAssembler reconstructs image samples from decoded tiles.
-type TileAssembler = openjpeg.TileAssembler
+type TileAssembler = classic.TileAssembler
 
 // NewTileLayout creates a tile layout from a SIZ segment.
 func NewTileLayout(siz *codestream.SIZSegment) *TileLayout {
-	return openjpeg.NewTileLayout(siz)
+	return classic.NewTileLayout(siz)
 }
 
 // NewTileAssembler creates a tile assembler from a SIZ segment.
 func NewTileAssembler(siz *codestream.SIZSegment) *TileAssembler {
-	return openjpeg.NewTileAssembler(siz)
+	return classic.NewTileAssembler(siz)
 }

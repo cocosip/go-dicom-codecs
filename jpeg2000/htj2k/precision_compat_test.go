@@ -6,7 +6,7 @@ import (
 
 	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
 	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
@@ -52,9 +52,9 @@ func TestCodecDecodeSupportsStoredAndAllocatedPrecisionCodestreams(t *testing.T)
 					name = "legacy allocated precision"
 				}
 				t.Run(name, func(t *testing.T) {
-					params := openjph.DefaultEncodeParams(width, height, 1, streamPrecision, tt.signed)
+					params := ht.DefaultEncodeParams(width, height, 1, streamPrecision, tt.signed)
 					params.NumLevels = 3
-					encoded, err := openjph.NewEncoder(params).Encode(pixels)
+					encoded, err := ht.NewEncoder(params).Encode(pixels)
 					if err != nil {
 						t.Fatalf("encode %d-bit compatibility codestream: %v", streamPrecision, err)
 					}

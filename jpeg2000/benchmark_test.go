@@ -4,12 +4,12 @@ package jpeg2000
 import (
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/testdata"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/codestreamgen"
 )
 
 // BenchmarkDecoderSmallImage benchmarks decoding a small 8x8 image
 func BenchmarkDecoderSmallImage(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(8, 8, 8)
+	data := codestreamgen.GenerateSimpleJ2K(8, 8, 8)
 	decoder := NewDecoder()
 
 	b.ResetTimer()
@@ -20,7 +20,7 @@ func BenchmarkDecoderSmallImage(b *testing.B) {
 
 // BenchmarkDecoderMediumImage benchmarks decoding a 64x64 image
 func BenchmarkDecoderMediumImage(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(64, 64, 8)
+	data := codestreamgen.GenerateSimpleJ2K(64, 64, 8)
 	decoder := NewDecoder()
 
 	b.ResetTimer()
@@ -31,7 +31,7 @@ func BenchmarkDecoderMediumImage(b *testing.B) {
 
 // BenchmarkDecoderLargeImage benchmarks decoding a 256x256 image
 func BenchmarkDecoderLargeImage(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(256, 256, 8)
+	data := codestreamgen.GenerateSimpleJ2K(256, 256, 8)
 	decoder := NewDecoder()
 
 	b.ResetTimer()
@@ -42,7 +42,7 @@ func BenchmarkDecoderLargeImage(b *testing.B) {
 
 // BenchmarkDecoder512Image benchmarks decoding a 512x512 image
 func BenchmarkDecoder512Image(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(512, 512, 12)
+	data := codestreamgen.GenerateSimpleJ2K(512, 512, 12)
 	decoder := NewDecoder()
 
 	b.ResetTimer()
@@ -53,7 +53,7 @@ func BenchmarkDecoder512Image(b *testing.B) {
 
 // BenchmarkDecoderDifferentBitDepths benchmarks different bit depths
 func BenchmarkDecoderBitDepth8(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(128, 128, 8)
+	data := codestreamgen.GenerateSimpleJ2K(128, 128, 8)
 	decoder := NewDecoder()
 
 	b.ResetTimer()
@@ -63,7 +63,7 @@ func BenchmarkDecoderBitDepth8(b *testing.B) {
 }
 
 func BenchmarkDecoderBitDepth12(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(128, 128, 12)
+	data := codestreamgen.GenerateSimpleJ2K(128, 128, 12)
 	decoder := NewDecoder()
 
 	b.ResetTimer()
@@ -73,7 +73,7 @@ func BenchmarkDecoderBitDepth12(b *testing.B) {
 }
 
 func BenchmarkDecoderBitDepth16(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(128, 128, 16)
+	data := codestreamgen.GenerateSimpleJ2K(128, 128, 16)
 	decoder := NewDecoder()
 
 	b.ResetTimer()
@@ -84,7 +84,7 @@ func BenchmarkDecoderBitDepth16(b *testing.B) {
 
 // BenchmarkDecoderGetPixelData benchmarks pixel data extraction
 func BenchmarkDecoderGetPixelData8bit(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(128, 128, 8)
+	data := codestreamgen.GenerateSimpleJ2K(128, 128, 8)
 	decoder := NewDecoder()
 	_ = decoder.Decode(data)
 
@@ -95,7 +95,7 @@ func BenchmarkDecoderGetPixelData8bit(b *testing.B) {
 }
 
 func BenchmarkDecoderGetPixelData16bit(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(128, 128, 16)
+	data := codestreamgen.GenerateSimpleJ2K(128, 128, 16)
 	decoder := NewDecoder()
 	_ = decoder.Decode(data)
 
@@ -107,7 +107,7 @@ func BenchmarkDecoderGetPixelData16bit(b *testing.B) {
 
 // BenchmarkDecoderFullPipeline benchmarks the complete decode + get pixel data pipeline
 func BenchmarkDecoderFullPipeline(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(256, 256, 12)
+	data := codestreamgen.GenerateSimpleJ2K(256, 256, 12)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -119,7 +119,7 @@ func BenchmarkDecoderFullPipeline(b *testing.B) {
 
 // BenchmarkCodestreamParsing benchmarks just the codestream parsing
 func BenchmarkCodestreamParsing(b *testing.B) {
-	data := testdata.GenerateSimpleJ2K(128, 128, 8)
+	data := codestreamgen.GenerateSimpleJ2K(128, 128, 8)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

@@ -36,7 +36,7 @@ func TestClassicJPEG2000PreMigrationBytes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			actual := tt.encode(t)
-			path := filepath.Join("testdata", "baseline", tt.fixture)
+			path := filepath.Join("internal", "codestreamgen", "baseline", tt.fixture)
 			assertFrozenCodestream(t, path, actual, tt.wantSHA256)
 		})
 	}

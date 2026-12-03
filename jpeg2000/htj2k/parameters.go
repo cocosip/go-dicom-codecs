@@ -1,7 +1,7 @@
 package htj2k
 
 import (
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k/openjph"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht"
 	"github.com/cocosip/go-dicom/pkg/imaging/codec"
 )
 
@@ -68,7 +68,7 @@ type Parameters struct {
 	ProgressionOrder ProgressionOrder
 
 	// Comment overrides the COM marker text written in the main header.
-	// Defaults to openjph.DefaultComment().
+	// Defaults to ht.DefaultComment().
 	Comment string
 
 	// internal storage for compatibility with generic parameter interface
@@ -83,7 +83,7 @@ func NewHTJ2KParameters() *Parameters {
 		BlockHeight:      64, // Default block height
 		NumLevels:        5,  // Match OpenJPH default used by fo-dicom.Codecs
 		ProgressionOrder: ProgressionRPCL,
-		Comment:          openjph.DefaultComment(),
+		Comment:          ht.DefaultComment(),
 		params:           make(map[string]interface{}),
 	}
 }
@@ -96,7 +96,7 @@ func NewHTJ2KLosslessParameters() *Parameters {
 		BlockHeight:      64,
 		NumLevels:        5,
 		ProgressionOrder: ProgressionRPCL,
-		Comment:          openjph.DefaultComment(),
+		Comment:          ht.DefaultComment(),
 		params:           make(map[string]interface{}),
 	}
 }
