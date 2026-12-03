@@ -109,6 +109,43 @@ HTJ2K lossy uses distinct encoder quality settings, so its size, error,
 and timing are diagnostic. The former 99-case RLE baseline is available
 through this document's Git history.
 
+## Performance acceptance baseline
+
+Correctness checks gate a case first. Timings then pass or fail at two levels.
+The **parity target** is the definition of done: JPEG, JPEG-LS, and JPEG 2000
+encode and decode stay at or below `1.15` on every case. The **interim
+ceiling** keeps releases moving and catches regressions until a family reaches
+parity. Measure with `-runs 9`; rerun a case within 10% of a ceiling before
+recording a result. HTJ2K lossy rows are diagnostic, not a gate.
+
+| Family | Native reference | Interim encode | Interim decode | Parity target |
+| --- | --- | ---: | ---: | ---: |
+| RLE | none | n/a | n/a | n/a |
+| JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
+| JPEG-LS | CharLS | 3.80 | 4.00 | 1.15 |
+| JPEG 2000 | OpenJPEG | 4.25 | 3.75 | 1.15 |
+| HTJ2K | OpenJPH | 7.25 | 60.0 | 2.00 enc / 3.00 dec |
+
+The 2026-12-03 go-dicom v1.1.0 run is the current baseline. Worst measured
+ratio per family and direction across two runs: JPEG 1.26/2.16, JPEG-LS
+3.45/3.65, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The interim ceilings keep
+at least 10% headroom over those values. RLE has no native comparator, so it
+carries only the correctness and change gates. The HTJ2K decode ratio is
+noise-dominated because the native call is below a millisecond; its ceiling
+is regression-only, and the 37-52 range stays an open defect.
+
+Parity status: no JPEG, JPEG-LS, or JPEG 2000 direction meets `1.15` yet.
+JPEG encode sits at 1.00-1.26 and lossless encode below 0.30, so encoding is
+near parity apart from the 12-bit extended path; JPEG decode is 1.40-2.16.
+JPEG-LS and JPEG 2000 need SIMD kernels to close a 3-4x scalar gap. Lower an
+interim ceiling after its family meets the parity target in three consecutive
+reports.
+
+Change budgets: against the previous accepted report for the same case,
+direction, corpus, and flags, a case may not regress by more than 20% (RLE,
+JPEG, JPEG-LS) or 30% (JPEG 2000, HTJ2K). A budget catches a regression that
+stays under a ceiling; it never relaxes one.
+
 ## Regenerate benchmark fixtures
 
 [selection.json](../benchmarks/selection.json) records source files, selected
