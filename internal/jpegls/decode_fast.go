@@ -229,6 +229,7 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 	maxVal, reset := dec.traits.MaxVal, dec.traits.Reset
 	rangeVal := dec.traits.Range
 	limit, qbpp := dec.traits.Limit, dec.traits.Qbpp
+	escapeLimit := limit - (qbpp + 1)
 	contexts := dec.contextTable.contexts
 	gradOffset := maxVal
 
@@ -297,7 +298,6 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		// cache and the escape code is out of reach.
 		var mappedError int
 		var err error
-		escapeLimit := limit - (qbpp + 1)
 		if gr.validBits > 0 {
 			zeros := bits.LeadingZeros64(gr.readCache)
 			if zeros < int(gr.validBits) && zeros < escapeLimit {
