@@ -27,8 +27,9 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 	scanner := enc.runModeScanner
 
 	gradOffset := maxVal
-	grad := make([]int8, 2*maxVal+1)
-	buildGradientTable(grad, maxVal, near, t1, t2, t3)
+	gradTable := acquireGradientTable(maxVal, near, t1, t2, t3)
+	defer releaseGradientTable(gradTable)
+	grad := gradTable[:]
 
 	var prevFirstPrev, prevPrevFirst [comps]int
 	rowStride := width * comps
@@ -62,9 +63,9 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 					rb[c] = 0
 					rd[c] = 0
 				}
-				q1 := int(grad[rd[c]-rb[c]+gradOffset])
-				q2 := int(grad[rb[c]-prevLeft[c]+gradOffset])
-				q3 := int(grad[prevLeft[c]-left[c]+gradOffset])
+				q1 := int(grad[(rd[c]-rb[c]+gradOffset)&gradientTableMask])
+				q2 := int(grad[(rb[c]-prevLeft[c]+gradOffset)&gradientTableMask])
+				q3 := int(grad[(prevLeft[c]-left[c]+gradOffset)&gradientTableMask])
 				qs[c] = (q1*9+q2)*9 + q3
 			}
 

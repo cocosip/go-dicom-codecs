@@ -1,6 +1,10 @@
 package jpegls
 
-import "github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
+import (
+	"sync"
+
+	"github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
+)
 
 // MED (Median Edge Detection) predictor for JPEG-LS
 // This is the LOCO-I predictor that detects horizontal or vertical edges
@@ -77,6 +81,32 @@ func quantizeGradient(d int) int {
 // [-maxVal, maxVal]. The mapping is piecewise constant, so nine range fills are
 // much cheaper than one branch-heavy call per entry, which matters for 16-bit
 // data where the table has 131071 entries.
+// gradientTableSize is the fixed length of the gradient table. It covers the
+// difference of two samples at every supported bit depth (a 16-bit scan needs
+// 2*65535+1 entries), and because the length is a compile-time constant the hot
+// loops can index the table with a mask and skip the per-sample bounds check.
+const gradientTableSize = 1 << 17
+
+// gradientTableMask keeps a lookup inside the table; every difference of two
+// samples already lies in [0, 2*maxVal], so masking never changes a result.
+const gradientTableMask = gradientTableSize - 1
+
+var gradientTablePool = sync.Pool{
+	New: func() any { return new([gradientTableSize]int8) },
+}
+
+// acquireGradientTable returns a table of gradientTableSize entries filled for
+// the given coding parameters. Release it with releaseGradientTable.
+func acquireGradientTable(maxVal, near, t1, t2, t3 int) *[gradientTableSize]int8 {
+	table := gradientTablePool.Get().(*[gradientTableSize]int8)
+	buildGradientTable(table[:], maxVal, near, t1, t2, t3)
+	return table
+}
+
+func releaseGradientTable(table *[gradientTableSize]int8) {
+	gradientTablePool.Put(table)
+}
+
 func buildGradientTable(grad []int8, maxVal, near, t1, t2, t3 int) {
 	fill := func(lo, hi int, q int8) {
 		if lo < -maxVal {

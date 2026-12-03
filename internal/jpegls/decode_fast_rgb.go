@@ -31,8 +31,9 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 	scanner := dec.runModeScanner
 
 	gradOffset := maxVal
-	grad := make([]int8, 2*maxVal+1)
-	buildGradientTable(grad, maxVal, near, traits.T1, traits.T2, traits.T3)
+	gradTable := acquireGradientTable(maxVal, near, traits.T1, traits.T2, traits.T3)
+	defer releaseGradientTable(gradTable)
+	grad := gradTable[:]
 
 	line := make([]int, width*comps)
 	prevLine := make([]int, width*comps)
@@ -66,9 +67,9 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 
 			var qs [comps]int
 			for c := 0; c < comps; c++ {
-				q1 := int(grad[rd[c]-rb[c]+gradOffset])
-				q2 := int(grad[rb[c]-rc[c]+gradOffset])
-				q3 := int(grad[rc[c]-ra[c]+gradOffset])
+				q1 := int(grad[(rd[c]-rb[c]+gradOffset)&gradientTableMask])
+				q2 := int(grad[(rb[c]-rc[c]+gradOffset)&gradientTableMask])
+				q3 := int(grad[(rc[c]-ra[c]+gradOffset)&gradientTableMask])
 				qs[c] = (q1*9+q2)*9 + q3
 			}
 

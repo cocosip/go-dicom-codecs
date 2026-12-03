@@ -31,8 +31,9 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 	// Gradient quantization is a fixed table once the thresholds are known:
 	// d ranges over [-maxVal, maxVal].
 	gradOffset := maxVal
-	grad := make([]int8, 2*maxVal+1)
-	buildGradientTable(grad, maxVal, near, t1, t2, t3)
+	gradTable := acquireGradientTable(maxVal, near, t1, t2, t3)
+	defer releaseGradientTable(gradTable)
+	grad := gradTable[:]
 
 	prevFirstPrev := 0
 	prevNeg1 := 0
@@ -76,9 +77,9 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 			// compile to conditional moves, so this stays branch free.
 			predicted := min(max(ra+rb-rc, min(ra, rb)), max(ra, rb))
 
-			q1 := int(grad[rd-rb+gradOffset])
-			q2 := int(grad[rb-rc+gradOffset])
-			q3 := int(grad[rc-ra+gradOffset])
+			q1 := int(grad[(rd-rb+gradOffset)&gradientTableMask])
+			q2 := int(grad[(rb-rc+gradOffset)&gradientTableMask])
+			q3 := int(grad[(rc-ra+gradOffset)&gradientTableMask])
 			qs := (q1*9+q2)*9 + q3
 
 			if qs == 0 {
