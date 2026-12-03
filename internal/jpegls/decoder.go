@@ -299,6 +299,10 @@ func (dec *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 		if err := dec.decodeLineInterleavedFast(gr, out, bytesPerSample); err != nil {
 			return nil, err
 		}
+	case dec.interleave == 2 && dec.components == 3:
+		if err := dec.decodeSampleInterleavedFast(gr, out, bytesPerSample); err != nil {
+			return nil, err
+		}
 	default:
 		pixels := acquirePixelInts(dec.width * dec.height * dec.components)
 		defer releasePixelInts(pixels)
