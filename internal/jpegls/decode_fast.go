@@ -430,7 +430,7 @@ func (dec *Decoder) decodeRunFast(gr *GolombReader, cur, prev []int, x, ra int) 
 
 	// Fill the run by doubling, so the bulk of it is a few vectorised copies;
 	// short runs are cheaper as a plain store loop because copy is a call.
-	if runLength >= 64 {
+	if runLength >= 128 {
 		cur[x] = ra
 		for filled := 1; filled < runLength; {
 			m := min(filled, runLength-filled)
