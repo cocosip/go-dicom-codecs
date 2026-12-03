@@ -152,7 +152,7 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 				k := bits.Len32(uint32(a)) - bits.Len32(uint32(n))
 				if k < 0 {
 					k = 0
-				} else if (n << uint(k)) < a {
+				} else if (n << (uint(k) & 63)) < a {
 					k++
 				}
 				if k > 16 {
@@ -172,14 +172,14 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 					zeros := bits.LeadingZeros64(gr.readCache)
 					if zeros < int(gr.validBits) && zeros < escapeLimit {
 						shift := uint(zeros + 1)
-						gr.readCache <<= shift
+						gr.readCache <<= shift & 63
 						gr.validBits -= int32(shift)
 						gr.bitsRead += int64(shift)
 						if k == 0 {
 							mappedError = zeros
 						} else if gr.validBits >= int32(k) {
-							mappedError = zeros<<uint(k) | int(uint32(gr.readCache>>uint(cacheTBitCount-k)))
-							gr.readCache <<= uint(k)
+							mappedError = zeros<<(uint(k)&63) | int(uint32(gr.readCache>>(uint(cacheTBitCount-k)&63)))
+							gr.readCache <<= uint(k) & 63
 							gr.validBits -= int32(k)
 							gr.bitsRead += int64(k)
 						} else {
@@ -187,7 +187,7 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 							if bitErr != nil {
 								return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, c, gr.bitsRead, bitErr)
 							}
-							mappedError = zeros<<uint(k) | int(remainder)
+							mappedError = zeros<<(uint(k)&63) | int(remainder)
 						}
 					} else {
 						mappedError, err = gr.decodeValueFast(k, limit, qbpp)

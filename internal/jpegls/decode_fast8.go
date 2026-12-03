@@ -142,7 +142,7 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 		k := bits.Len32(uint32(a)) - bits.Len32(uint32(n))
 		if k < 0 {
 			k = 0
-		} else if (n << uint(k)) < a {
+		} else if (n << (uint(k) & 63)) < a {
 			k++
 		}
 		if k > 16 {
@@ -161,14 +161,14 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 			zeros := bits.LeadingZeros64(gr.readCache)
 			if zeros < int(gr.validBits) && zeros < escapeLimit {
 				shift := uint(zeros + 1)
-				gr.readCache <<= shift
+				gr.readCache <<= shift & 63
 				gr.validBits -= int32(shift)
 				gr.bitsRead += int64(shift)
 				if k == 0 {
 					mappedError = zeros
 				} else if gr.validBits >= int32(k) {
-					mappedError = zeros<<uint(k) | int(uint32(gr.readCache>>uint(cacheTBitCount-k)))
-					gr.readCache <<= uint(k)
+					mappedError = zeros<<(uint(k)&63) | int(uint32(gr.readCache>>(uint(cacheTBitCount-k)&63)))
+					gr.readCache <<= uint(k) & 63
 					gr.validBits -= int32(k)
 					gr.bitsRead += int64(k)
 				} else {
@@ -176,7 +176,7 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 					if bitErr != nil {
 						return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, bitErr)
 					}
-					mappedError = zeros<<uint(k) | int(remainder)
+					mappedError = zeros<<(uint(k)&63) | int(remainder)
 				}
 			} else {
 				mappedError, err = gr.decodeValueFast(k, limit, qbpp)
@@ -251,7 +251,9 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 	traits := dec.traits
 
 	// Run length (JPEG-LS A.7.1.2): a unary code where each one bit adds one
-	// step of J[RunIndex] to the run length.
+	// step of J[RunIndex] to the run length. The one bits at the head of the
+	// cache are counted once and only the step bookkeeping stays per bit, so the
+	// per-bit cache shift and counter updates leave the loop.
 	runLength := 0
 	for {
 		if gr.validBits == 0 {
@@ -259,25 +261,41 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 				return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
 			}
 		}
-		bit := int(gr.readCache >> 63)
-		gr.readCache <<= 1
-		gr.validBits--
-		gr.bitsRead++
-		if bit == 0 {
-			break
+		ones := bits.LeadingZeros64(^gr.readCache)
+		if ones > int(gr.validBits) {
+			ones = int(gr.validBits)
 		}
-		step := 1 << uint(J[scanner.RunIndex])
-		count := min(step, remaining-runLength)
-		runLength += count
-		if count == step {
-			scanner.incRunIndex()
-		}
-		if runLength >= remaining {
-			// The run covers the rest of the line.
-			for i := x; i < x+runLength; i++ {
-				cur[i] = byte(ra)
+		consumed := 0
+		filled := false
+		for consumed < ones {
+			step := 1 << (uint(J[scanner.RunIndex]) & 63)
+			count := min(step, remaining-runLength)
+			runLength += count
+			if count == step {
+				scanner.incRunIndex()
 			}
-			return runLength, nil
+			consumed++
+			if runLength >= remaining {
+				filled = true
+				break
+			}
+		}
+		// The zero bit that closes the unary code is consumed when the run did
+		// not fill the line; otherwise the ones up to that point are all of it.
+		if !filled && consumed == ones && ones < int(gr.validBits) {
+			consumed++
+		}
+		gr.readCache <<= uint(consumed) & 63
+		gr.validBits -= int32(consumed)
+		gr.bitsRead += int64(consumed)
+		if filled || consumed > ones || ones < int(gr.validBits) {
+			if runLength >= remaining {
+				for i := x; i < x+runLength; i++ {
+					cur[i] = byte(ra)
+				}
+				return runLength, nil
+			}
+			break
 		}
 	}
 	if j := J[scanner.RunIndex]; j > 0 {
