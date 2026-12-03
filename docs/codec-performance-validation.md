@@ -132,7 +132,7 @@ recording a result. HTJ2K lossy rows are diagnostic, not a gate.
 
 The 2026-12-03 go-dicom v1.1.0 run is the current baseline. Worst measured
 ratio per family and direction across two runs: JPEG 0.97/1.11, JPEG-LS
-1.38/1.79, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The JPEG figure reflects
+1.45/1.67, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The JPEG figure reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
 loops, pooled sample buffers, bulk scan extraction, batched bit output, a
@@ -145,9 +145,9 @@ stays an open defect.
 
 Parity status: JPEG meets `1.15` in both directions, with the worst cases
 4:4:4 decode near 1.11 and the remaining rows below 1.00. JPEG-LS now holds
-`1.38` encode and `1.79` decode (mono lossless encode already sits near parity
-at 0.94-1.04, mono16 at 1.24), so it remains short of parity; the host shows
-roughly 8% run-to-run spread on those two rows;
+`1.45` encode and `1.67` decode; mono lossless encode already sits at or near
+parity (0.94-1.05) and mono decode is down to 1.31-1.40, so the colour rows are
+what remains; the host shows roughly 8% run-to-run spread on those two rows;
 JPEG 2000 needs SIMD kernels to close its 3-4x scalar gap. Lower an interim
 ceiling after its family meets the parity target in three consecutive
 reports.
