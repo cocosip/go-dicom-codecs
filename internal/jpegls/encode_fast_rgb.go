@@ -45,10 +45,11 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 			left[c] = prevFirstPrev[c]
 			prevLeft[c] = prevPrevFirst[c]
 		}
+		// The three arrays are fully assigned before they are read, so they are
+		// declared once per row instead of being zeroed on every pixel.
+		var rb, rd, qs [comps]int
 		x := 0
 		for x < width {
-			var rb, rd [comps]int
-			var qs [comps]int
 			pixelIdx := rowStart + x*comps
 			prevPixelIdx := prevRowStart + x*comps
 			for c := 0; c < comps; c++ {

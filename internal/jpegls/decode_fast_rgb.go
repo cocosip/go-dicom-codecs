@@ -45,9 +45,12 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 	for y := 0; y < height; y++ {
 		scanner.ResetLine()
 		outRow := y * rowBytes
+		// The neighbour arrays are fully assigned before they are read, so they
+		// are declared once per row instead of being zeroed on every sample.
+		var ra, rb, rc, rd [comps]int
+		var qs [comps]int
 		x := 0
 		for x < width {
-			var ra, rb, rc, rd [comps]int
 			p := x * comps
 			if x == 0 {
 				ra[0], ra[1], ra[2] = prevFirstPrev[0], prevFirstPrev[1], prevFirstPrev[2]
@@ -65,7 +68,6 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 				rd[0], rd[1], rd[2] = rb[0], rb[1], rb[2]
 			}
 
-			var qs [comps]int
 			for c := 0; c < comps; c++ {
 				q1 := int(grad[(rd[c]-rb[c]+gradOffset)&gradientTableMask])
 				q2 := int(grad[(rb[c]-rc[c]+gradOffset)&gradientTableMask])
