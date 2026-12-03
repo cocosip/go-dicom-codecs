@@ -1,7 +1,5 @@
 package jpegls
 
-import "fmt"
-
 // encodeSampleInterleavedFast encodes an ILV 2 scan for three components. It
 // mirrors encodeSampleInterleaved but keeps the neighbor fetch, quantization,
 // context lookup, symbol coding, and statistics update inline.
@@ -90,9 +88,6 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 					sign = -1
 				}
 				contextIdx := (sign ^ ctxQS) - sign
-				if contextIdx < 0 || contextIdx >= len(contexts) {
-					return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(contexts))
-				}
 				ctx := contexts[contextIdx]
 				a, b, n, ctxC := ctx.A, ctx.B, ctx.N, ctx.C
 

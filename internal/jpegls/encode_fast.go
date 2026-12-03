@@ -1,7 +1,5 @@
 package jpegls
 
-import "fmt"
-
 // quantizeGrad quantizes one gradient into the JPEG-LS bins, matching
 // GradientQuantizer.quantizeGradient.
 func quantizeGrad(d, near, t1, t2, t3 int) int {
@@ -120,9 +118,6 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 				sign = -1
 			}
 			contextIdx := (sign ^ qs) - sign
-			if contextIdx < 0 || contextIdx >= len(contexts) {
-				return fmt.Errorf("context index %d out of bounds [0, %d)", contextIdx, len(contexts))
-			}
 			ctx := contexts[contextIdx]
 			a, b, n, c := ctx.A, ctx.B, ctx.N, ctx.C
 
