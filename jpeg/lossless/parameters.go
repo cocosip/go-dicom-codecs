@@ -1,7 +1,7 @@
 package lossless
 
 import (
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 // Ensure JPEGLosslessParameters implements codec.Parameters

@@ -10,9 +10,9 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg/lossless"
 	"github.com/cocosip/go-dicom-codecs/jpeg/lossless14sv1"
 	"github.com/cocosip/go-dicom-codecs/rle"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
 func main() {

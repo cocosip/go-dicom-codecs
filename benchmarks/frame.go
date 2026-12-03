@@ -6,16 +6,15 @@ import (
 	"embed"
 	"encoding/binary"
 	"fmt"
-	"io/fs"
 	"os"
 
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 	"github.com/cocosip/go-dicom/pkg/dicom/dataset"
 	"github.com/cocosip/go-dicom/pkg/dicom/element"
 	"github.com/cocosip/go-dicom/pkg/dicom/parser"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/tag"
 	"github.com/cocosip/go-dicom/pkg/dicom/vr"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
 	"github.com/cocosip/go-dicom/pkg/imaging/pixeldata"
 )
 
@@ -74,7 +73,7 @@ type fixture struct {
 }
 
 func loadFixture(ctx context.Context, directory, name string) (fixture, error) {
-	files := fs.FS(os.DirFS(directory))
+	files := os.DirFS(directory)
 	path := name + ".dcm"
 	if directory == "" {
 		files = bundledFixtures
@@ -84,7 +83,7 @@ func loadFixture(ctx context.Context, directory, name string) (fixture, error) {
 	if err != nil {
 		return fixture{}, fmt.Errorf("open benchmark fixture: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	result, err := parser.Parse(file, parser.WithReadOption(parser.ReadAll))
 	if err != nil {
 		return fixture{}, fmt.Errorf("open %s: %w", path, err)

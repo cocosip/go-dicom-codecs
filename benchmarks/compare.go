@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 type referenceClient struct {
@@ -148,7 +148,7 @@ func (j job) measure(ctx context.Context, input frame, kind string, runs int, re
 
 	var referenceOutput frame
 	wantReference := ref != nil
-	if j.family == "rle" {
+	if j.family == familyRLE {
 		ref = nil
 	}
 	if ref != nil {
@@ -238,7 +238,7 @@ func (j job) checkReconstruction(source, decoded frame) (string, error) {
 
 func (j job) checkDecoders(input, goOutput, other frame, compare bool) ([]string, error) {
 	want := layoutOf(input.info)
-	if j.name == "jpeg-baseline" && want.Samples == 3 {
+	if j.name == profileJPEGBaseline && want.Samples == 3 {
 		want.Photo = pixel.RGBPhotometric.Value
 		want.Planar = uint16(pixel.InterleavedPlanar)
 	}
@@ -252,7 +252,7 @@ func (j job) checkDecoders(input, goOutput, other frame, compare bool) ([]string
 		return nil, err
 	}
 	limit := -1
-	if j.maxError == 0 || j.family == "jpegls" {
+	if j.maxError == 0 || j.family == familyJPEGLS {
 		limit = 0 // A JPEG-LS codestream decodes deterministically, including NEAR > 0.
 	}
 	check, err := j.comparePixels(want, goOutput.data, other.data, limit)

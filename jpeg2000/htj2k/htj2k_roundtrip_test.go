@@ -5,8 +5,8 @@ import (
 
 	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
-	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	dicomcodec "github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 // TestHTJ2KLosslessRoundTrip tests HTJ2K lossless encoding and decoding

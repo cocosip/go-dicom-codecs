@@ -5,8 +5,8 @@ import (
 
 	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 // TestTypeSafeParametersIntegration tests that type-safe parameters work with codec

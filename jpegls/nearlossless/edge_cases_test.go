@@ -5,8 +5,8 @@ import (
 
 	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 // TestSinglePixelImage tests encoding/decoding of a 1x1 image

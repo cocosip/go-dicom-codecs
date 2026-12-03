@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
+	dicomcodec "github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 type testPixelData struct {

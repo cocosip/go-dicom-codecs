@@ -4,12 +4,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
 
 	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 const (

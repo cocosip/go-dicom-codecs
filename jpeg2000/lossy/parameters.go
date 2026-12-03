@@ -2,7 +2,7 @@ package lossy
 
 import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 // Ensure JPEG2000LossyParameters implements codec.Parameters

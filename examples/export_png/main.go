@@ -15,12 +15,12 @@ import (
 	_ "github.com/cocosip/go-dicom-codecs/jpeg2000/lossless"
 	_ "github.com/cocosip/go-dicom-codecs/jpeg2000/lossy"
 	_ "github.com/cocosip/go-dicom-codecs/jpegls/lossless"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 	"github.com/cocosip/go-dicom/pkg/dicom/element"
 	"github.com/cocosip/go-dicom/pkg/dicom/parser"
 	"github.com/cocosip/go-dicom/pkg/dicom/tag"
-	"github.com/cocosip/go-dicom/pkg/dicom/transcode"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/imaging/transcode"
 )
 
 func decodePixels(path string) ([]byte, int, int, bool, error) {

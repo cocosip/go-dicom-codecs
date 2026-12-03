@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000"
-	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	dicomcodec "github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 func TestOpenJPEGLossyDefaultRateBuildsFoDicomLayerRates(t *testing.T) {

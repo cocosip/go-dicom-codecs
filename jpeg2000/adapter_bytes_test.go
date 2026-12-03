@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	dicomcodec "github.com/cocosip/go-dicom/pkg/dicom/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 
 	kit "github.com/cocosip/go-dicom-codecs/codec"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k"
@@ -190,7 +190,7 @@ type testFrame struct {
 }
 
 func (f *testFrame) FrameInfo() dicomcodec.FrameInfo { return f.info }
-func (f *testFrame) Encapsulated() bool             { return f.compressed }
+func (f *testFrame) Encapsulated() bool              { return f.compressed }
 
 func (f *testFrame) FrameCount() int {
 	if f.data == nil {

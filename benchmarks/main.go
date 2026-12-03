@@ -26,7 +26,7 @@ import (
 	jlslossless "github.com/cocosip/go-dicom-codecs/jpegls/lossless"
 	"github.com/cocosip/go-dicom-codecs/jpegls/nearlossless"
 	"github.com/cocosip/go-dicom-codecs/rle"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 type profile struct {
@@ -39,33 +39,33 @@ type profile struct {
 
 func profiles() []profile {
 	return []profile{
-		{"rle", "rle", "PackBits", rle.NewRLECodec(), nil,
-			[]string{"mono8-flat", "mono16-signed", "rgb8-odd", "palette8"}, []string{"ref-rle"}, 0},
-		{"jpeg", "jpeg-baseline", "quality=90; huffman=standard; color=422", baseline.NewBaselineCodec(90),
+		{familyRLE, familyRLE, "PackBits", rle.NewRLECodec(), nil,
+			[]string{fixtureMono8Flat, fixtureMono16Signed, fixtureRGB8Odd, "palette8"}, []string{"ref-rle"}, 0},
+		{familyJPEG, profileJPEGBaseline, "quality=90; huffman=standard; color=422", baseline.NewBaselineCodec(90),
 			baseline.NewBaselineParameters().WithOptimizeHuffmanTables(false),
-			[]string{"mono8-flat", "rgb8-odd"}, []string{"ref-jpeg422", "ref-jpeg444"}, -1},
-		{"jpeg", "jpeg-extended", "quality=90; precision=12; huffman=standard", extended.NewExtendedCodec(12, 90),
+			[]string{fixtureMono8Flat, fixtureRGB8Odd}, []string{"ref-jpeg422", "ref-jpeg444"}, -1},
+		{familyJPEG, profileJPEGExtended, "quality=90; precision=12; huffman=standard", extended.NewExtendedCodec(12, 90),
 			extended.NewExtendedParameters().WithQuality(90).WithBitDepth(12),
-			[]string{"mono12-detail", "mono12-smooth"}, []string{"ref-jpeg-extended-12bit"}, -1},
-		{"jpeg", "jpeg-lossless", "predictor=2; point-transform=0", lossless.NewLosslessCodec(2), nil,
-			[]string{"mono16-unsigned", "rgb8-odd"}, []string{"ref-jpeg-lossless-p14"}, 0},
-		{"jpeg", "jpeg-sv1", "predictor=1; point-transform=0", lossless14sv1.NewLosslessSV1Codec(), nil,
-			[]string{"mono16-signed"}, []string{"ref-jpeg70"}, 0},
-		{"jpegls", "jpegls-lossless", "near=0", jlslossless.NewJPEGLSLosslessCodec(), nil,
-			[]string{"mono12-detail", "mono16-signed", "rgb8-odd"}, []string{"mono12-detail", "ref-jls80"}, 0},
-		{"jpegls", "jpegls-near", "near=3", nearlossless.NewJPEGLSNearLosslessCodec(3), nil,
-			[]string{"mono12-detail", "mono10-inverted", "rgb8-odd"}, []string{"mono12-detail", "ref-jls81"}, 3},
-		{"jpeg2000", "j2k-lossless", "reversible=5/3; levels=5; progression=LRCP", j2klossless.NewCodec(), nil,
-			[]string{"mono12-detail", "mono14", "rgb8-odd"}, []string{"ref-j2k90"}, 0},
-		{"jpeg2000", "j2k-lossy", "irreversible=9/7; levels=5; rate=16; layers=1; progression=LRCP", j2klossy.NewCodecWithRate(16),
+			[]string{fixtureMono12Detail, fixtureMono12Smooth}, []string{"ref-jpeg-extended-12bit"}, -1},
+		{familyJPEG, profileJPEGLossless, "predictor=2; point-transform=0", lossless.NewLosslessCodec(2), nil,
+			[]string{"mono16-unsigned", fixtureRGB8Odd}, []string{"ref-jpeg-lossless-p14"}, 0},
+		{familyJPEG, profileJPEGSV1, "predictor=1; point-transform=0", lossless14sv1.NewLosslessSV1Codec(), nil,
+			[]string{fixtureMono16Signed}, []string{"ref-jpeg70"}, 0},
+		{familyJPEGLS, profileJPEGLSLossless, "near=0", jlslossless.NewJPEGLSLosslessCodec(), nil,
+			[]string{fixtureMono12Detail, fixtureMono16Signed, fixtureRGB8Odd}, []string{fixtureMono12Detail, "ref-jls80"}, 0},
+		{familyJPEGLS, profileJPEGLSNear, "near=3", nearlossless.NewJPEGLSNearLosslessCodec(3), nil,
+			[]string{fixtureMono12Detail, "mono10-inverted", fixtureRGB8Odd}, []string{fixtureMono12Detail, "ref-jls81"}, 3},
+		{"jpeg2000", profileJ2KLossless, "reversible=5/3; levels=5; progression=LRCP", j2klossless.NewCodec(), nil,
+			[]string{fixtureMono12Detail, "mono14", fixtureRGB8Odd}, []string{"ref-j2k90"}, 0},
+		{"jpeg2000", profileJ2KLossy, "irreversible=9/7; levels=5; rate=16; layers=1; progression=LRCP", j2klossy.NewCodecWithRate(16),
 			j2klossy.NewLossyParameters().WithRateLevels([]int{16}),
-			[]string{"mono12-detail", "rgb8-odd"}, []string{"ref-j2k91"}, -1},
-		{"htj2k", "htj2k-lossless", "reversible=5/3; levels=5; block=64x64; progression=RPCL", htj2k.NewLosslessCodec(), nil,
-			[]string{"mono12-smooth", "mono16-signed"}, []string{"ref-htj2k-lossless"}, 0},
-		{"htj2k", "htj2k-rpcl", "reversible=5/3; levels=5; block=64x64; progression=RPCL", htj2k.NewLosslessRPCLCodec(), nil,
-			[]string{"mono12-smooth"}, []string{"ref-htj2k-lossless-rpcl"}, 0},
-		{"htj2k", "htj2k-lossy", "irreversible=9/7; levels=5; block=64x64; progression=RPCL; go-quality=80", htj2k.NewCodec(80), nil,
-			[]string{"mono12-smooth"}, []string{"ref-htj2k-lossy"}, -1},
+			[]string{fixtureMono12Detail, fixtureRGB8Odd}, []string{"ref-j2k91"}, -1},
+		{familyHTJ2K, profileHTJ2KLossless, "reversible=5/3; levels=5; block=64x64; progression=RPCL", htj2k.NewLosslessCodec(), nil,
+			[]string{fixtureMono12Smooth, fixtureMono16Signed}, []string{"ref-htj2k-lossless"}, 0},
+		{familyHTJ2K, profileHTJ2KRPCL, "reversible=5/3; levels=5; block=64x64; progression=RPCL", htj2k.NewLosslessRPCLCodec(), nil,
+			[]string{fixtureMono12Smooth}, []string{"ref-htj2k-lossless-rpcl"}, 0},
+		{familyHTJ2K, "htj2k-lossy", "irreversible=9/7; levels=5; block=64x64; progression=RPCL; go-quality=80", htj2k.NewCodec(80), nil,
+			[]string{fixtureMono12Smooth}, []string{"ref-htj2k-lossy"}, -1},
 	}
 }
 
@@ -76,7 +76,7 @@ type job struct {
 }
 
 var diagnosticFixtures = map[string]string{
-	"jpeg-baseline": "ybr422",
+	profileJPEGBaseline: "ybr422",
 }
 
 func main() {
@@ -88,6 +88,11 @@ func main() {
 	}
 }
 
+type options struct {
+	fixtures, filter, selected, streams, reference string
+	runs                                           int
+}
+
 func run(ctx context.Context, args []string, output io.Writer) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -97,72 +102,113 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 			return runVerify(ctx, args[1:], output)
 		}
 	}
-	flags := flag.NewFlagSet("dicom-codec-bench", flag.ContinueOnError)
-	fixtures := flags.String("fixtures", "", "override the embedded benchmark fixtures with a local directory")
-	filter := flags.String("codec", "", "codec family or profile name")
-	selected := flags.String("case", "", "fixture filename stem")
-	runs := flags.Int("runs", 5, "timed samples per case and operation")
-	streams := flags.String("streams", "", "directory for freezing or reusing generated decode inputs")
-	reference := flags.String("reference", "", "path to the C/C++ reference executable")
-	if err := flags.Parse(args); err != nil {
+	opts, err := parseOptions(args)
+	if err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *runs < 1 || *runs > 1000 {
-		return fmt.Errorf("expected flags only and -runs between 1 and 1000")
+	jobs, err := selectJobs(opts.filter, opts.selected)
+	if err != nil {
+		return err
 	}
-	var jobs []job
-	for _, p := range profiles() {
-		if *filter != "" && *filter != p.name && *filter != p.family {
-			continue
-		}
-		for _, name := range p.encode {
-			if *selected == "" || *selected == name {
-				jobs = append(jobs, job{p, name, true})
-			}
-		}
-		for _, name := range p.decode {
-			if *selected == "" || *selected == name {
-				jobs = append(jobs, job{p, name, false})
-			}
-		}
-		if diagnosticFixtures[p.name] == *selected && *selected != "" {
-			jobs = append(jobs, job{p, *selected, *selected == "ybr422"})
-		}
-	}
-	if len(jobs) == 0 {
-		return fmt.Errorf("no matching cases for codec %q and case %q", *filter, *selected)
-	}
-	if *streams != "" {
-		if err := os.MkdirAll(*streams, 0o755); err != nil {
+	if opts.streams != "" {
+		if err := os.MkdirAll(opts.streams, 0o755); err != nil {
 			return err
 		}
 	}
-	work := make(map[string]fixture)
-	for _, j := range jobs {
-		if _, loaded := work[j.fixture]; !loaded {
-			input, err := loadFixture(ctx, *fixtures, j.fixture)
-			if err != nil {
-				return fmt.Errorf("%s: %w", j.fixture, err)
-			}
-			work[j.fixture] = input
-		}
+	work, err := loadInputs(ctx, opts.fixtures, jobs)
+	if err != nil {
+		return err
 	}
 	var ref *referenceClient
-	if *reference != "" {
-		var err error
-		ref, err = startReference(ctx, *reference)
+	if opts.reference != "" {
+		ref, err = startReference(ctx, opts.reference)
 		if err != nil {
 			return err
 		}
 		defer ref.abort()
 	}
 	fmt.Fprintf(os.Stderr, "%s %s/%s, GOMAXPROCS=%d, %d selections, %d runs\n",
-		runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), len(jobs), *runs)
+		runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), len(jobs), opts.runs)
+	failures, err := runJobs(ctx, jobs, work, opts, ref, output)
+	if err != nil {
+		return err
+	}
+	if ref != nil {
+		if err := ref.finish(); err != nil {
+			failures = append(failures, err.Error())
+		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%d failed selections or frames:\n%s", len(failures), strings.Join(failures, "\n"))
+	}
+	return nil
+}
+
+func parseOptions(args []string) (options, error) {
+	flags := flag.NewFlagSet("dicom-codec-bench", flag.ContinueOnError)
+	var opts options
+	flags.StringVar(&opts.fixtures, "fixtures", "", "override the embedded benchmark fixtures with a local directory")
+	flags.StringVar(&opts.filter, "codec", "", "codec family or profile name")
+	flags.StringVar(&opts.selected, "case", "", "fixture filename stem")
+	flags.IntVar(&opts.runs, "runs", 5, "timed samples per case and operation")
+	flags.StringVar(&opts.streams, "streams", "", "directory for freezing or reusing generated decode inputs")
+	flags.StringVar(&opts.reference, "reference", "", "path to the C/C++ reference executable")
+	if err := flags.Parse(args); err != nil {
+		return options{}, err
+	}
+	if flags.NArg() != 0 || opts.runs < 1 || opts.runs > 1000 {
+		return options{}, fmt.Errorf("expected flags only and -runs between 1 and 1000")
+	}
+	return opts, nil
+}
+
+func selectJobs(filter, selected string) ([]job, error) {
+	var jobs []job
+	for _, p := range profiles() {
+		if filter != "" && filter != p.name && filter != p.family {
+			continue
+		}
+		for _, name := range p.encode {
+			if selected == "" || selected == name {
+				jobs = append(jobs, job{p, name, true})
+			}
+		}
+		for _, name := range p.decode {
+			if selected == "" || selected == name {
+				jobs = append(jobs, job{p, name, false})
+			}
+		}
+		if diagnosticFixtures[p.name] == selected && selected != "" {
+			jobs = append(jobs, job{p, selected, selected == "ybr422"})
+		}
+	}
+	if len(jobs) == 0 {
+		return nil, fmt.Errorf("no matching cases for codec %q and case %q", filter, selected)
+	}
+	return jobs, nil
+}
+
+func loadInputs(ctx context.Context, fixtures string, jobs []job) (map[string]fixture, error) {
+	work := make(map[string]fixture)
+	for _, j := range jobs {
+		if _, loaded := work[j.fixture]; loaded {
+			continue
+		}
+		input, err := loadFixture(ctx, fixtures, j.fixture)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", j.fixture, err)
+		}
+		work[j.fixture] = input
+	}
+	return work, nil
+}
+
+func runJobs(ctx context.Context, jobs []job, work map[string]fixture, opts options, ref *referenceClient, output io.Writer) ([]string, error) {
 	csv := csv.NewWriter(output)
 	header := []string{"case", "frame", "codec", "syntax", "operation", "settings", "input_kind", "input_sha256", "go_bytes", "go_sha256", "go_median_ns", "go_samples_ns",
 		"reference_bytes", "reference_sha256", "reference_median_ns", "go_over_reference", "checks", "error"}
 	if err := csv.Write(header); err != nil {
-		return err
+		return nil, err
 	}
 	var failures []string
 	for _, j := range jobs {
@@ -178,18 +224,18 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		}
 		for index, input := range f.frames {
 			if err := ctx.Err(); err != nil {
-				return err
+				return nil, err
 			}
 			kind := "fixture"
 			if generated {
 				var err error
-				input, kind, err = j.decodeInput(ctx, input, *streams, index)
+				input, kind, err = j.decodeInput(ctx, input, opts.streams, index)
 				if err != nil {
 					failures = append(failures, fmt.Sprintf("%s/%s frame %d: %v", j.name, j.fixture, index, err))
 					continue
 				}
 			}
-			row, err := j.measure(ctx, input, kind, *runs, ref)
+			row, err := j.measure(ctx, input, kind, opts.runs, ref)
 			failure := ""
 			if err != nil {
 				failure = err.Error()
@@ -197,23 +243,15 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 			}
 			fields := append([]string{j.fixture, strconv.Itoa(index), j.name, j.codec.TransferSyntax().UID().UID()}, row...)
 			if err := csv.Write(append(fields, failure)); err != nil {
-				return err
+				return nil, err
 			}
 			csv.Flush()
 			if err := csv.Error(); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	if ref != nil {
-		if err := ref.finish(); err != nil {
-			failures = append(failures, err.Error())
-		}
-	}
-	if len(failures) > 0 {
-		return fmt.Errorf("%d failed selections or frames:\n%s", len(failures), strings.Join(failures, "\n"))
-	}
-	return nil
+	return failures, nil
 }
 
 func (j job) decodeInput(ctx context.Context, source frame, directory string, index int) (frame, string, error) {

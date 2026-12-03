@@ -6,8 +6,8 @@ import (
 	"encoding/binary"
 	"testing"
 
-	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	dicomcodec "github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 func TestRLECodecRoundTripPixelLayouts(t *testing.T) {

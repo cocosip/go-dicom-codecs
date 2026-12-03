@@ -18,11 +18,11 @@ import (
 	"github.com/cocosip/go-dicom/pkg/dicom/dataset"
 	"github.com/cocosip/go-dicom/pkg/dicom/element"
 	"github.com/cocosip/go-dicom/pkg/dicom/parser"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/tag"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 	"github.com/cocosip/go-dicom/pkg/dicom/vr"
 	"github.com/cocosip/go-dicom/pkg/dicom/writer"
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
 	"github.com/cocosip/go-dicom/pkg/imaging/pixeldata"
 )
 
@@ -105,19 +105,15 @@ func runExtract(ctx context.Context, args []string, output io.Writer) error {
 	return extractCorpus(ctx, *manifest, *destination, *native, roots, output)
 }
 
+type frameKey struct {
+	syntax, digest string
+	layout         shape
+}
+
 func extractCorpus(ctx context.Context, manifest, destination, native string, roots map[string]string, output io.Writer) error {
-	content, err := os.ReadFile(manifest)
+	entries, err := readSelection(manifest)
 	if err != nil {
 		return err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(content))
-	decoder.DisallowUnknownFields()
-	var entries []selection
-	if err := decoder.Decode(&entries); err != nil {
-		return err
-	}
-	if decoder.Decode(new(any)) != io.EOF || len(entries) == 0 {
-		return fmt.Errorf("selection must be one nonempty JSON array")
 	}
 	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
 		if err != nil {
@@ -125,25 +121,9 @@ func extractCorpus(ctx context.Context, manifest, destination, native string, ro
 		}
 		return fmt.Errorf("output directory already exists: %s", destination)
 	}
-
-	var ref *referenceClient
-	seenIDs := make(map[string]bool)
-	for _, entry := range entries {
-		if !fixtureID.MatchString(entry.ID) || seenIDs[entry.ID] || len(entry.Frames) == 0 {
-			return fmt.Errorf("invalid or repeated fixture ID or missing frame indices: %q", entry.ID)
-		}
-		if entry.Codec == "" {
-			if roots[entry.Root] == "" || !filepath.IsLocal(entry.Path) ||
-				(entry.Encoded && entry.Crop != nil) || (entry.TrimJPEGTail && !entry.Encoded) {
-				return fmt.Errorf("%s: invalid source root, path or extraction options", entry.ID)
-			}
-		} else if entry.Root != "" || !seenIDs[entry.Path] || entry.Encoded ||
-			entry.Crop != nil || entry.TrimJPEGTail || native == "" {
-			return fmt.Errorf("%s: native generation requires -reference and an earlier source fixture", entry.ID)
-		}
-		seenIDs[entry.ID] = true
+	if err := validateSelection(entries, roots, native); err != nil {
+		return err
 	}
-
 	parent := filepath.Dir(destination)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
@@ -152,54 +132,14 @@ func extractCorpus(ctx context.Context, manifest, destination, native string, ro
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(stage)
-	var records []fixtureRecord
-	seenFrames := make(map[struct {
-		syntax, digest string
-		layout         shape
-	}]string)
-	for _, entry := range entries {
-		if entry.Codec != "" && ref == nil {
-			ref, err = startReference(ctx, native)
-			if err != nil {
-				return err
-			}
-			defer ref.abort()
-		}
-		root, path := roots[entry.Root], entry.Path
-		if entry.Codec != "" {
-			root, path = stage, path+".dcm"
-		}
-		parsed, err := readExtractionSource(root, path)
-		if err != nil {
-			return fmt.Errorf("%s: %w", entry.ID, err)
-		}
-		if strings.EqualFold(strings.TrimSpace(parsed.Dataset.TryGetString(tag.BurnedInAnnotation)), "YES") {
-			return fmt.Errorf("%s: source declares Burned In Annotation YES", entry.ID)
-		}
-		frames, syntax, err := extractFrames(ctx, entry, parsed, ref)
-		if err != nil {
-			return fmt.Errorf("%s: %w", entry.ID, err)
-		}
-		if err := writeFixture(ctx, filepath.Join(stage, entry.ID+".dcm"), entry.ID, parsed.Dataset, syntax, frames); err != nil {
-			return fmt.Errorf("%s: %w", entry.ID, err)
-		}
-		written, err := loadFixture(ctx, stage, entry.ID)
-		if err != nil {
-			return err
-		}
-		record := describeFixture(entry.ID, written)
-		for _, hash := range record.FrameSHA256 {
-			key := struct {
-				syntax, digest string
-				layout         shape
-			}{record.Syntax, hash, record.Shape}
-			if prior := seenFrames[key]; prior != "" {
-				return fmt.Errorf("%s: duplicate frame already selected in %s", entry.ID, prior)
-			}
-			seenFrames[key] = entry.ID
-		}
-		records = append(records, record)
+	defer func() { _ = os.RemoveAll(stage) }()
+	var ref *referenceClient
+	records, err := extractFixtures(ctx, entries, roots, native, stage, &ref)
+	if ref != nil {
+		defer ref.abort()
+	}
+	if err != nil {
+		return err
 	}
 	if ref != nil {
 		if err := ref.finish(); err != nil {
@@ -220,17 +160,114 @@ func extractCorpus(ctx context.Context, manifest, destination, native string, ro
 	return err
 }
 
+func readSelection(manifest string) ([]selection, error) {
+	content, err := os.ReadFile(manifest)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.DisallowUnknownFields()
+	var entries []selection
+	if err := decoder.Decode(&entries); err != nil {
+		return nil, err
+	}
+	if decoder.Decode(new(any)) != io.EOF || len(entries) == 0 {
+		return nil, fmt.Errorf("selection must be one nonempty JSON array")
+	}
+	return entries, nil
+}
+
+func validateSelection(entries []selection, roots map[string]string, native string) error {
+	seenIDs := make(map[string]bool)
+	for _, entry := range entries {
+		if !fixtureID.MatchString(entry.ID) || seenIDs[entry.ID] || len(entry.Frames) == 0 {
+			return fmt.Errorf("invalid or repeated fixture ID or missing frame indices: %q", entry.ID)
+		}
+		if entry.Codec == "" {
+			if roots[entry.Root] == "" || !filepath.IsLocal(entry.Path) ||
+				(entry.Encoded && entry.Crop != nil) || (entry.TrimJPEGTail && !entry.Encoded) {
+				return fmt.Errorf("%s: invalid source root, path or extraction options", entry.ID)
+			}
+		} else if entry.Root != "" || !seenIDs[entry.Path] || entry.Encoded ||
+			entry.Crop != nil || entry.TrimJPEGTail || native == "" {
+			return fmt.Errorf("%s: native generation requires -reference and an earlier source fixture", entry.ID)
+		}
+		seenIDs[entry.ID] = true
+	}
+	return nil
+}
+
+func extractFixtures(ctx context.Context, entries []selection, roots map[string]string, native, stage string, ref **referenceClient) ([]fixtureRecord, error) {
+	var records []fixtureRecord
+	seenFrames := make(map[frameKey]string)
+	for _, entry := range entries {
+		if entry.Codec != "" && *ref == nil {
+			client, err := startReference(ctx, native)
+			if err != nil {
+				return nil, err
+			}
+			*ref = client
+		}
+		record, err := extractEntry(ctx, entry, roots, stage, *ref)
+		if err != nil {
+			return nil, err
+		}
+		if err := claimFrames(seenFrames, record); err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+func extractEntry(ctx context.Context, entry selection, roots map[string]string, stage string, ref *referenceClient) (fixtureRecord, error) {
+	root, path := roots[entry.Root], entry.Path
+	if entry.Codec != "" {
+		root, path = stage, path+".dcm"
+	}
+	parsed, err := readExtractionSource(root, path)
+	if err != nil {
+		return fixtureRecord{}, fmt.Errorf("%s: %w", entry.ID, err)
+	}
+	if strings.EqualFold(strings.TrimSpace(parsed.Dataset.TryGetString(tag.BurnedInAnnotation)), "YES") {
+		return fixtureRecord{}, fmt.Errorf("%s: source declares Burned In Annotation YES", entry.ID)
+	}
+	frames, syntax, err := extractFrames(ctx, entry, parsed, ref)
+	if err != nil {
+		return fixtureRecord{}, fmt.Errorf("%s: %w", entry.ID, err)
+	}
+	if err := writeFixture(ctx, filepath.Join(stage, entry.ID+".dcm"), entry.ID, parsed.Dataset, syntax, frames); err != nil {
+		return fixtureRecord{}, fmt.Errorf("%s: %w", entry.ID, err)
+	}
+	written, err := loadFixture(ctx, stage, entry.ID)
+	if err != nil {
+		return fixtureRecord{}, err
+	}
+	return describeFixture(entry.ID, written), nil
+}
+
+func claimFrames(seen map[frameKey]string, record fixtureRecord) error {
+	for _, hash := range record.FrameSHA256 {
+		key := frameKey{record.Syntax, hash, record.Shape}
+		if prior := seen[key]; prior != "" {
+			return fmt.Errorf("%s: duplicate frame already selected in %s", record.ID, prior)
+		}
+		seen[key] = record.ID
+	}
+	return nil
+}
+
 func readExtractionSource(root, path string) (*parser.ParseResult, error) {
 	rootFS, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	defer rootFS.Close()
+	defer func() { _ = rootFS.Close() }()
 	file, err := rootFS.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return parser.Parse(file, parser.WithReadOption(parser.ReadAll))
 }
 

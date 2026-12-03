@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	dicomcodec "github.com/cocosip/go-dicom/pkg/imaging/codec"
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	dicomcodec "github.com/cocosip/go-dicom/pkg/dicom/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 // TestPixelData is a simple implementation of codec.FrameSource and codec.FrameSink for testing.

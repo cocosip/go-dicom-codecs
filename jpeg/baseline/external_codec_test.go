@@ -6,10 +6,10 @@ import (
 
 	"context"
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
 	"github.com/cocosip/go-dicom/pkg/imaging/colorconv"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
 func TestBaselineCodecInterface(t *testing.T) {

@@ -2,14 +2,14 @@
 package htj2k
 
 import (
-	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 	"context"
 	"fmt"
+	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
 var _ codec.Codec = (*Codec)(nil)

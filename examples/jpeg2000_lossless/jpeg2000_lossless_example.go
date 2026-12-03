@@ -6,9 +6,9 @@ import (
 
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
 	_ "github.com/cocosip/go-dicom-codecs/jpeg2000/lossless"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
 func main() {

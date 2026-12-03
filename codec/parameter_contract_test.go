@@ -13,8 +13,8 @@ import (
 	j2klossless "github.com/cocosip/go-dicom-codecs/jpeg2000/lossless"
 	j2klossy "github.com/cocosip/go-dicom-codecs/jpeg2000/lossy"
 	nearless "github.com/cocosip/go-dicom-codecs/jpegls/nearlossless"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
 func TestConfigurableCodecsRejectParametersOfAnotherType(t *testing.T) {

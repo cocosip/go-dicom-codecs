@@ -1,15 +1,15 @@
 package lossless
 
 import (
-	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 	"bytes"
 	"context"
+	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 	"testing"
 
 	codecHelpers "github.com/cocosip/go-dicom-codecs/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
-	pixel "github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
 func TestLosslessCodecInterface(t *testing.T) {

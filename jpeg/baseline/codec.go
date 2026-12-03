@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
 	"github.com/cocosip/go-dicom/pkg/imaging/colorconv"
-	"github.com/cocosip/go-dicom/pkg/imaging/pixel"
 )
 
 var _ codec.Codec = (*Codec)(nil)

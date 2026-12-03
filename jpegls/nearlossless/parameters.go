@@ -1,7 +1,7 @@
 package nearlossless
 
 import (
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 // Ensure JPEGLSNearLosslessParameters implements codec.Parameters

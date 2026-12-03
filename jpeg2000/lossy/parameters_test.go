@@ -3,7 +3,7 @@ package lossy
 import (
 	"testing"
 
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 func TestNewLossyParameters(t *testing.T) {

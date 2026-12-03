@@ -2,7 +2,7 @@ package htj2k
 
 import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht"
-	"github.com/cocosip/go-dicom/pkg/imaging/codec"
+	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 // Ensure Parameters implements codec.Parameters
