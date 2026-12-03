@@ -1,6 +1,7 @@
 package jpegls
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
 )
@@ -462,6 +463,18 @@ func (gr *GolombReader) fillReadCacheOptimistic() bool {
 		}
 		if bytesToRead > 8 {
 			bytesToRead = 8
+		}
+
+		// A single big-endian load covers up to eight bytes at once.
+		if gr.position+8 <= len(gr.data) {
+			v := binary.BigEndian.Uint64(gr.data[gr.position : gr.position+8])
+			if bytesToRead < 8 {
+				v &= ^uint64(0) << (cacheTBitCount - 8*uint(bytesToRead))
+			}
+			gr.readCache |= v >> uint(gr.validBits)
+			gr.validBits += int32(8 * bytesToRead)
+			gr.position += bytesToRead
+			return gr.validBits >= maxReadableCacheBits
 		}
 
 		// Read bytes big-endian and add to cache
