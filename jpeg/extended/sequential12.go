@@ -51,12 +51,14 @@ func encodeSequential12(pixelData []byte, width, height, components, quality int
 		qtable: standard.ScaleQuantTable(standard.DefaultLuminanceQuantTable, quality),
 	}
 	encoder.prepareQuantTable()
-	collect := opts.OptimizeHuffmanTables
-	if err := encoder.computeCoefficients(collect); err != nil {
+	// The symbol statistics are collected even when the standard tables are
+	// requested: a twelve-bit coefficient can need a category the standard
+	// tables do not define, and the tables are then rebuilt from the stream.
+	if err := encoder.computeCoefficients(true); err != nil {
 		return nil, err
 	}
 	defer releaseCoefs12(encoder.coefs)
-	encoder.buildHuffmanTables(collect)
+	encoder.buildHuffmanTables(opts.OptimizeHuffmanTables)
 
 	var output bytes.Buffer
 	writer := jpegseg.NewWriter(&output)
@@ -155,16 +157,38 @@ func (e *sequential12Encoder) writeSOS(writer *jpegseg.Writer) error {
 }
 
 func (e *sequential12Encoder) buildHuffmanTables(optimize bool) {
-	if optimize {
-		e.dcTable = standard.BuildOptimalHuffmanTable(e.dcFreq)
-		e.acTable = standard.BuildOptimalHuffmanTable(e.acFreq)
-	} else {
-		// The fixed IJG luminance tables, matching the reference encoder.
+	if !optimize {
+		// The fixed IJG luminance tables keep the stream comparable with the
+		// reference for eight-bit-style content.
 		e.dcTable = &standard.HuffmanTable{Bits: standard.StandardDCLuminanceBits, Values: standard.StandardDCLuminanceValues}
 		e.acTable = &standard.HuffmanTable{Bits: standard.StandardACLuminanceBits, Values: standard.StandardACLuminanceValues}
+		e.dcCodes = standard.BuildHuffmanCodes(e.dcTable)
+		e.acCodes = standard.BuildHuffmanCodes(e.acTable)
+		if e.coversStatistics() {
+			return
+		}
 	}
+	e.dcTable = standard.BuildOptimalHuffmanTable(e.dcFreq)
+	e.acTable = standard.BuildOptimalHuffmanTable(e.acFreq)
 	e.dcCodes = standard.BuildHuffmanCodes(e.dcTable)
 	e.acCodes = standard.BuildHuffmanCodes(e.acTable)
+}
+
+// coversStatistics reports whether every symbol the coefficients need has a
+// code in the current tables. The IJG luminance tables stop at AC category ten
+// and DC category eleven, which twelve-bit content exceeds.
+func (e *sequential12Encoder) coversStatistics() bool {
+	for symbol, count := range e.dcFreq {
+		if count > 0 && (symbol >= len(e.dcCodes) || e.dcCodes[symbol].Len == 0) {
+			return false
+		}
+	}
+	for symbol, count := range e.acFreq {
+		if count > 0 && (symbol >= len(e.acCodes) || e.acCodes[symbol].Len == 0) {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, block int, dcPredictor *int) error {
@@ -184,6 +208,9 @@ func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, bloc
 		}
 		for zeroRun >= 16 {
 			code := e.acCodes[0xf0]
+			if code.Len == 0 {
+				return fmt.Errorf("12-bit JPEG Extended symbol 0xf0 has no Huffman code")
+			}
 			if err := encoder.WriteBits(uint32(code.Code), code.Len); err != nil {
 				return err
 			}
@@ -194,6 +221,9 @@ func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, bloc
 			return fmt.Errorf("12-bit JPEG Extended coefficient category %d is unsupported", category)
 		}
 		code := e.acCodes[(zeroRun<<4)|category]
+		if code.Len == 0 {
+			return fmt.Errorf("12-bit JPEG Extended symbol 0x%02x has no Huffman code", (zeroRun<<4)|category)
+		}
 		magnitude := uint32(value)
 		if value < 0 {
 			magnitude = uint32(value + (1 << uint(category)) - 1)
@@ -206,6 +236,9 @@ func (e *sequential12Encoder) encodeBlock(encoder *standard.HuffmanEncoder, bloc
 	}
 	if zeroRun > 0 {
 		code := e.acCodes[0]
+		if code.Len == 0 {
+			return fmt.Errorf("12-bit JPEG Extended end-of-block symbol has no Huffman code")
+		}
 		return encoder.WriteBits(uint32(code.Code), code.Len)
 	}
 	return nil
