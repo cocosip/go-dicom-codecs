@@ -256,7 +256,7 @@ func (enc *Encoder) encodeSampleInterleaved(gw *GolombWriter, pixels []int) erro
 			}
 
 			if qs[0] == 0 && qs[1] == 0 && qs[2] == 0 {
-				processed, err := enc.encodeSampleRunMode(gw, pixels, x, y, previousLineFirst, previousPreviousLineFirst)
+				processed, err := enc.encodeSampleRunMode(gw, pixels, x, y, previousLineFirst)
 				if err != nil {
 					return err
 				}
@@ -302,7 +302,7 @@ func (enc *Encoder) encodeRegularSample(gw *GolombWriter, pixels []int, x, y, co
 	return nil
 }
 
-func (enc *Encoder) encodeSampleRunMode(gw *GolombWriter, pixels []int, x, y int, previousLineFirst, previousPreviousLineFirst [3]int) (int, error) {
+func (enc *Encoder) encodeSampleRunMode(gw *GolombWriter, pixels []int, x, y int, previousLineFirst [3]int) (int, error) {
 	comps := enc.components
 	rowStart := (y * enc.width) * comps
 	near := enc.near
@@ -340,10 +340,10 @@ func (enc *Encoder) encodeSampleRunMode(gw *GolombWriter, pixels []int, x, y int
 		}
 		runLength++
 	}
-	return enc.finishSampleRun(gw, pixels, x, y, runLength, previousLineFirst, previousPreviousLineFirst)
+	return enc.finishSampleRun(gw, pixels, x, y, runLength, previousLineFirst, runValue)
 }
 
-func (enc *Encoder) finishSampleRun(gw *GolombWriter, pixels []int, x, y, runLength int, previousLineFirst, previousPreviousLineFirst [3]int) (int, error) {
+func (enc *Encoder) finishSampleRun(gw *GolombWriter, pixels []int, x, y, runLength int, previousLineFirst, runValue [3]int) (int, error) {
 	remaining := enc.width - x
 	endOfLine := runLength == remaining
 	if err := enc.runModeScanner.EncodeRunLength(gw, runLength, endOfLine); err != nil {
@@ -353,9 +353,25 @@ func (enc *Encoder) finishSampleRun(gw *GolombWriter, pixels []int, x, y, runLen
 		return runLength, nil
 	}
 
-	idx := ((y * enc.width) + (x + runLength)) * enc.components
+	comps := enc.components
+	pos := x + runLength
+	idx := ((y * enc.width) + pos) * comps
+	// The interruption sample sits right after the run, so its left neighbour is
+	// the run value; only the sample above still has to be fetched.
+	var aboveRow int
+	if y > 0 {
+		aboveRow = (y-1)*enc.width*comps + comps
+	}
 	for comp := 0; comp < enc.components; comp++ {
-		left, above, _, _ := enc.sampleNeighbors(pixels, x+runLength, y, comp, previousLineFirst[comp], previousPreviousLineFirst[comp])
+		left := runValue[comp]
+		above := 0
+		if y > 0 {
+			if pos == 0 {
+				above = previousLineFirst[comp]
+			} else {
+				above = pixels[aboveRow+(pos-1)*comps+comp]
+			}
+		}
 		xSample := pixels[idx+comp]
 		sign := signInt(above - left)
 		errorValue := enc.computeErrorValue(sign * (xSample - above))

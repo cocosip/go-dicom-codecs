@@ -68,7 +68,7 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 			}
 
 			if qs[0] == 0 && qs[1] == 0 && qs[2] == 0 {
-				processed, err := enc.encodeSampleRunMode(gw, pixels, x, y, prevFirstPrev, prevPrevFirst)
+				processed, err := enc.encodeSampleRunMode(gw, pixels, x, y, prevFirstPrev)
 				if err != nil {
 					return err
 				}
