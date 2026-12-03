@@ -22,6 +22,11 @@ func Decode(jpegLSData []byte) ([]byte, int, int, int, int, int, error) {
 	return jpegls.Decode(jpegLSData)
 }
 
+// DecodeInto decodes into storage supplied by lend; see jpegls.DecodeInto.
+func DecodeInto(jpegLSData []byte, lend func(int) []byte) ([]byte, int, int, int, int, int, error) {
+	return jpegls.DecodeInto(jpegLSData, lend)
+}
+
 // Decoder is the JPEG-LS decoder used by the near-lossless codec.
 type Decoder = jpegls.Decoder
 

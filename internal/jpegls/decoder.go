@@ -13,6 +13,9 @@ import (
 // scan header, so one decoder handles both lossless (NEAR=0) and
 // near-lossless (NEAR>0) streams.
 type Decoder struct {
+	// lend supplies destination storage so a decode can write into a caller
+	// buffer instead of allocating the frame.
+	lend       func(capacity int) []byte
 	width      int
 	height     int
 	components int
@@ -47,7 +50,16 @@ func (dec *Decoder) computeErrorValue(delta int) int {
 // Decode decodes JPEG-LS compressed data.
 // Returns: pixelData, width, height, components, bitDepth, near, error
 func Decode(jpegLSData []byte) ([]byte, int, int, int, int, int, error) {
+	return DecodeInto(jpegLSData, nil)
+}
+
+// DecodeInto decodes JPEG-LS compressed data into storage supplied by lend. The
+// callback is asked for the decoded frame size; when it returns a slice with
+// enough capacity the decoder writes into it instead of allocating, and the
+// returned pixel data aliases that storage.
+func DecodeInto(jpegLSData []byte, lend func(capacity int) []byte) ([]byte, int, int, int, int, int, error) {
 	decoder := NewDecoder()
+	decoder.lend = lend
 	return decoder.decode(jpegLSData)
 }
 
@@ -288,7 +300,16 @@ func (dec *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 	if dec.bitDepth > 8 {
 		bytesPerSample = 2
 	}
-	out := make([]byte, dec.width*dec.height*dec.components*bytesPerSample)
+	size := dec.width * dec.height * dec.components * bytesPerSample
+	var out []byte
+	if dec.lend != nil {
+		if lent := dec.lend(size); cap(lent) >= size {
+			out = lent[:size]
+		}
+	}
+	if out == nil {
+		out = make([]byte, size)
+	}
 
 	switch {
 	case dec.components == 1:

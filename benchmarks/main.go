@@ -339,6 +339,7 @@ func (j job) measureGo(ctx context.Context, input frame, encode bool, runs int) 
 		warm.data = stripPixelPadding(layoutOf(warm.info), warm.data)
 	}
 	samples := make([]int64, runs)
+	var spare []byte
 	batch := 1
 	for i := range samples {
 		for {
@@ -346,7 +347,7 @@ func (j job) measureGo(ctx context.Context, input frame, encode bool, runs int) 
 			outputs := make([]frame, batch)
 			for k := range outputs {
 				inputs[k] = input.owned()
-				outputs[k] = frame{info: input.info, compressed: encode}
+				outputs[k] = frame{info: input.info, compressed: encode, spare: spare}
 			}
 			start := time.Now()
 			for k := range outputs {
@@ -360,6 +361,8 @@ func (j job) measureGo(ctx context.Context, input frame, encode bool, runs int) 
 					return frame{}, nil, fmt.Errorf("timer did not advance")
 				}
 				samples[i] = elapsed.Nanoseconds() / int64(batch)
+				// Keep the storage grown by the operation for the next batch.
+				spare = outputs[0].spare
 				break
 			}
 			batch *= 2

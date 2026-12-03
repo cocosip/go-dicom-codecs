@@ -124,7 +124,7 @@ func (r *referenceClient) measure(syntax string, input frame, encode bool, runs 
 			info.PhotometricInterpretation = *pixel.YbrFull422
 		}
 	}
-	return frame{info, output, encode}, int64(math.Round(nanoseconds)), nil
+	return frame{info: info, data: output, compressed: encode}, int64(math.Round(nanoseconds)), nil
 }
 
 func digest(data []byte) string {

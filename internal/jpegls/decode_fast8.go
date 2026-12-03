@@ -1,6 +1,7 @@
 package jpegls
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 )
@@ -296,15 +297,13 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 			filled += m
 		}
 	} else {
-		// Four stores per iteration: a scalar run fill is store-bound and the
-		// runs are usually short, so the loop control is a real share of it.
+		// Eight samples per store: the row is bytes, so one 64-bit store fills
+		// eight of them and the fill stops being store-bound.
+		pattern := uint64(byte(ra)) * 0x0101010101010101
 		i := x
 		end := x + runLength
-		for ; i+4 <= end; i += 4 {
-			cur[i] = byte(ra)
-			cur[i+1] = byte(ra)
-			cur[i+2] = byte(ra)
-			cur[i+3] = byte(ra)
+		for ; i+8 <= end; i += 8 {
+			binary.LittleEndian.PutUint64(cur[i:], pattern)
 		}
 		for ; i < end; i++ {
 			cur[i] = byte(ra)

@@ -16,6 +16,12 @@ func Decode(jpegLSData []byte) ([]byte, int, int, int, int, error) {
 	return pixelData, width, height, components, bitDepth, err
 }
 
+// DecodeInto decodes into storage supplied by lend; see jpegls.DecodeInto.
+func DecodeInto(jpegLSData []byte, lend func(int) []byte) ([]byte, int, int, int, int, error) {
+	pixelData, width, height, components, bitDepth, _, err := jpegls.DecodeInto(jpegLSData, lend)
+	return pixelData, width, height, components, bitDepth, err
+}
+
 // Encode encodes pixel data to JPEG-LS lossless format (NEAR=0).
 func Encode(pixelData []byte, width, height, components, bitDepth int) ([]byte, error) {
 	return jpegls.Encode(pixelData, width, height, components, bitDepth)

@@ -119,7 +119,11 @@ func (c *JPEGLSLosslessCodec) Decode(ctx context.Context, oldPixelData codec.Fra
 		}
 
 		// Decode using the JPEG-LS decoder
-		pixelData, width, height, _, _, err := Decode(frameData)
+		var lend func(int) []byte
+		if lender, ok := newPixelData.(interface{ LendFrameBuffer(int) []byte }); ok {
+			lend = lender.LendFrameBuffer
+		}
+		pixelData, width, height, _, _, err := DecodeInto(frameData, lend)
 		if err != nil {
 			return fmt.Errorf("JPEG-LS Lossless decode failed for frame %d: %w", frameIndex, err)
 		}

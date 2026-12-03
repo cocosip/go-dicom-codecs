@@ -27,6 +27,10 @@ type frame struct {
 	info       codec.FrameInfo
 	data       []byte
 	compressed bool
+	// spare is destination storage lent to a decoder, so the timed operation
+	// writes into reused memory the way the native reference does instead of
+	// paying for a fresh frame allocation on every call.
+	spare []byte
 }
 
 // Each codec call owns its input and may reuse the underlying storage.
@@ -60,11 +64,30 @@ func (f *frame) AddFrame(ctx context.Context, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if f.data != nil || len(data) == 0 {
+	if len(data) == 0 {
+		return fmt.Errorf("expected exactly one nonempty output frame")
+	}
+	// A frame decoded into lent storage may be delivered more than once when the
+	// caller reuses that storage.
+	if f.data != nil && !sameStorage(f.data, data) {
 		return fmt.Errorf("expected exactly one nonempty output frame")
 	}
 	f.data = data
 	return nil
+}
+
+// LendFrameBuffer hands destination storage to a decoder that supports it.
+func (f *frame) LendFrameBuffer(capacity int) []byte {
+	if cap(f.spare) < capacity {
+		f.spare = make([]byte, capacity)
+	} else {
+		f.spare = f.spare[:capacity]
+	}
+	return f.spare
+}
+
+func sameStorage(a, b []byte) bool {
+	return len(a) > 0 && len(b) > 0 && &a[0] == &b[0]
 }
 
 type fixture struct {
@@ -105,7 +128,7 @@ func loadFixture(ctx context.Context, directory, name string) (fixture, error) {
 		if len(data) == 0 {
 			return fixture{}, fmt.Errorf("empty frame %d", i)
 		}
-		loaded.frames = append(loaded.frames, frame{info, data, pixels.Encapsulated()})
+		loaded.frames = append(loaded.frames, frame{info: info, data: data, compressed: pixels.Encapsulated()})
 	}
 	if len(loaded.frames) == 0 {
 		return fixture{}, fmt.Errorf("no pixel frames")
