@@ -97,11 +97,11 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 			}
 			contextIdx := (sign ^ qs) - sign
 			ctx := &contexts[contextIdx]
-			a, b, n, c := ctx.A, ctx.B, ctx.N, ctx.C
+			a, b, n, c := int(ctx.A), int(ctx.B), int(ctx.N), int(ctx.C)
 
 			// Golomb parameter k: smallest k with N<<k >= A. Local copies keep
 			// the loop from reloading the context on every iteration.
-			k := ctx.k
+			k := int(ctx.k)
 			for (n<<uint(k)) < a && k < 16 {
 				k++
 			}
@@ -227,8 +227,8 @@ func (enc *Encoder) encodeComponentFast(gw *GolombWriter, pixels []int) error {
 					c++
 				}
 			}
-			ctx.A, ctx.B, ctx.N, ctx.C = a, b, n, c
-			ctx.k = k
+			ctx.A, ctx.B, ctx.N, ctx.C = int32(a), int32(b), int32(n), int32(c)
+			ctx.k = int32(k)
 
 			// Reconstruct the sample for later predictions: the signed error is
 			// mapped back to the sample domain before dequantizing.

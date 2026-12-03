@@ -4,13 +4,16 @@ import "github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
 
 // Context holds the statistical model for a specific context
 type Context struct {
-	A int // Running sum of prediction errors (for bias estimation)
-	N int // Count of samples in this context
-	B int // Bias correction term
-	C int // Error accumulation counter
+	// The fields are 32-bit because the coding loops touch a random context on
+	// every sample and the whole table has to stay inside the first level
+	// cache; every value is bounded well below 2^31 by ISO/IEC 14495-1.
+	A int32 // Running sum of prediction errors (for bias estimation)
+	N int32 // Count of samples in this context
+	B int32 // Bias correction term
+	C int32 // Error accumulation counter
 	// k caches the Golomb parameter so the coding loops can adjust it in
 	// place instead of searching from zero on every sample.
-	k int
+	k int32
 }
 
 // NewContext creates a new context with initial values.
@@ -21,7 +24,7 @@ func NewContext(rangeVal int) *Context {
 	aInit := max(2, (rangeVal+32)/64)
 
 	return &Context{
-		A: aInit,
+		A: int32(aInit),
 		N: 1, // Start with 1 to avoid division by zero
 		B: 0,
 		C: 0,
@@ -31,8 +34,9 @@ func NewContext(rangeVal int) *Context {
 // ComputeGolombParameter computes the Golomb-Rice coding parameter k.
 // This matches the CharLS implementation (ISO 14495-1, code segment A.10)
 func (ctx *Context) ComputeGolombParameter() int {
+	n, a := int(ctx.N), int(ctx.A)
 	k := 0
-	for (ctx.N<<uint(k)) < ctx.A && k < 16 {
+	for (n<<uint(k)) < a && k < 16 {
 		k++
 	}
 	return k
@@ -41,58 +45,60 @@ func (ctx *Context) ComputeGolombParameter() int {
 // UpdateContext updates context statistics after encoding/decoding a sample.
 // This implements ISO 14495-1, Code segment A.12 — Variables update.
 func (ctx *Context) UpdateContext(errValue, nearLossless, resetThreshold int) {
+	a, b, n, c := int(ctx.A), int(ctx.B), int(ctx.N), int(ctx.C)
 	const maxC = 127
 	const minC = -128
 	const overflowLimit = 65536 * 256 // CharLS overflow protection
 
-	ctx.A += runmode.Abs(errValue)
-	ctx.B += errValue * (2*nearLossless + 1)
+	a += runmode.Abs(errValue)
+	b += errValue * (2*nearLossless + 1)
 
 	// CharLS overflow protection: check if context values exceed limits
 	// This indicates corrupted or invalid encoded data
-	if ctx.A >= overflowLimit || runmode.Abs(ctx.B) >= overflowLimit {
+	if a >= overflowLimit || runmode.Abs(b) >= overflowLimit {
 		// In Go we can't throw errors from this function, but this should never
 		// happen with valid JPEG-LS data. Just clamp to prevent overflow.
-		if ctx.A >= overflowLimit {
-			ctx.A = overflowLimit - 1
+		if a >= overflowLimit {
+			a = overflowLimit - 1
 		}
-		if ctx.B >= overflowLimit {
-			ctx.B = overflowLimit - 1
-		} else if ctx.B <= -overflowLimit {
-			ctx.B = -overflowLimit + 1
+		if b >= overflowLimit {
+			b = overflowLimit - 1
+		} else if b <= -overflowLimit {
+			b = -overflowLimit + 1
 		}
 	}
 
-	if ctx.N == resetThreshold {
-		ctx.A >>= 1
-		ctx.B >>= 1
-		ctx.N >>= 1
+	if n == resetThreshold {
+		a >>= 1
+		b >>= 1
+		n >>= 1
 	}
 
-	ctx.N++
+	n++
 
-	if ctx.B+ctx.N <= 0 {
-		ctx.B += ctx.N
-		if ctx.B <= -ctx.N {
-			ctx.B = -ctx.N + 1
+	if b+n <= 0 {
+		b += n
+		if b <= -n {
+			b = -n + 1
 		}
-		if ctx.C > minC {
-			ctx.C--
+		if c > minC {
+			c--
 		}
-	} else if ctx.B > 0 {
-		ctx.B -= ctx.N
-		if ctx.B > 0 {
-			ctx.B = 0
+	} else if b > 0 {
+		b -= n
+		if b > 0 {
+			b = 0
 		}
-		if ctx.C < maxC {
-			ctx.C++
+		if c < maxC {
+			c++
 		}
 	}
+	ctx.A, ctx.B, ctx.C, ctx.N = int32(a), int32(b), int32(c), int32(n)
 }
 
 // GetPredictionCorrection returns the C value used to correct predictions.
 func (ctx *Context) GetPredictionCorrection() int {
-	return ctx.C
+	return int(ctx.C)
 }
 
 // GetErrorCorrection returns the error correction value for the given Golomb parameter k.
@@ -106,7 +112,7 @@ func (ctx *Context) GetErrorCorrection(k int, nearLossless int) int {
 	}
 
 	// Return sign of (2*B + N - 1)
-	val := 2*ctx.B + ctx.N - 1
+	val := 2*int(ctx.B) + int(ctx.N) - 1
 	if val < 0 {
 		return -1
 	}
@@ -136,7 +142,7 @@ func NewContextTable(maxVal, near, reset int) *ContextTable {
 	aInit := max(2, (rangeVal+32)/64)
 	contexts := make([]Context, numContexts)
 	for i := range contexts {
-		contexts[i] = Context{A: aInit, N: 1}
+		contexts[i] = Context{A: int32(aInit), N: 1}
 	}
 
 	if reset == 0 {

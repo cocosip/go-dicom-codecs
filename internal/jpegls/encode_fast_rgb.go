@@ -102,9 +102,9 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 				}
 				contextIdx := (sign ^ ctxQS) - sign
 				ctx := &contexts[contextIdx]
-				a, b, n, ctxC := ctx.A, ctx.B, ctx.N, ctx.C
+				a, b, n, ctxC := int(ctx.A), int(ctx.B), int(ctx.N), int(ctx.C)
 
-				k := ctx.k
+				k := int(ctx.k)
 				for (n<<uint(k)) < a && k < 16 {
 					k++
 				}
@@ -230,8 +230,8 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 						ctxC++
 					}
 				}
-				ctx.A, ctx.B, ctx.N, ctx.C = a, b, n, ctxC
-				ctx.k = k
+				ctx.A, ctx.B, ctx.N, ctx.C = int32(a), int32(b), int32(n), int32(ctxC)
+				ctx.k = int32(k)
 
 				if near == 0 {
 					// Lossless reconstruction equals the source sample.

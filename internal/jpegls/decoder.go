@@ -374,7 +374,7 @@ func (dec *Decoder) decodeRegularSample(gr *GolombReader, pixels []int, x, y, co
 	// context ID: GetContext re-applies the sign symmetry internally.
 	ctx := dec.contextTable.GetContext(q1, q2, q3)
 	k := ctx.ComputeGolombParameter()
-	predictedValue := dec.traits.CorrectPrediction(Predict(ra, rb, rc) + ApplySign(ctx.C, sign))
+	predictedValue := dec.traits.CorrectPrediction(Predict(ra, rb, rc) + ApplySign(int(ctx.C), sign))
 	mappedError, err := gr.DecodeValue(k, dec.traits.Limit, dec.traits.Qbpp)
 	if err != nil {
 		return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
@@ -512,7 +512,7 @@ func (dec *Decoder) decodeLine(gr *GolombReader, pixels []int, y, comp int, prev
 			k := ctx.ComputeGolombParameter()
 
 			// Apply prediction correction (CharLS: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
-			correctionC := ApplySign(ctx.C, sign)
+			correctionC := ApplySign(int(ctx.C), sign)
 			predictedValue := dec.traits.CorrectPrediction(predicted + correctionC)
 
 			// In REGULAR MODE, use limit directly (J[RunIndex] is only for RUN MODE)

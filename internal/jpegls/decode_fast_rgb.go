@@ -145,11 +145,11 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 				sign := ctxQS >> 63
 				contextIdx := (sign ^ ctxQS) - sign
 				ctx := &contexts[contextIdx]
-				a, b, n, bias := ctx.A, ctx.B, ctx.N, ctx.C
+				a, b, n, bias := int(ctx.A), int(ctx.B), int(ctx.N), int(ctx.C)
 
 				// Smallest k with n<<k >= a; the cached value only moves a step
 				// at a time, so adjusting it beats recomputing the ratio.
-				k := ctx.k
+				k := int(ctx.k)
 				for (n<<uint(k)) < a && k < 16 {
 					k++
 				}
@@ -229,8 +229,8 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 						bias++
 					}
 				}
-				ctx.A, ctx.B, ctx.N, ctx.C = a, b, n, bias
-				ctx.k = k
+				ctx.A, ctx.B, ctx.N, ctx.C = int32(a), int32(b), int32(n), int32(bias)
+				ctx.k = int32(k)
 
 				signedError := (sign ^ errorValue) - sign
 				reconstructed := predictedValue + signedError*nearScale

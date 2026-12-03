@@ -290,7 +290,7 @@ func (enc *Encoder) encodeRegularSample(gw *GolombWriter, pixels []int, x, y, co
 	ctx := &enc.contextTable.contexts[contextIdx]
 	k := ctx.ComputeGolombParameter()
 	predicted := Predict(ra, rb, rc)
-	predictedValue := enc.traits.CorrectPrediction(predicted + ApplySign(ctx.C, sign))
+	predictedValue := enc.traits.CorrectPrediction(predicted + ApplySign(int(ctx.C), sign))
 	idx := (y*enc.width+x)*enc.components + comp
 	errorValue := enc.traits.ComputeErrorValue(ApplySign(pixels[idx]-predictedValue, sign))
 	mappedError := MapErrorValue(ctx.GetErrorCorrection(k|enc.near, enc.near) ^ errorValue)
@@ -502,7 +502,7 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 				k := ctx.ComputeGolombParameter()
 
 				// Apply prediction correction (CharLS: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
-				correctionC := ApplySign(ctx.C, sign)
+				correctionC := ApplySign(int(ctx.C), sign)
 				predictedValue := enc.traits.CorrectPrediction(predicted + correctionC)
 
 				// Compute error value (CharLS: traits_.compute_error_value(apply_sign(x - predicted_value, sign)))
