@@ -38,6 +38,10 @@ var frozenDecode = []frozenRecord{
 	{"ref-jpeg70", profileJPEGSV1, false, "e7855e7dc4921c57f115bd38c8e887218089cd728f078d8652044239a6a99eb0"},
 	{"ref-jls80", profileJPEGLSLossless, false, "a86b7f82e5f60a65e5ba234c5cb7265bc8d5047186b00e22672e43c3c687acab"},
 	{"ref-jls81", profileJPEGLSNear, false, "949a39791c539b1b8430679aef2f27568264dd29b5c749d935ca17e8aa848c03"},
+	// The colour fixture decoded from our own encoder's output, which is the
+	// sample-interleaved form the reference encoder emits for colour data.
+	{fixtureRGB8Odd, profileJPEGLSLossless, false, "fc8130c168e9b3f389c19c0e6d91e17f30bb0f42faf5131b3c2960783dd75b36"},
+	{fixtureRGB8Odd, profileJPEGLSNear, false, "b9a07919a8cd1f1fe82f21ce4c6690422d7fa8c3b8b717951eae3cc5a3f1739d"},
 	// These two are uncompressed inputs the jpegls profiles also decode, as a
 	// passthrough check that runs alongside the reference streams.
 	{fixtureMono12Detail, profileJPEGLSLossless, false, "49e5574921be896e1c08aba1f38d2dea3084f9ba45536c0248730ba1356690a8"},
