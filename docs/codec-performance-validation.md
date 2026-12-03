@@ -151,7 +151,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 | HTJ2K | OpenJPH | 7.25 | 60.0 | 2.00 enc / 3.00 dec |
 
 The 2026-12-03 go-dicom v1.1.0 run is the current baseline. Worst measured
-ratio per family and direction across five pinned runs: JPEG 1.05/1.10,
+ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
 JPEG-LS
 1.23/1.64, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The JPEG figure reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
@@ -169,13 +169,16 @@ below a millisecond; its ceiling is regression-only, and the 37-52 range
 stays an open defect.
 
 Parity status: JPEG meets the `1.15` parity target on every row of the pinned
-matrix. The worst row is 4:4:4 baseline decode at `1.10`, and its quartiles span
-1.10 to 1.11, so the margin is real rather than a lucky batch; 4:2:2 decode is
-`0.95`, lossless p14 decode `0.99`, twelve-bit Extended decode `0.85`, SV1
-decode `0.42`, and the encode rows run `0.94` to `1.05`. The 4:4:4 row profiles
-at 36% IDCT, 26% Huffman, and 16% colour conversion, and most of the remaining
-gain is in the IDCT kernel, which still carries 32-bit multiplies where the
-reference's SSE2 kernel works in 16-bit lanes. JPEG-LS holds `1.10` encode and
+matrix with room to spare. The worst row is twelve-bit Extended encode at
+`1.02`; 4:4:4 baseline decode is `0.84` and 4:2:2 decode `0.76`, both with
+quartile spreads of one point, 4:4:4 having fallen from `1.10` when the decoder
+stopped running the inverse transform on flat blocks (88% of the blocks in that
+fixture carry only their DC coefficient). Lossless p14 decode is `0.95`,
+twelve-bit Extended decode `0.79`, SV1 decode `0.45`, and the remaining encode
+rows run `0.21` to `0.98`. The 4:4:4 row still profiles at roughly a third
+IDCT, a quarter Huffman, and a sixth colour conversion, and what is left of the
+transform cost is the 32-bit multiply lanes where the reference's SSE2 kernel
+works in 16-bit lanes. JPEG-LS holds `1.10` encode and
 `1.39` decode over five pinned runs. The acceptance threshold for this family
 is `1.20`: six of the twelve rows meet it at 0.95-1.20, and the
 line-interleaved colour decode rows (1.31-1.39), the sample-interleaved colour
@@ -189,7 +192,9 @@ seven such shifts per sample. Masking the count with `63` leaves the value
 unchanged and drops the guard. The AVX2 IDCT lost the twenty-eight register
 moves that shuttled its two passes through Y0-Y7 so the transposes could use
 Y8-Y15 as scratch; eighteen of them were dead, and the kernel is bit-exact
-against the pure-Go IDCT. The twelve-bit Extended encoder also gained a
+against the pure-Go IDCT after the change. The decoder also stopped running that
+kernel on the blocks whose scan carried no AC coefficient, which is most of a
+quality-90 frame. The twelve-bit Extended encoder also gained a
 correctness fix: the IJG luminance tables stop at AC category ten and DC
 category eleven, twelve-bit coefficients exceed both, and the missing code was
 written as a zero-length code, which desynchronised the stream for this decoder
