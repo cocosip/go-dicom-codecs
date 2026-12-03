@@ -279,14 +279,16 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		ctx := &contexts[contextIdx]
 		a, b, n, c := int(ctx.A), int(ctx.B), int(ctx.N), int(ctx.C)
 
-		// Smallest k with n<<k >= a; the cached value only moves a step at a
-		// time, so adjusting it beats recomputing the ratio.
-		k := int(ctx.k)
-		for (n<<uint(k)) < a && k < 16 {
+		// Smallest k with n<<k >= a: the bit lengths bound the ratio to within
+		// one step, so this needs no loop and no cached parameter.
+		k := bits.Len32(uint32(a)) - bits.Len32(uint32(n))
+		if k < 0 {
+			k = 0
+		} else if (n << uint(k)) < a {
 			k++
 		}
-		for k > 0 && (n<<uint(k-1)) >= a {
-			k--
+		if k > 16 {
+			k = 16
 		}
 
 		correction := (sign ^ c) - sign
@@ -362,7 +364,6 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 			}
 		}
 		ctx.A, ctx.B, ctx.N, ctx.C = int32(a), int32(b), int32(n), int32(c)
-		ctx.k = int32(k)
 
 		signedError := (sign ^ errorValue) - sign
 		reconstructed := predictedValue + signedError*nearScale
