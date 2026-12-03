@@ -132,14 +132,15 @@ recording a result. HTJ2K lossy rows are diagnostic, not a gate.
 
 The 2026-12-03 go-dicom v1.1.0 run is the current baseline. Worst measured
 ratio per family and direction across two runs: JPEG 0.97/1.11, JPEG-LS
-1.25/1.63, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The JPEG figure reflects
+1.23/1.64, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The JPEG figure reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
 loops, pooled sample buffers, bulk scan extraction, batched bit output, a
 contiguous context table, a bit writer that stays inline, a run-mode encoder
 that no longer refetches all four neighbours per component per run pixel, a
 nine-range gradient table fill, a reciprocal multiply in place of the
-near-lossless divide, a branchless error unmap, and a four-wide run fill.
+near-lossless divide, a branchless error unmap, a four-wide run fill, and a fast
+sample-interleaved (ILV 2) decode path that is 2.17x faster than the generic one.
 JPEG 2000 and HTJ2K are unchanged from the previous report. The interim ceilings keep at least 10% headroom over those values.
 RLE has no native comparator, so it carries only the correctness and change
 gates. The HTJ2K decode ratio is noise-dominated because the native call is
@@ -148,10 +149,10 @@ stays an open defect.
 
 Parity status: JPEG meets `1.15` in both directions, with the worst cases
 4:4:4 decode near 1.11 and the remaining rows below 1.00. JPEG-LS now holds
-`1.25` encode and `1.63` decode; every encode row except colour lossless
-(1.25) is at or near parity (0.98-1.13), mono decode is down to 1.07-1.23, and
-the colour decode rows are what remains; the host shows roughly 5-8% run-to-run
-spread on those rows;
+`1.23` encode and `1.64` decode; every encode row except colour lossless
+(1.13-1.23) is at or near parity (0.82-1.13), mono decode is down to 1.05-1.30,
+and the line-interleaved colour decode rows (1.53-1.64) are what remains; the
+host shows roughly 10% run-to-run spread on those rows;
 JPEG 2000 needs SIMD kernels to close its 3-4x scalar gap. Lower an interim
 ceiling after its family meets the parity target in three consecutive
 reports.
