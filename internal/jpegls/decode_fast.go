@@ -388,24 +388,115 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 
 // decodeRunFast decodes a run of equal samples into cur and the sample that
 // interrupts it; rb comes from the previous row.
+//
+//nolint:gocyclo // the run path is inlined on purpose: call overhead dominates.
 func (dec *Decoder) decodeRunFast(gr *GolombReader, cur, prev []int, x, ra int) (int, error) {
 	remaining := dec.width - x
-	runLength, err := dec.runModeScanner.DecodeRunLength(gr, remaining)
-	if err != nil {
-		return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
+	scanner := dec.runModeScanner
+	traits := dec.traits
+
+	// Run length (JPEG-LS A.7.1.2): a unary code where each one bit adds one
+	// step of J[RunIndex] to the run length.
+	runLength := 0
+	for {
+		if gr.validBits == 0 {
+			if err := gr.fillReadCache(); err != nil {
+				return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
+			}
+		}
+		bit := int(gr.readCache >> 63)
+		gr.readCache <<= 1
+		gr.validBits--
+		gr.bitsRead++
+		if bit == 0 {
+			break
+		}
+		step := 1 << uint(J[scanner.RunIndex])
+		count := min(step, remaining-runLength)
+		runLength += count
+		if count == step {
+			scanner.incRunIndex()
+		}
+		if runLength >= remaining {
+			// The run covers the rest of the line.
+			for i := x; i < x+runLength; i++ {
+				cur[i] = ra
+			}
+			return runLength, nil
+		}
 	}
-	for i := x; i < x+runLength; i++ {
-		cur[i] = ra
+	if j := J[scanner.RunIndex]; j > 0 {
+		val, err := gr.ReadBits(j)
+		if err != nil {
+			return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
+		}
+		runLength += int(val)
 	}
-	if runLength >= remaining {
-		return runLength, nil
+
+	// Fill the run by doubling, so the bulk of it is a few vectorised copies.
+	if runLength >= 8 {
+		cur[x] = ra
+		for filled := 1; filled < runLength; {
+			m := min(filled, runLength-filled)
+			copy(cur[x+filled:x+filled+m], cur[x:x+m])
+			filled += m
+		}
+	} else {
+		for i := x; i < x+runLength; i++ {
+			cur[i] = ra
+		}
 	}
+
+	// Run interruption sample (JPEG-LS A.7.2): context 1 when the neighbours
+	// agree within NEAR, context 0 otherwise.
 	interrupt := x + runLength
-	reconstructed, err := dec.decodeRunInterruptionPixel(gr, ra, prev[interrupt])
+	rb := prev[interrupt]
+	prediction := ra
+	useContext0 := false
+	if absInt(ra-rb) > traits.Near {
+		useContext0 = true
+		prediction = rb
+	}
+	var ctx *RunModeContext
+	if useContext0 {
+		ctx = scanner.RunModeContexts[0]
+	} else {
+		ctx = scanner.RunModeContexts[1]
+	}
+	k := ctx.GetGolombCode()
+	limitMinusJ := traits.Limit - J[scanner.RunIndex] - 1
+	mapped, err := gr.decodeValueFast(k, limitMinusJ, traits.Qbpp)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("run interruption (bits=%d): %w", gr.bitsRead, err)
+	}
+	errValue := ctx.ComputeErrorValue(mapped+ctx.runInterruptionType, k)
+	ctx.UpdateVariables(errValue, mapped, traits.Reset)
+	if useContext0 {
+		errValue = dec.computeErrorValue(errValue * signInt(rb-ra))
+	} else {
+		errValue = dec.computeErrorValue(errValue)
+	}
+
+	// Dequantise the error and clamp the reconstructed sample.
+	nearScale := 2*traits.Near + 1
+	reconstructed := prediction + errValue*nearScale
+	if traits.Near == 0 && (traits.MaxVal+1)&traits.MaxVal == 0 {
+		reconstructed &= traits.MaxVal
+	} else {
+		if reconstructed < -traits.Near {
+			reconstructed += traits.Range * nearScale
+		} else if reconstructed > traits.MaxVal+traits.Near {
+			reconstructed -= traits.Range * nearScale
+		}
+		reconstructed = max(0, min(traits.MaxVal, reconstructed))
 	}
 	cur[interrupt] = reconstructed
-	dec.runModeScanner.DecRunIndex()
+	scanner.DecRunIndex()
 	return runLength + 1, nil
+}
+
+// absInt returns the absolute value of n.
+func absInt(n int) int {
+	sign := n >> 63
+	return (n ^ sign) - sign
 }
