@@ -4,10 +4,28 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
 	"github.com/cocosip/go-dicom-codecs/internal/jpegseg"
 )
+
+// pixelIntPool reuses the per-frame integer sample buffer across encodes.
+var pixelIntPool sync.Pool // stores *[]int
+
+func acquirePixelInts(n int) []int {
+	if pooled, ok := pixelIntPool.Get().(*[]int); ok && cap(*pooled) >= n {
+		return (*pooled)[:n]
+	}
+	return make([]int, n)
+}
+
+func releasePixelInts(pixels []int) {
+	if pixels != nil {
+		full := pixels[:cap(pixels)]
+		pixelIntPool.Put(&full)
+	}
+}
 
 // Encoder represents a JPEG-LS encoder. Near=0 is lossless; Near>0 is
 // near-lossless, with Near as the maximum permitted per-sample error.
@@ -195,28 +213,22 @@ func (enc *Encoder) writeSOS(writer *jpegseg.Writer) error {
 func (enc *Encoder) encodeScan(writer *jpegseg.Writer, pixelData []byte) error {
 	// Create Golomb writer for entropy coding
 	var scanBuf bytes.Buffer
+	scanBuf.Grow(len(pixelData)/2 + 1024)
 	gw := NewGolombWriter(&scanBuf)
 
-	// Convert pixel data to integers
+	// Convert pixel data to integers. The encoder overwrites each sample with
+	// its reconstructed value, so the buffer is private and then reused.
 	pixels := enc.pixelsToIntegers(pixelData)
-
-	// The encoder overwrites each sample with its reconstructed value so that
-	// later predictions see decoded values, as the decoder will. For near-lossless
-	// that reconstructed value differs from the source, so work on a copy and
-	// leave the caller's conversion untouched.
-	encodingPixels := make([]int, len(pixels))
-	copy(encodingPixels, pixels)
+	defer releasePixelInts(pixels)
 
 	if enc.components > 1 {
-		if err := enc.encodeSampleInterleaved(gw, encodingPixels); err != nil {
+		if err := enc.encodeSampleInterleavedFast(gw, pixels); err != nil {
 			return err
 		}
 	} else {
 		// Grayscale has one component and is encoded as a single scan.
-		for comp := 0; comp < enc.components; comp++ {
-			if err := enc.encodeComponent(gw, encodingPixels, comp); err != nil {
-				return err
-			}
+		if err := enc.encodeComponentFast(gw, pixels); err != nil {
+			return err
 		}
 	}
 
@@ -642,7 +654,7 @@ func (enc *Encoder) getNeighbors(pixels []int, x, y, comp int) (int, int, int, i
 func (enc *Encoder) pixelsToIntegers(pixelData []byte) []int {
 	if enc.bitDepth <= 8 {
 		// 8-bit or less: one byte per sample
-		pixels := make([]int, len(pixelData))
+		pixels := acquirePixelInts(len(pixelData))
 		for i, b := range pixelData {
 			pixels[i] = int(b)
 		}
@@ -652,7 +664,7 @@ func (enc *Encoder) pixelsToIntegers(pixelData []byte) []int {
 	// 9-16 bit: two bytes per sample (little-endian)
 	// Read as int16 to properly handle signed data, then convert to unsigned range
 	numPixels := len(pixelData) / 2
-	pixels := make([]int, numPixels)
+	pixels := acquirePixelInts(numPixels)
 	for i := 0; i < numPixels; i++ {
 		idx := i * 2
 		// Read as little-endian uint16 first

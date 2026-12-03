@@ -158,10 +158,16 @@ func (r *RunModeScanner) EncodeRunLength(gw *GolombWriter, runLength int, endOfL
 func (r *RunModeScanner) DecodeRunLength(gr *GolombReader, remainingInLine int) (int, error) {
 	runLength := 0
 	for {
-		bit, err := gr.ReadBit()
-		if err != nil {
-			return runLength, err
+		// Read the bit straight from the cache.
+		if gr.validBits == 0 {
+			if err := gr.fillReadCache(); err != nil {
+				return runLength, err
+			}
 		}
+		bit := int(gr.readCache >> 63)
+		gr.readCache <<= 1
+		gr.validBits--
+		gr.bitsRead++
 		if bit == 1 {
 			count := min(1<<uint(J[r.RunIndex]), remainingInLine-runLength)
 			runLength += count
@@ -210,7 +216,7 @@ func (r *RunModeScanner) DecodeRunInterruption(gr *GolombReader, ctx *RunModeCon
 	k := ctx.GetGolombCode()
 	// CharLS scan.h:672 uses limit - J[run_index_] - 1 directly without bounds checking
 	limitMinusJ := r.traits.Limit - J[r.RunIndex] - 1
-	mapped, err := gr.DecodeValue(k, limitMinusJ, r.traits.Qbpp)
+	mapped, err := gr.decodeValueFast(k, limitMinusJ, r.traits.Qbpp)
 	if err != nil {
 		return 0, err
 	}

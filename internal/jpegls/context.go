@@ -8,6 +8,9 @@ type Context struct {
 	N int // Count of samples in this context
 	B int // Bias correction term
 	C int // Error accumulation counter
+	// k caches the Golomb parameter so the coding loops can adjust it in
+	// place instead of searching from zero on every sample.
+	k int
 }
 
 // NewContext creates a new context with initial values.

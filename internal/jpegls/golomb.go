@@ -8,6 +8,7 @@ import (
 // GolombWriter writes Golomb-Rice encoded data with JPEG-LS byte stuffing
 type GolombWriter struct {
 	w            io.Writer
+	buf          []byte // staging buffer for completed bytes
 	bitBuffer    uint32 // bit buffer (32 bits)
 	freeBitCount int    // number of free bits in buffer (32 initially)
 	isFFWritten  bool   // true if last byte written was 0xFF
@@ -18,6 +19,7 @@ type GolombWriter struct {
 func NewGolombWriter(w io.Writer) *GolombWriter {
 	return &GolombWriter{
 		w:            w,
+		buf:          make([]byte, 0, 8192),
 		freeBitCount: 32, // Start with 32 free bits
 	}
 }
@@ -101,12 +103,27 @@ func (gw *GolombWriter) flush() error {
 			gw.freeBitCount += 8
 		}
 
-		if _, err := gw.w.Write([]byte{b}); err != nil {
-			return err
-		}
+		gw.buf = append(gw.buf, b)
 		gw.isFFWritten = (b == 0xFF)
 		gw.bytesWritten++
 	}
+	if len(gw.buf) >= 4096 {
+		if err := gw.writeBuf(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeBuf hands the staged bytes to the destination in one call.
+func (gw *GolombWriter) writeBuf() error {
+	if len(gw.buf) == 0 {
+		return nil
+	}
+	if _, err := gw.w.Write(gw.buf); err != nil {
+		return err
+	}
+	gw.buf = gw.buf[:0]
 	return nil
 }
 
@@ -132,6 +149,9 @@ func (gw *GolombWriter) Flush() error {
 		return err
 	}
 
+	if err := gw.writeBuf(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -265,16 +285,18 @@ func NewGolombReader(r io.Reader) *GolombReader {
 		}
 	}
 
+	return newGolombReaderBytes(data)
+}
+
+// newGolombReaderBytes creates a reader over an already-owned scan buffer.
+func newGolombReaderBytes(data []byte) *GolombReader {
 	gr := &GolombReader{
 		data:        data,
 		position:    0,
 		endPosition: len(data),
 		validBits:   0,
 	}
-
-	// Initialize positionFF to first 0xFF or end
 	gr.findJPEGMarkerStartByte()
-
 	return gr
 }
 
@@ -292,7 +314,7 @@ func (gr *GolombReader) DecodeValue(k, limit, quantizedBitsPerPixel int) (int, e
 			break
 		}
 		highBits++
-		if highBits > 1000 {  // Safety check
+		if highBits > 1000 { // Safety check
 			return 0, fmt.Errorf("highBits exceeded safety limit")
 		}
 	}

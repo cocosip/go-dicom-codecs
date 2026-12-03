@@ -250,59 +250,53 @@ func (dec *Decoder) applyCodingParameters() {
 
 // decodeScan decodes the scan data
 func (dec *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
-	// Read all remaining data until EOI
-	var scanData bytes.Buffer
-	for {
-		b, err := reader.ReadByte()
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return nil, err
+	// Extract the scan segment in bulk: copy plain runs and keep stuffed 0xFF
+	// pairs, dropping markers. The decoder consumes everything that remains, so
+	// the whole tail can be scanned at once.
+	rest := reader.Remaining()
+	scanData := make([]byte, 0, len(rest))
+	for i := 0; i < len(rest); {
+		j := bytes.IndexByte(rest[i:], 0xFF)
+		if j < 0 {
+			scanData = append(scanData, rest[i:]...)
+			break
 		}
-
-		if b == 0xFF {
-			b2, err := reader.ReadByte()
-			if err != nil {
-				if err == io.EOF {
-					scanData.WriteByte(b)
-					break
-				}
-				return nil, err
-			}
-
-			// JPEG-LS byte stuffing: after 0xFF, next byte has high bit = 0 (stuffed bit)
-			// If b2 < 0x80: scan data (write both bytes as-is, GolombReader handles bit stuffing)
-			// If b2 >= 0x80: marker
-			if b2 < 0x80 {
-				// Scan data with stuffed bit
-				scanData.WriteByte(b)
-				scanData.WriteByte(b2)
-				continue
-			}
-			if b2 == 0xD9 {
-				break
-			}
-			// restart markers: ignore marker, continue decoding data after it
+		j += i
+		scanData = append(scanData, rest[i:j]...)
+		if j+1 >= len(rest) {
+			scanData = append(scanData, 0xFF)
+			break
+		}
+		next := rest[j+1]
+		if next == 0xD9 {
+			// EOI ends the scan.
+			break
+		}
+		if next >= 0x80 {
+			// Restart or other marker: skip it and keep decoding.
+			i = j + 2
 			continue
 		}
-		scanData.WriteByte(b)
+		scanData = append(scanData, 0xFF, next)
+		i = j + 2
 	}
 
 	// Create Golomb reader
-	gr := NewGolombReader(bytes.NewReader(scanData.Bytes()))
+	gr := newGolombReaderBytes(scanData)
 
-	// Allocate pixel array
+	// Allocate pixel array; every sample is written by the scan decode, so the
+	// buffer is reusable without clearing.
 	totalPixels := dec.width * dec.height * dec.components
-	pixels := make([]int, totalPixels)
+	pixels := acquirePixelInts(totalPixels)
+	defer releasePixelInts(pixels)
 
 	switch {
 	case dec.components == 1:
-		if err := dec.decodeComponent(gr, pixels, 0); err != nil {
+		if err := dec.decodeComponentFast(gr, pixels); err != nil {
 			return nil, err
 		}
 	case dec.interleave == 1:
-		if err := dec.decodeLineInterleaved(gr, pixels); err != nil {
+		if err := dec.decodeLineInterleavedFast(gr, pixels); err != nil {
 			return nil, err
 		}
 	default:
@@ -437,22 +431,6 @@ func (dec *Decoder) decodeComponent(gr *GolombReader, pixels []int, comp int) er
 	for y := 0; y < dec.height; y++ {
 		if err := dec.decodeLine(gr, pixels, y, comp, &prevFirstPrev, &prevNeg1); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// decodeLineInterleaved decodes an ILV 1 scan: one component line at a time.
-func (dec *Decoder) decodeLineInterleaved(gr *GolombReader, pixels []int) error {
-	var prevFirstPrev, prevNeg1 [3]int
-	var runIndex [3]int
-	for y := 0; y < dec.height; y++ {
-		for comp := 0; comp < dec.components; comp++ {
-			dec.runModeScanner.RunIndex = runIndex[comp]
-			if err := dec.decodeLine(gr, pixels, y, comp, &prevFirstPrev[comp], &prevNeg1[comp]); err != nil {
-				return err
-			}
-			runIndex[comp] = dec.runModeScanner.RunIndex
 		}
 	}
 	return nil
