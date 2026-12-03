@@ -113,6 +113,32 @@ HTJ2K lossy uses distinct encoder quality settings, so its size, error,
 and timing are diagnostic. The former 99-case RLE baseline is available
 through this document's Git history.
 
+### Interoperability status
+
+The full 47-row matrix on the current tree reports no failing case. Every
+lossless row decodes to identical samples in both directions (`max=0
+mse=0.000`): RLE round-trips, JPEG lossless p14, JPEG SV1, JPEG-LS lossless,
+JPEG 2000 lossless, and HTJ2K lossless and RPCL. The twelve-bit Extended
+encoder and the JPEG lossless, JPEG SV1, and JPEG-LS encoders reproduce the
+reference bytes exactly on their mono fixtures (`encoded_bytes_equal=true`).
+
+Five rows report different bytes without a decode failure, and both decoders
+agree on both streams in every one of them: JPEG Baseline (quantizer rounding),
+JPEG lossless `rgb8-odd` (104277 against 104293 bytes), JPEG-LS lossless
+`rgb8-odd` (76981 against 76553), JPEG-LS near-lossless `rgb8-odd` (35572
+against 34353), and the JPEG 2000 and HTJ2K rows, where the two encoders make
+different rate decisions. JPEG 2000 lossy compresses much less than the
+reference (46465 against 6100 bytes for `mono12-detail`) because the quality
+parameter maps differently; that is a coding choice to revisit, not an interop
+defect.
+
+Two decode rows carry a bounded difference between the decoders rather than an
+error. `ref-jpeg444` differs by `max=3 mse=0.078`, which is inverse-transform
+rounding. `ref-jpeg422` differs by `max=76 mse=6.760` because the reference
+upsamples chroma with a fancy filter while this decoder replicates each chroma
+sample across its two luma samples; the stream is read identically, so the
+matrix records the reconstruction gap without gating on it.
+
 ## Performance acceptance baseline
 
 Correctness checks gate a case first. Timings then pass or fail at two levels.
