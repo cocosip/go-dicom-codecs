@@ -222,6 +222,10 @@ func writePixelsToBytes(out []byte, pixels []int, maxVal, bytesPerSample int) {
 //nolint:gocyclo // the per-sample body is inlined on purpose: call overhead dominates.
 func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y, comp int, grad []int8) error {
 	width := dec.width
+	// Re-slicing to the row length lets the bounds prover keep the neighbour
+	// loads and the store check-free.
+	cur = cur[:width]
+	prev = prev[:width]
 	near := dec.near
 	nearScale := 2*near + 1
 	maxVal, reset := dec.traits.MaxVal, dec.traits.Reset
