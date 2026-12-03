@@ -9,26 +9,28 @@ type MQEncoder struct {
 	bp     int
 
 	// State variables
-	a   uint32 // Probability interval
-	c   uint32 // Code register
-	ct  int    // Bit counter
+	a  uint32 // Probability interval
+	c  uint32 // Code register
+	ct int    // Bit counter
 
 	// Contexts
 	contexts []uint8 // Context states (one per context)
 }
 
-const bypassCtInit = 0xDEADBEEF
+// bypassCtInit marks the raw (bypass) bit counter as uninitialised. The value
+// is the signed form of 0xDEADBEEF so it also fits a 32-bit int.
+const bypassCtInit = -0x21524111
 
 // NewMQEncoder creates a new MQ encoder
 func NewMQEncoder(numContexts int) *MQEncoder {
 	mqe := &MQEncoder{
-		buffer:    make([]byte, 1, 1024),
-		start:     1,
-		bp:        0,
-		a:         0x8000,
-		c:         0,
-		ct:        12,
-		contexts:  make([]uint8, numContexts),
+		buffer:   make([]byte, 1, 1024),
+		start:    1,
+		bp:       0,
+		a:        0x8000,
+		c:        0,
+		ct:       12,
+		contexts: make([]uint8, numContexts),
 	}
 
 	// Initialize all contexts to state 0
