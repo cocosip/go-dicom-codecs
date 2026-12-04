@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
 // TileLayout represents the tile grid layout
@@ -126,10 +127,20 @@ func NewTileAssembler(siz *codestream.SIZSegment) *TileAssembler {
 	numPixels := layout.imageWidth * layout.imageHeight
 	ta.imageData = make([][]int32, ta.components)
 	for i := range ta.imageData {
-		ta.imageData[i] = make([]int32, numPixels)
+		ta.imageData[i] = planepool.Acquire(numPixels)
 	}
 
 	return ta
+}
+
+// Release hands the assembled image planes back to the pool once the caller has
+// copied them into its own sample buffers.
+func (ta *TileAssembler) Release() {
+	for i := range ta.imageData {
+		planepool.Release(ta.imageData[i])
+		ta.imageData[i] = nil
+	}
+	ta.imageData = nil
 }
 
 // AssembleTile copies tile data into the image at the correct position

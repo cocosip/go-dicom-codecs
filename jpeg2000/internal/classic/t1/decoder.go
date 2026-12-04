@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/mqc"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
 // Decoder implements EBCOT Tier-1 decoding
@@ -376,7 +377,7 @@ func (t1 *Decoder) Decode(data []byte, numPasses int, roishift int) error {
 // Note: Does NOT apply T1_NMSEDEC_FRACBITS inverse scaling - that should be done by the caller (tile decoder)
 func (t1 *Decoder) GetData() []int32 {
 	width, height := t1.width, t1.height
-	result := make([]int32, width*height)
+	result := planepool.AcquireBlock(width * height)
 	rowSamples := t1.dataStride()
 	for s := 0; s < t1.stripeCount(); s++ {
 		rows := height - s<<2

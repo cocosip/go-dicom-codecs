@@ -8,6 +8,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t2"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
 // Decoder implements JPEG 2000 decoding
@@ -32,6 +33,9 @@ type Decoder struct {
 
 	// Decoded pixel data per component
 	data [][]int32
+
+	// assembler owns the pooled image planes behind data until Release runs
+	assembler *TileAssembler
 
 	// Custom MCT inverse (experimental, parsed from COM)
 	mctInverse [][]float64
@@ -525,10 +529,20 @@ func (d *Decoder) decodeTiles() error {
 	if err := d.decodeAllTiles(assembler, roiInfo); err != nil {
 		return err
 	}
+	d.assembler = assembler
 	d.data = assembler.GetImageData()
 	d.applyInverseTransforms()
 	d.applyInverseDCLevelShift()
 	return nil
+}
+
+// Release returns the pooled image planes once the caller has copied the pixels.
+func (d *Decoder) Release() {
+	if d.assembler != nil {
+		d.assembler.Release()
+		d.assembler = nil
+	}
+	d.data = nil
 }
 
 func (d *Decoder) buildDecoderROIInfo() *t2.ROIInfo {
@@ -581,6 +595,9 @@ func (d *Decoder) decodeAllTiles(assembler *TileAssembler, roiInfo *t2.ROIInfo) 
 		err = assembler.AssembleTile(tileIdx, tileData)
 		if err != nil {
 			return fmt.Errorf("failed to assemble tile %d: %w", tileIdx, err)
+		}
+		for _, plane := range tileData {
+			planepool.Release(plane)
 		}
 	}
 	return nil

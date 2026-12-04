@@ -8,6 +8,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
 // BlockDecoder is the OpenJPEG EBCOT Tier-1 decoder boundary.
@@ -591,7 +592,7 @@ func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth,
 					if td.shouldDecode(info) {
 						td.decodeCodeBlock(comp, cbd, info, actualWidth, actualHeight)
 					} else {
-						cbd.coeffs = make([]int32, actualWidth*actualHeight)
+						cbd.coeffs = planepool.AcquireBlock(actualWidth * actualHeight)
 					}
 					codeBlocks = append(codeBlocks, cbd)
 				}
@@ -687,7 +688,7 @@ func (td *TileDecoder) decodeCodeBlock(comp *ComponentDecoder, cbd *CodeBlockDec
 		err = cbd.t1Decoder.DecodeWithBitplane(info.data, cbd.numPasses, info.maxBitplane, 0)
 	}
 	if err != nil {
-		cbd.coeffs = make([]int32, actualWidth*actualHeight)
+		cbd.coeffs = planepool.AcquireBlock(actualWidth * actualHeight)
 		return
 	}
 	cbd.coeffs = cbd.t1Decoder.GetData()
@@ -810,7 +811,7 @@ func (td *TileDecoder) precinctSizeForResolution(resolution int) (int, int) {
 // assembleSubbands assembles code-block coefficients into subband arrays
 func (td *TileDecoder) assembleSubbands(comp *ComponentDecoder) {
 	// Initialize the full coefficient array
-	comp.coefficients = make([]int32, comp.width*comp.height)
+	comp.coefficients = planepool.Acquire(comp.width * comp.height)
 
 	if len(comp.codeBlocks) == 0 {
 		// No code-blocks decoded - use zeros
@@ -850,6 +851,8 @@ func (td *TileDecoder) assembleSubbands(comp *ComponentDecoder) {
 			}
 			copy(comp.coefficients[dst+x0:dst+x0+actualWidth], cb.coeffs[src:src+actualWidth])
 		}
+		planepool.ReleaseBlock(cb.coeffs)
+		cb.coeffs = nil
 	}
 }
 
@@ -883,6 +886,8 @@ func (td *TileDecoder) applyIDWT(comp *ComponentDecoder) error {
 		}
 		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
 		comp.samples = wavelet.ConvertFloat32ToInt32(floatCoeffs)
+		planepool.Release(comp.coefficients)
+		comp.coefficients = nil
 	default:
 		return fmt.Errorf("unsupported wavelet transformation type: %d", td.cod.Transformation)
 	}
