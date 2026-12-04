@@ -315,70 +315,75 @@ func (t1 *Encoder) findMaxBitplane() int {
 // - Have at least one significant neighbor
 func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	paddedWidth := t1.width + 2
+	width, height := t1.width, t1.height
+	orientation := t1.orientation
+	bitplane := uint(t1.bitplane)
+	flags := t1.flags
+	data := t1.data
+	mqe := t1.mqe
 	nmsedec := 0
 
 	// JPEG 2000 passes are stripe-coded: process 4-row groups, then columns, then rows in stripe.
-	for k := 0; k < t1.height; k += 4 {
-		for x := 0; x < t1.width; x++ {
-			for dy := 0; dy < 4 && k+dy < t1.height; dy++ {
-				y := k + dy
-				idx := (y+1)*paddedWidth + (x + 1)
-				flags := t1.flags[idx]
-
-				// Skip if already significant
-				if flags&T1Sig != 0 {
-					continue
-				}
-
-				// Check if has significant neighbor
-				if flags&T1SigNeighbors == 0 {
+	for k := 0; k < height; k += 4 {
+		rows := min(4, height-k)
+		base := (k+1)*paddedWidth + 1
+		for x := 0; x < width; x++ {
+			idx := base + x
+			for dy := 0; dy < rows; dy++ {
+				f := flags[idx]
+				// Skip already-significant coefficients and ones without a
+				// significant neighbour.
+				if f&T1Sig != 0 || f&T1SigNeighbors == 0 {
+					idx += paddedWidth
 					continue
 				}
 
 				// Check if coefficient is significant at this bit-plane
-				absVal := t1.data[idx]
+				v := data[idx]
+				absVal := v
 				if absVal < 0 {
 					absVal = -absVal
 				}
-				isSig := (absVal >> uint(t1.bitplane)) & 1
+				isSig := (absVal >> bitplane) & 1
 
 				// Encode significance bit
-				ctx := getZeroCodingContext(flags, t1.orientation)
+				ctx := getZeroCodingContext(f, orientation)
 				if raw {
-					t1.mqe.BypassEncode(int(isSig))
+					mqe.BypassEncode(int(isSig))
 				} else {
-					t1.mqe.Encode(int(isSig), int(ctx))
+					mqe.Encode(int(isSig), int(ctx))
 				}
 
-				// Mark as visited in SPP regardless of significance result (OpenJPEG PI flag behavior).
-				t1.flags[idx] |= T1Visit
-
+				// Mark as visited in SPP regardless of significance result
+				// (OpenJPEG PI flag behavior).
+				out := f | T1Visit
 				if isSig != 0 {
 					nmsedec += t1.getNMSEDecSig(absVal)
 
-					// Coefficient becomes significant
-					// Encode sign bit with prediction
+					// Coefficient becomes significant; encode the sign bit with
+					// prediction.
 					signBit := 0
-					if t1.data[idx] < 0 {
+					if v < 0 {
 						signBit = 1
-						t1.flags[idx] |= T1Sign
+						out |= T1Sign
 					}
 
 					if raw {
-						t1.mqe.BypassEncode(signBit)
+						mqe.BypassEncode(signBit)
 					} else {
-						signCtx, signPred := getSignContexts(flags)
-						encodedSign := signBit ^ signPred
-						t1.mqe.Encode(encodedSign, int(signCtx))
+						signCtx, signPred := getSignContexts(f)
+						mqe.Encode(signBit^signPred, int(signCtx))
 					}
 
 					// Mark as significant (VISIT already set for this SPP sample).
-					t1.flags[idx] |= T1Sig
-
-					// Update neighbor flags
-					t1.updateNeighborFlags(x, y, idx)
+					out |= T1Sig
+					flags[idx] = out
+					t1.updateNeighborFlags(x, k+dy, idx)
+				} else {
+					flags[idx] = out
 				}
 				// Note: Do not clear VISIT here - it prevents MRP from re-processing
+				idx += paddedWidth
 			}
 		}
 	}
@@ -390,39 +395,47 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 // This pass refines coefficients that are already significant
 func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	paddedWidth := t1.width + 2
+	width, height := t1.width, t1.height
+	bitplane := uint(t1.bitplane)
+	flags := t1.flags
+	data := t1.data
+	mqe := t1.mqe
 	nmsedec := 0
 
 	// JPEG 2000 passes are stripe-coded: process 4-row groups, then columns, then rows in stripe.
-	for k := 0; k < t1.height; k += 4 {
-		for x := 0; x < t1.width; x++ {
-			for dy := 0; dy < 4 && k+dy < t1.height; dy++ {
-				y := k + dy
-				idx := (y+1)*paddedWidth + (x + 1)
-				flags := t1.flags[idx]
-
-				// Only refine significant coefficients not visited in this bit-plane
-				if (flags&T1Sig) == 0 || (flags&T1Visit) != 0 {
+	for k := 0; k < height; k += 4 {
+		rows := min(4, height-k)
+		base := (k+1)*paddedWidth + 1
+		for x := 0; x < width; x++ {
+			idx := base + x
+			for dy := 0; dy < rows; dy++ {
+				f := flags[idx]
+				// Only refine significant coefficients not visited in this
+				// bit-plane.
+				if f&T1Sig == 0 || f&T1Visit != 0 {
+					idx += paddedWidth
 					continue
 				}
 
 				// Get refinement bit at current bit-plane
-				absVal := t1.data[idx]
+				absVal := data[idx]
 				if absVal < 0 {
 					absVal = -absVal
 				}
-				refBit := (absVal >> uint(t1.bitplane)) & 1
+				refBit := (absVal >> bitplane) & 1
 
 				// Encode refinement bit
-				ctx := getMagRefinementContext(flags)
+				ctx := getMagRefinementContext(f)
 				nmsedec += t1.getNMSEDecRef(absVal)
 				if raw {
-					t1.mqe.BypassEncode(int(refBit))
+					mqe.BypassEncode(int(refBit))
 				} else {
-					t1.mqe.Encode(int(refBit), int(ctx))
+					mqe.Encode(int(refBit), int(ctx))
 				}
 
 				// Mark as refined (OpenJPEG MU flag behavior).
-				t1.flags[idx] |= T1Refine
+				flags[idx] = f | T1Refine
+				idx += paddedWidth
 			}
 		}
 	}
