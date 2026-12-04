@@ -258,62 +258,66 @@ func (h *Encoder) encodeOJPHInitialRows(cb []uint32, p uint, mel *ojphMELWriter,
 	cxVal[lcxp] = 0
 	cq0 := 0
 
-	for x := 0; x < h.width; x += 4 {
-		var eQMax [2]int
-		var eQ [8]int
-		var rho [2]int
-		var s [8]uint32
+	var scratch [16]uint32
+	s := scratch[:8]
+	var eQ [8]int
 
-		h.prepareOJPHInitialQuad(cb, p, x, 0, &rho[0], &eQMax[0], eQ[:], s[:])
-		uq0 := maxInt(eQMax[0], 1)
+	for x := 0; x < h.width; x += 4 {
+		rho0, eQMax0 := h.prepareOJPHQuad(cb, p, x, 0, 0, eQ[:], s)
+		uq0 := maxInt(eQMax0, 1)
 		u0 := uq0 - 1
-		eps0 := ojphEPS(eQ[:4], eQMax[0], u0)
+		eps0 := ojphEPS(eQ[:4], eQMax0, u0)
 		eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[1]))
 		lep++
 		eVal[lep] = uint8(eQ[3])
-		cxVal[lcxp] |= uint8((rho[0] & 2) >> 1)
+		cxVal[lcxp] |= uint8((rho0 & 2) >> 1)
 		lcxp++
-		cxVal[lcxp] = uint8((rho[0] & 8) >> 3)
+		cxVal[lcxp] = uint8((rho0 & 8) >> 3)
 
-		tuple0 := ojphEncodeTuple(true, cq0, rho[0], eps0)
+		tuple0 := ojphEncodeTuple(true, cq0, rho0, eps0)
 		vlc.encode(tuple0>>8, (tuple0>>4)&7)
 		if cq0 == 0 {
-			mel.encode(rho[0] != 0)
+			mel.encode(rho0 != 0)
 		}
-		ojphEncodeMagSgn(ms, rho[0], uq0, tuple0, s[:4])
+		ojphEncodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
 
 		u1 := 0
+		rho1, eQMax1 := 0, 0
 		if x+2 < h.width {
-			h.prepareOJPHInitialQuad(cb, p, x+2, 4, &rho[1], &eQMax[1], eQ[:], s[:])
-			cq1 := (rho[0] >> 1) | (rho[0] & 1)
-			uq1 := maxInt(eQMax[1], 1)
+			rho1, eQMax1 = h.prepareOJPHQuad(cb, p, x+2, 0, 4, eQ[:], s)
+			cq1 := (rho0 >> 1) | (rho0 & 1)
+			uq1 := maxInt(eQMax1, 1)
 			u1 = uq1 - 1
-			eps1 := ojphEPS(eQ[4:8], eQMax[1], u1)
+			eps1 := ojphEPS(eQ[4:8], eQMax1, u1)
 			eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[5]))
 			lep++
 			eVal[lep] = uint8(eQ[7])
-			cxVal[lcxp] |= uint8((rho[1] & 2) >> 1)
+			cxVal[lcxp] |= uint8((rho1 & 2) >> 1)
 			lcxp++
-			cxVal[lcxp] = uint8((rho[1] & 8) >> 3)
+			cxVal[lcxp] = uint8((rho1 & 8) >> 3)
 
-			tuple1 := ojphEncodeTuple(true, cq1, rho[1], eps1)
+			tuple1 := ojphEncodeTuple(true, cq1, rho1, eps1)
 			vlc.encode(tuple1>>8, (tuple1>>4)&7)
 			if cq1 == 0 {
-				mel.encode(rho[1] != 0)
+				mel.encode(rho1 != 0)
 			}
-			ojphEncodeMagSgn(ms, rho[1], uq1, tuple1, s[4:8])
+			ojphEncodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
 		}
 
 		if u0 > 0 && u1 > 0 {
 			mel.encode(minInt(u0, u1) > 2)
 		}
 		ojphEncodeInitialUVLC(vlc, u0, u1)
-		cq0 = (rho[1] >> 1) | (rho[1] & 1)
+		cq0 = (rho1 >> 1) | (rho1 & 1)
 	}
 	eVal[lep+1] = 0
 }
 
 func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWriter, vlc *ojphVLCWriter, ms *ojphMSWriter, eVal, cxVal []uint8) {
+	var scratch [16]uint32
+	s := scratch[:8]
+	var eQ [8]int
+
 	for y := 2; y < h.height; y += 2 {
 		lep := 0
 		maxE := maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
@@ -323,99 +327,96 @@ func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWrit
 		cxVal[lcxp] = 0
 
 		for x := 0; x < h.width; x += 4 {
-			var eQMax [2]int
-			var eQ [8]int
-			var rho [2]int
-			var s [8]uint32
-
-			h.prepareOJPHQuad(cb, p, x, y, 0, &rho[0], &eQMax[0], eQ[:], s[:])
+			rho0, eQMax0 := h.prepareOJPHQuad(cb, p, x, y, 0, eQ[:], s)
 			kappa := 1
-			if rho[0]&(rho[0]-1) != 0 {
+			if rho0&(rho0-1) != 0 {
 				kappa = maxInt(1, maxE)
 			}
-			uq0 := maxInt(eQMax[0], kappa)
+			uq0 := maxInt(eQMax0, kappa)
 			u0 := uq0 - kappa
-			eps0 := ojphEPS(eQ[:4], eQMax[0], u0)
+			eps0 := ojphEPS(eQ[:4], eQMax0, u0)
 			eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[1]))
 			lep++
 			maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
 			eVal[lep] = uint8(eQ[3])
-			cxVal[lcxp] |= uint8((rho[0] & 2) >> 1)
+			cxVal[lcxp] |= uint8((rho0 & 2) >> 1)
 			lcxp++
 			cq1 := int(cxVal[lcxp]) + (int(cxVal[lcxp+1]) << 2)
-			cxVal[lcxp] = uint8((rho[0] & 8) >> 3)
+			cxVal[lcxp] = uint8((rho0 & 8) >> 3)
 
-			tuple0 := ojphEncodeTuple(false, cq0, rho[0], eps0)
+			tuple0 := ojphEncodeTuple(false, cq0, rho0, eps0)
 			vlc.encode(tuple0>>8, (tuple0>>4)&7)
 			if cq0 == 0 {
-				mel.encode(rho[0] != 0)
+				mel.encode(rho0 != 0)
 			}
-			ojphEncodeMagSgn(ms, rho[0], uq0, tuple0, s[:4])
+			ojphEncodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
 
 			u1 := 0
+			rho1, eQMax1 := 0, 0
 			if x+2 < h.width {
-				h.prepareOJPHQuad(cb, p, x+2, y, 4, &rho[1], &eQMax[1], eQ[:], s[:])
+				rho1, eQMax1 = h.prepareOJPHQuad(cb, p, x+2, y, 4, eQ[:], s)
 				kappa = 1
-				if rho[1]&(rho[1]-1) != 0 {
+				if rho1&(rho1-1) != 0 {
 					kappa = maxInt(1, maxE)
 				}
-				cq1 |= ((rho[0] & 4) >> 1) | ((rho[0] & 8) >> 2)
-				uq1 := maxInt(eQMax[1], kappa)
+				cq1 |= ((rho0 & 4) >> 1) | ((rho0 & 8) >> 2)
+				uq1 := maxInt(eQMax1, kappa)
 				u1 = uq1 - kappa
-				eps1 := ojphEPS(eQ[4:8], eQMax[1], u1)
+				eps1 := ojphEPS(eQ[4:8], eQMax1, u1)
 				eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[5]))
 				lep++
 				maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
 				eVal[lep] = uint8(eQ[7])
-				cxVal[lcxp] |= uint8((rho[1] & 2) >> 1)
+				cxVal[lcxp] |= uint8((rho1 & 2) >> 1)
 				lcxp++
 				cq0 = int(cxVal[lcxp]) + (int(cxVal[lcxp+1]) << 2)
-				cxVal[lcxp] = uint8((rho[1] & 8) >> 3)
+				cxVal[lcxp] = uint8((rho1 & 8) >> 3)
 
-				tuple1 := ojphEncodeTuple(false, cq1, rho[1], eps1)
+				tuple1 := ojphEncodeTuple(false, cq1, rho1, eps1)
 				vlc.encode(tuple1>>8, (tuple1>>4)&7)
 				if cq1 == 0 {
-					mel.encode(rho[1] != 0)
+					mel.encode(rho1 != 0)
 				}
-				ojphEncodeMagSgn(ms, rho[1], uq1, tuple1, s[4:8])
+				ojphEncodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
 			}
 
 			ojphEncodeNonInitialUVLC(vlc, u0, u1)
-			cq0 |= ((rho[1] & 4) >> 1) | ((rho[1] & 8) >> 2)
+			cq0 |= ((rho1 & 4) >> 1) | ((rho1 & 8) >> 2)
 		}
 	}
-}
-
-func (h *Encoder) prepareOJPHInitialQuad(cb []uint32, p uint, x, offset int, rho, eQMax *int, eQ []int, s []uint32) {
-	h.prepareOJPHQuad(cb, p, x, 0, offset, rho, eQMax, eQ, s)
 }
 
 // prepareOJPHQuad prepares the four samples of one quad in a single loop. The
 // per-sample helper this replaces was called four times per quad and never
 // inlined, so the pointer exchanges dominated the work.
-func (h *Encoder) prepareOJPHQuad(cb []uint32, p uint, x, y, offset int, rho, eQMax *int, eQ []int, s []uint32) {
+func (h *Encoder) prepareOJPHQuad(cb []uint32, p uint, x, y, offset int, eQ []int, s []uint32) (rho, eQMax int) {
+	w := h.width
+	height := h.height
 	for i := 0; i < 4; i++ {
 		sx := x + (i >> 1)
 		sy := y + (i & 1)
-		if sx >= h.width || sy >= h.height {
+		if sx >= w || sy >= height {
+			eQ[offset+i] = 0
 			continue
 		}
-		t := cb[sy*h.width+sx]
+		t := cb[sy*w+sx]
 		val := (t + t) >> p
 		val &= ^uint32(1)
 		if val == 0 {
+			eQ[offset+i] = 0
 			continue
 		}
-		*rho += 1 << uint(i)
+		rho |= 1 << uint(i)
 		val--
 		e := bits.Len32(val)
 		eQ[offset+i] = e
-		if e > *eQMax {
-			*eQMax = e
+		if e > eQMax {
+			eQMax = e
 		}
 		val--
 		s[offset+i] = val + (t >> 31)
 	}
+	return rho, eQMax
 }
 
 func ojphEPS(eQ []int, eQMax int, u int) int {
