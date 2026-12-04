@@ -239,7 +239,7 @@ func (c *Codec) configureBasicEncodeParams(encParams *jpeg2000.EncodeParams, fra
 	encParams.Comment = p.Comment
 	encParams.Quality = effectiveQuality(baseQuality, p.QuantStepScale)
 	if p.Irreversible && p.Rate > 0 && p.TargetRatio <= 0 {
-		encParams.LayerRates = openJPEGLayerRates(p.Rate, p.RateLevels, int(frameInfo.BitDepth.BitsStored), int(frameInfo.BitDepth.BitsAllocated))
+		encParams.LayerRates = layerRates(p.Rate, p.RateLevels, int(frameInfo.BitDepth.BitsStored), int(frameInfo.BitDepth.BitsAllocated))
 		if len(encParams.LayerRates) > 0 {
 			encParams.NumLayers = len(encParams.LayerRates)
 			encParams.UsePCRDOpt = true
@@ -417,7 +417,7 @@ func layersFromRateLevels(rate int, levels []int) int {
 	return layers
 }
 
-func openJPEGLayerRates(rate int, levels []int, bitsStored, bitsAllocated int) []float64 {
+func layerRates(rate int, levels []int, bitsStored, bitsAllocated int) []float64 {
 	if rate <= 0 {
 		return nil
 	}

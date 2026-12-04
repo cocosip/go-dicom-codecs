@@ -109,7 +109,7 @@ func TestAllocateLayersWithLambda(t *testing.T) {
 	}
 }
 
-func TestAllocateLayersOpenJPEGThresholdAppendsFullFinalLayer(t *testing.T) {
+func TestAllocateLayersThresholdAppendsFullFinalLayer(t *testing.T) {
 	passes := [][]t1.PassData{
 		{
 			{Rate: 10, Distortion: 100},
@@ -122,7 +122,7 @@ func TestAllocateLayersOpenJPEGThresholdAppendsFullFinalLayer(t *testing.T) {
 		},
 	}
 
-	alloc := AllocateLayersOpenJPEGThreshold(passes, []float64{18, 0})
+	alloc := AllocateLayersThreshold(passes, []float64{18, 0})
 
 	if alloc.NumLayers != 2 {
 		t.Fatalf("NumLayers = %d, want 2", alloc.NumLayers)
@@ -139,40 +139,40 @@ func TestAllocateLayersOpenJPEGThresholdAppendsFullFinalLayer(t *testing.T) {
 	}
 }
 
-func TestAllocateLayersOpenJPEGThresholdSkipsTrailingEmptyPassForPositiveBudget(t *testing.T) {
+func TestAllocateLayersThresholdSkipsTrailingEmptyPassForPositiveBudget(t *testing.T) {
 	passes := [][]t1.PassData{{
 		{Rate: 10, Distortion: 100},
 		{Rate: 10, Distortion: 100},
 	}}
 
-	alloc := AllocateLayersOpenJPEGThreshold(passes, []float64{10})
+	alloc := AllocateLayersThreshold(passes, []float64{10})
 
 	if got := alloc.CodeBlockPasses[0][0]; got != 1 {
 		t.Fatalf("selected passes = %d, want 1 without the trailing empty pass", got)
 	}
 }
 
-func TestSelectOpenJPEGThresholdUsesDBLEpsilonMargin(t *testing.T) {
+func TestSelectThresholdUsesDBLEpsilonMargin(t *testing.T) {
 	const dblEpsilon = 2.220446049250313e-16
 	threshold := 1.0
 	passes := [][]t1.PassData{{
 		{Rate: 1, ActualBytes: 1, Distortion: threshold - dblEpsilon/2},
 	}}
 
-	selected := selectOpenJPEGThreshold(passes, []int{0}, threshold)
+	selected := selectThreshold(passes, []int{0}, threshold)
 
 	if got := selected[0]; got != 1 {
 		t.Fatalf("selected passes = %d, want 1 for OpenJPEG DBL_EPSILON threshold margin", got)
 	}
 }
 
-func TestOpenJPEGThresholdUsesPassRateNotActualBytes(t *testing.T) {
+func TestThresholdUsesPassRateNotActualBytes(t *testing.T) {
 	passes := [][]t1.PassData{{
 		{Rate: 10, ActualBytes: 7, Distortion: 10},
 		{Rate: 20, ActualBytes: 14, Distortion: 17},
 	}}
 
-	selected := selectOpenJPEGThreshold(passes, []int{0}, 0.8)
+	selected := selectThreshold(passes, []int{0}, 0.8)
 
 	if got := selected[0]; got != 1 {
 		t.Fatalf("selected passes = %d, want 1 when using OpenJPEG pass->rate slopes", got)

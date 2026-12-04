@@ -68,8 +68,8 @@ type Encoder struct {
 	qcdGuard                int
 	qcdExpn                 []int
 	qcdSteps                []uint16
-	openJPEGMainHeaderBytes int
-	openJPEGNumTiles        int
+	mainHeaderBytes int
+	numTiles        int
 }
 
 // NewEncoder creates a new JPEG 2000 encoder
@@ -360,7 +360,7 @@ func (e *Encoder) buildCodestream() ([]byte, error) {
 		return nil, fmt.Errorf("failed to write MCT/MCC: %w", err)
 	}
 
-	e.openJPEGMainHeaderBytes = buf.Len()
+	e.mainHeaderBytes = buf.Len()
 
 	tileParts := &bytes.Buffer{}
 	if err := e.writeTiles(tileParts); err != nil {
@@ -1098,7 +1098,7 @@ func (e *Encoder) writeSIZ(buf *bytes.Buffer) error {
 
 func (e *Encoder) writeCAP(buf *bytes.Buffer) error {
 	capData := &bytes.Buffer{}
-	capability := openJPHCapability(e.quantizationInfo(), e.params.Lossless)
+	capability := capabilityFlags(e.quantizationInfo(), e.params.Lossless)
 	if err := binary.Write(capData, binary.BigEndian, uint32(0x00020000)); err != nil {
 		return err
 	}
@@ -1115,8 +1115,8 @@ func (e *Encoder) writeCAP(buf *bytes.Buffer) error {
 	return err
 }
 
-func openJPHCapability(info quantizationInfo, lossless bool) uint16 {
-	magb := openJPHMAGB(info)
+func capabilityFlags(info quantizationInfo, lossless bool) uint16 {
+	magb := magnitudeBits(info)
 	bp := 0
 	switch {
 	case magb <= 8:
@@ -1132,7 +1132,7 @@ func openJPHCapability(info quantizationInfo, lossless bool) uint16 {
 	return capability
 }
 
-func openJPHMAGB(info quantizationInfo) int {
+func magnitudeBits(info quantizationInfo) int {
 	magb := 0
 	if info.style == 0 {
 		for _, exponent := range info.expn {
@@ -1516,7 +1516,7 @@ func (e *Encoder) quantizationInfo() quantizationInfo {
 	p := e.params
 	info := quantizationInfo{}
 
-	quantParams := calculateOpenJPHQuantizationParams(p.NumLevels, p.BitDepth, p.Lossless, e.usesColorTransform())
+	quantParams := calculateHTQuantizationParams(p.NumLevels, p.BitDepth, p.Lossless, e.usesColorTransform())
 	info.style = quantParams.Style
 	info.guardBits = quantParams.GuardBits
 	info.steps = quantParams.EncodedSteps
@@ -1880,7 +1880,7 @@ func (e *Encoder) writeTiles(buf *bytes.Buffer) error {
 	numTilesX := (p.Width + tileWidth - 1) / tileWidth
 	numTilesY := (p.Height + tileHeight - 1) / tileHeight
 	numTiles := numTilesX * numTilesY
-	e.openJPEGNumTiles = numTiles
+	e.numTiles = numTiles
 
 	useGlobalPCRD := numTiles > 1 && (e.params.NumLayers > 1 || e.params.TargetRatio > 0)
 	if useGlobalPCRD {
@@ -2079,7 +2079,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 		if e.params.NumLevels > 0 {
 			wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0)
 		}
-		transformed[c] = applyOpenJPHIrreversibleQuantization(
+		transformed[c] = applyIrreversibleQuantization(
 			tileData[c], width, height, x0, y0, e.params.NumLevels,
 			quantization.steps, quantization.guardBits,
 		)
@@ -2464,14 +2464,14 @@ func (e *Encoder) computeRDBudget(targetBudget, totalRate float64) float64 {
 
 func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t2.PassData, blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, numLayers int, budget float64) *LayerAllocation {
 	if len(e.params.LayerRates) > 0 {
-		layerBudgets := e.openJPEGLayerBudgets(budget)
+		layerBudgets := e.layerBudgets(budget)
 		var measurer PacketRateMeasurer
 		if len(packetEncs) > 0 {
 			measurer = func(layer int, selected []int, committed [][]int) (int, error) {
-				return MeasureOpenJPEGLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
+				return MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
 			}
 		}
-		return AllocateLayersOpenJPEGThresholdMeasured(passesPerBlock, layerBudgets, measurer)
+		return AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, measurer)
 	}
 	if e.params.UsePCRDOpt && e.params.TargetRatio > 8.0 {
 		layerBudgets := ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
@@ -2480,7 +2480,7 @@ func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t2.PassData, block
 	return AllocateLayersRateDistortionPasses(passesPerBlock, numLayers, budget)
 }
 
-func (e *Encoder) openJPEGLayerBudgets(fullBudget float64) []float64 {
+func (e *Encoder) layerBudgets(fullBudget float64) []float64 {
 	numLayers := e.params.NumLayers
 	if numLayers <= 0 {
 		numLayers = 1
@@ -2506,12 +2506,12 @@ func (e *Encoder) openJPEGLayerBudgets(fullBudget float64) []float64 {
 			continue
 		}
 		budget := (sizePixel * pixels) / (rate * bitsEmpty)
-		if e.openJPEGMainHeaderBytes > 0 {
-			numTiles := e.openJPEGNumTiles
+		if e.mainHeaderBytes > 0 {
+			numTiles := e.numTiles
 			if numTiles <= 0 {
 				numTiles = 1
 			}
-			budget -= float64(e.openJPEGMainHeaderBytes) / float64(numTiles)
+			budget -= float64(e.mainHeaderBytes) / float64(numTiles)
 		}
 		if budget < 30 {
 			budget = 30

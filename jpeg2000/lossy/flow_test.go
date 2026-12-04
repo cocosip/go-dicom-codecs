@@ -8,7 +8,7 @@ import (
 	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
-func TestOpenJPEGLossyDefaultRateBuildsFoDicomLayerRates(t *testing.T) {
+func TestLossyDefaultRateBuildsFoDicomLayerRates(t *testing.T) {
 	frameInfo := &dicomcodec.FrameInfo{
 		Width:           852,
 		Height:          1100,
@@ -48,7 +48,7 @@ func TestOpenJPEGLossyDefaultRateBuildsFoDicomLayerRates(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLossyDefaultRateScalesFinalLayerByStoredBits(t *testing.T) {
+func TestLossyDefaultRateScalesFinalLayerByStoredBits(t *testing.T) {
 	frameInfo := &dicomcodec.FrameInfo{
 		Width:           852,
 		Height:          1100,
@@ -79,7 +79,7 @@ func TestOpenJPEGLossyDefaultRateScalesFinalLayerByStoredBits(t *testing.T) {
 	}
 }
 
-func TestTargetRatioDoesNotUseDefaultOpenJPEGLayerRates(t *testing.T) {
+func TestTargetRatioDoesNotUseDefaultLayerRates(t *testing.T) {
 	frameInfo := &dicomcodec.FrameInfo{
 		Width:           64,
 		Height:          64,

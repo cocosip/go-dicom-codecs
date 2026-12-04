@@ -5,7 +5,7 @@ import (
 	"math/bits"
 )
 
-type ojphMELWriter struct {
+type melWriter struct {
 	buf           []byte
 	tmp           int
 	remainingBits int
@@ -14,15 +14,15 @@ type ojphMELWriter struct {
 	threshold     int
 }
 
-func newOJPHMELWriter() *ojphMELWriter {
-	w := &ojphMELWriter{buf: make([]byte, 0, 192)}
+func newMELWriter() *melWriter {
+	w := &melWriter{buf: make([]byte, 0, 192)}
 	w.reset()
 	return w
 }
 
 // reset returns the writer to the state a fresh one starts in, keeping the
 // buffer it already grew.
-func (m *ojphMELWriter) reset() {
+func (m *melWriter) reset() {
 	m.buf = m.buf[:0]
 	m.tmp = 0
 	m.remainingBits = 8
@@ -31,7 +31,7 @@ func (m *ojphMELWriter) reset() {
 	m.threshold = 1
 }
 
-func (m *ojphMELWriter) encode(bit bool) {
+func (m *melWriter) encode(bit bool) {
 	if !bit {
 		m.run++
 		if m.run >= m.threshold {
@@ -57,7 +57,7 @@ func (m *ojphMELWriter) encode(bit bool) {
 	m.threshold = 1 << MelE[m.k]
 }
 
-func (m *ojphMELWriter) emitBit(v int) {
+func (m *melWriter) emitBit(v int) {
 	m.tmp = (m.tmp << 1) | (v & 1)
 	m.remainingBits--
 	if m.remainingBits == 0 {
@@ -71,29 +71,29 @@ func (m *ojphMELWriter) emitBit(v int) {
 	}
 }
 
-type ojphVLCWriter struct {
+type vlcWriter struct {
 	buf               []byte
 	usedBits          int
 	tmp               int
 	lastGreaterThan8F bool
 }
 
-func newOJPHVLCWriter() *ojphVLCWriter {
-	v := &ojphVLCWriter{}
+func newVLCWriter() *vlcWriter {
+	v := &vlcWriter{}
 	v.reset()
 	return v
 }
 
 // reset returns the writer to the state a fresh one starts in, keeping the
 // buffer it already grew.
-func (v *ojphVLCWriter) reset() {
+func (v *vlcWriter) reset() {
 	v.buf = append(v.buf[:0], 0xFF)
 	v.usedBits = 4
 	v.tmp = 0xF
 	v.lastGreaterThan8F = true
 }
 
-func (v *ojphVLCWriter) encode(cwd, cwdLen int) {
+func (v *vlcWriter) encode(cwd, cwdLen int) {
 	for cwdLen > 0 {
 		availBits := 8
 		if v.lastGreaterThan8F {
@@ -121,7 +121,7 @@ func (v *ojphVLCWriter) encode(cwd, cwdLen int) {
 	}
 }
 
-func (v *ojphVLCWriter) bytes() []byte {
+func (v *vlcWriter) bytes() []byte {
 	out := make([]byte, 0, len(v.buf))
 	for i := len(v.buf) - 1; i >= 1; i-- {
 		out = append(out, v.buf[i])
@@ -130,29 +130,29 @@ func (v *ojphVLCWriter) bytes() []byte {
 	return out
 }
 
-type ojphMSWriter struct {
+type msWriter struct {
 	buf      []byte
 	maxBits  int
 	usedBits int
 	tmp      uint32
 }
 
-func newOJPHMSWriter() *ojphMSWriter {
-	m := &ojphMSWriter{buf: make([]byte, 0, 2048)}
+func newMSWriter() *msWriter {
+	m := &msWriter{buf: make([]byte, 0, 2048)}
 	m.reset()
 	return m
 }
 
 // reset returns the writer to the state a fresh one starts in, keeping the
 // buffer it already grew.
-func (m *ojphMSWriter) reset() {
+func (m *msWriter) reset() {
 	m.buf = m.buf[:0]
 	m.maxBits = 8
 	m.usedBits = 0
 	m.tmp = 0
 }
 
-func (m *ojphMSWriter) encode(cwd uint32, cwdLen int) {
+func (m *msWriter) encode(cwd uint32, cwdLen int) {
 	for cwdLen > 0 {
 		t := minInt(m.maxBits-m.usedBits, cwdLen)
 		m.tmp |= (cwd & ((1 << t) - 1)) << m.usedBits
@@ -173,7 +173,7 @@ func (m *ojphMSWriter) encode(cwd uint32, cwdLen int) {
 	}
 }
 
-func (m *ojphMSWriter) terminate() {
+func (m *msWriter) terminate() {
 	if m.usedBits != 0 {
 		t := m.maxBits - m.usedBits
 		m.tmp |= uint32((0xFF & ((1 << t) - 1)) << m.usedBits)
@@ -186,26 +186,26 @@ func (m *ojphMSWriter) terminate() {
 	}
 }
 
-type ojphUVLCEntry struct {
+type uvlcEntry struct {
 	pre, preLen int
 	suf, sufLen int
 	ext, extLen int
 }
 
-func ojphUVLC(code int) ojphUVLCEntry {
+func uvlcCode(code int) uvlcEntry {
 	switch {
 	case code <= 0:
-		return ojphUVLCEntry{}
+		return uvlcEntry{}
 	case code == 1:
-		return ojphUVLCEntry{pre: 1, preLen: 1}
+		return uvlcEntry{pre: 1, preLen: 1}
 	case code == 2:
-		return ojphUVLCEntry{pre: 2, preLen: 2}
+		return uvlcEntry{pre: 2, preLen: 2}
 	case code <= 4:
-		return ojphUVLCEntry{pre: 4, preLen: 3, suf: code - 3, sufLen: 1}
+		return uvlcEntry{pre: 4, preLen: 3, suf: code - 3, sufLen: 1}
 	case code <= 32:
-		return ojphUVLCEntry{pre: 0, preLen: 3, suf: code - 5, sufLen: 5}
+		return uvlcEntry{pre: 0, preLen: 3, suf: code - 5, sufLen: 5}
 	default:
-		return ojphUVLCEntry{
+		return uvlcEntry{
 			pre:    0,
 			preLen: 3,
 			suf:    28 + ((code - 33) % 4),
@@ -216,7 +216,7 @@ func ojphUVLC(code int) ojphUVLCEntry {
 	}
 }
 
-func (h *Encoder) encodeOpenJPHCleanup(data []int32) ([]byte, error) {
+func (h *Encoder) encodeCleanup(data []int32) ([]byte, error) {
 	if h.kmax <= 0 || h.kmax >= 31 {
 		return nil, fmt.Errorf("invalid HTJ2K Kmax: %d", h.kmax)
 	}
@@ -238,9 +238,9 @@ func (h *Encoder) encodeOpenJPHCleanup(data []int32) ([]byte, error) {
 	missingMSBs := h.kmax - 1
 	p := uint(30 - missingMSBs)
 	if h.mel == nil {
-		h.mel = newOJPHMELWriter()
-		h.vlc = newOJPHVLCWriter()
-		h.ms = newOJPHMSWriter()
+		h.mel = newMELWriter()
+		h.vlc = newVLCWriter()
+		h.ms = newMSWriter()
 	} else {
 		h.mel.reset()
 		h.vlc.reset()
@@ -258,10 +258,10 @@ func (h *Encoder) encodeOpenJPHCleanup(data []int32) ([]byte, error) {
 	clear(eVal)
 	clear(cxVal)
 
-	h.encodeOJPHInitialRows(cb, p, mel, vlc, ms, eVal, cxVal)
-	h.encodeOJPHSubsequentRows(cb, p, mel, vlc, ms, eVal, cxVal)
+	h.encodeInitialRows(cb, p, mel, vlc, ms, eVal, cxVal)
+	h.encodeSubsequentRows(cb, p, mel, vlc, ms, eVal, cxVal)
 
-	melData, vlcData := terminateOJPHMELVLC(mel, vlc)
+	melData, vlcData := terminateMELVLC(mel, vlc)
 	ms.terminate()
 
 	result := make([]byte, 0, len(ms.buf)+len(melData)+len(vlcData))
@@ -275,7 +275,7 @@ func (h *Encoder) encodeOpenJPHCleanup(data []int32) ([]byte, error) {
 	return result, nil
 }
 
-func openJPHCodeblockWords(data []int32, kmax int, irreversible bool) ([]uint32, uint32) {
+func codeblockWords(data []int32, kmax int, irreversible bool) ([]uint32, uint32) {
 	cb := make([]uint32, len(data))
 	return cb, fillCodeblockWords(cb, data, kmax, irreversible)
 }
@@ -303,7 +303,7 @@ func fillCodeblockWords(dst []uint32, data []int32, kmax int, irreversible bool)
 	return maxVal
 }
 
-func (h *Encoder) encodeOJPHInitialRows(cb []uint32, p uint, mel *ojphMELWriter, vlc *ojphVLCWriter, ms *ojphMSWriter, eVal, cxVal []uint8) {
+func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vlcWriter, ms *msWriter, eVal, cxVal []uint8) {
 	lep := 0
 	lcxp := 0
 	eVal[lep] = 0
@@ -315,10 +315,10 @@ func (h *Encoder) encodeOJPHInitialRows(cb []uint32, p uint, mel *ojphMELWriter,
 	var eQ [8]int
 
 	for x := 0; x < h.width; x += 4 {
-		rho0, eQMax0 := h.prepareOJPHQuad(cb, p, x, 0, 0, eQ[:], s)
+		rho0, eQMax0 := h.prepareQuad(cb, p, x, 0, 0, eQ[:], s)
 		uq0 := maxInt(eQMax0, 1)
 		u0 := uq0 - 1
-		eps0 := ojphEPS(eQ[:4], eQMax0, u0)
+		eps0 := expectedSignificantBits(eQ[:4], eQMax0, u0)
 		eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[1]))
 		lep++
 		eVal[lep] = uint8(eQ[3])
@@ -326,21 +326,21 @@ func (h *Encoder) encodeOJPHInitialRows(cb []uint32, p uint, mel *ojphMELWriter,
 		lcxp++
 		cxVal[lcxp] = uint8((rho0 & 8) >> 3)
 
-		tuple0 := ojphEncodeTuple(true, cq0, rho0, eps0)
+		tuple0 := encodeTuple(true, cq0, rho0, eps0)
 		vlc.encode(tuple0>>8, (tuple0>>4)&7)
 		if cq0 == 0 {
 			mel.encode(rho0 != 0)
 		}
-		ojphEncodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
+		encodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
 
 		u1 := 0
 		rho1, eQMax1 := 0, 0
 		if x+2 < h.width {
-			rho1, eQMax1 = h.prepareOJPHQuad(cb, p, x+2, 0, 4, eQ[:], s)
+			rho1, eQMax1 = h.prepareQuad(cb, p, x+2, 0, 4, eQ[:], s)
 			cq1 := (rho0 >> 1) | (rho0 & 1)
 			uq1 := maxInt(eQMax1, 1)
 			u1 = uq1 - 1
-			eps1 := ojphEPS(eQ[4:8], eQMax1, u1)
+			eps1 := expectedSignificantBits(eQ[4:8], eQMax1, u1)
 			eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[5]))
 			lep++
 			eVal[lep] = uint8(eQ[7])
@@ -348,24 +348,24 @@ func (h *Encoder) encodeOJPHInitialRows(cb []uint32, p uint, mel *ojphMELWriter,
 			lcxp++
 			cxVal[lcxp] = uint8((rho1 & 8) >> 3)
 
-			tuple1 := ojphEncodeTuple(true, cq1, rho1, eps1)
+			tuple1 := encodeTuple(true, cq1, rho1, eps1)
 			vlc.encode(tuple1>>8, (tuple1>>4)&7)
 			if cq1 == 0 {
 				mel.encode(rho1 != 0)
 			}
-			ojphEncodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
+			encodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
 		}
 
 		if u0 > 0 && u1 > 0 {
 			mel.encode(minInt(u0, u1) > 2)
 		}
-		ojphEncodeInitialUVLC(vlc, u0, u1)
+		encodeInitialUVLC(vlc, u0, u1)
 		cq0 = (rho1 >> 1) | (rho1 & 1)
 	}
 	eVal[lep+1] = 0
 }
 
-func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWriter, vlc *ojphVLCWriter, ms *ojphMSWriter, eVal, cxVal []uint8) {
+func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc *vlcWriter, ms *msWriter, eVal, cxVal []uint8) {
 	var scratch [16]uint32
 	s := scratch[:8]
 	var eQ [8]int
@@ -379,14 +379,14 @@ func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWrit
 		cxVal[lcxp] = 0
 
 		for x := 0; x < h.width; x += 4 {
-			rho0, eQMax0 := h.prepareOJPHQuad(cb, p, x, y, 0, eQ[:], s)
+			rho0, eQMax0 := h.prepareQuad(cb, p, x, y, 0, eQ[:], s)
 			kappa := 1
 			if rho0&(rho0-1) != 0 {
 				kappa = maxInt(1, maxE)
 			}
 			uq0 := maxInt(eQMax0, kappa)
 			u0 := uq0 - kappa
-			eps0 := ojphEPS(eQ[:4], eQMax0, u0)
+			eps0 := expectedSignificantBits(eQ[:4], eQMax0, u0)
 			eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[1]))
 			lep++
 			maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
@@ -396,17 +396,17 @@ func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWrit
 			cq1 := int(cxVal[lcxp]) + (int(cxVal[lcxp+1]) << 2)
 			cxVal[lcxp] = uint8((rho0 & 8) >> 3)
 
-			tuple0 := ojphEncodeTuple(false, cq0, rho0, eps0)
+			tuple0 := encodeTuple(false, cq0, rho0, eps0)
 			vlc.encode(tuple0>>8, (tuple0>>4)&7)
 			if cq0 == 0 {
 				mel.encode(rho0 != 0)
 			}
-			ojphEncodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
+			encodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
 
 			u1 := 0
 			rho1, eQMax1 := 0, 0
 			if x+2 < h.width {
-				rho1, eQMax1 = h.prepareOJPHQuad(cb, p, x+2, y, 4, eQ[:], s)
+				rho1, eQMax1 = h.prepareQuad(cb, p, x+2, y, 4, eQ[:], s)
 				kappa = 1
 				if rho1&(rho1-1) != 0 {
 					kappa = maxInt(1, maxE)
@@ -414,7 +414,7 @@ func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWrit
 				cq1 |= ((rho0 & 4) >> 1) | ((rho0 & 8) >> 2)
 				uq1 := maxInt(eQMax1, kappa)
 				u1 = uq1 - kappa
-				eps1 := ojphEPS(eQ[4:8], eQMax1, u1)
+				eps1 := expectedSignificantBits(eQ[4:8], eQMax1, u1)
 				eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[5]))
 				lep++
 				maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
@@ -424,15 +424,15 @@ func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWrit
 				cq0 = int(cxVal[lcxp]) + (int(cxVal[lcxp+1]) << 2)
 				cxVal[lcxp] = uint8((rho1 & 8) >> 3)
 
-				tuple1 := ojphEncodeTuple(false, cq1, rho1, eps1)
+				tuple1 := encodeTuple(false, cq1, rho1, eps1)
 				vlc.encode(tuple1>>8, (tuple1>>4)&7)
 				if cq1 == 0 {
 					mel.encode(rho1 != 0)
 				}
-				ojphEncodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
+				encodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
 			}
 
-			ojphEncodeNonInitialUVLC(vlc, u0, u1)
+			encodeNonInitialUVLC(vlc, u0, u1)
 			cq0 |= ((rho1 & 4) >> 1) | ((rho1 & 8) >> 2)
 		}
 	}
@@ -441,7 +441,7 @@ func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWrit
 // prepareOJPHQuad prepares the four samples of one quad in a single loop. The
 // per-sample helper this replaces was called four times per quad and never
 // inlined, so the pointer exchanges dominated the work.
-func (h *Encoder) prepareOJPHQuad(cb []uint32, p uint, x, y, offset int, eQ []int, s []uint32) (rho, eQMax int) {
+func (h *Encoder) prepareQuad(cb []uint32, p uint, x, y, offset int, eQ []int, s []uint32) (rho, eQMax int) {
 	w := h.width
 	height := h.height
 	for i := 0; i < 4; i++ {
@@ -471,7 +471,7 @@ func (h *Encoder) prepareOJPHQuad(cb []uint32, p uint, x, y, offset int, eQ []in
 	return rho, eQMax
 }
 
-func ojphEPS(eQ []int, eQMax int, u int) int {
+func expectedSignificantBits(eQ []int, eQMax int, u int) int {
 	if u <= 0 {
 		return 0
 	}
@@ -484,27 +484,27 @@ func ojphEPS(eQ []int, eQMax int, u int) int {
 	return eps
 }
 
-func ojphEncodeTuple(initial bool, cq, rho, eps int) int {
+func encodeTuple(initial bool, cq, rho, eps int) int {
 	if rho == 0 && cq == 0 {
 		return 0
 	}
 	if initial {
-		entry := ojphEncoderVLCTable0[(cq<<8)|(rho<<4)|eps]
+		entry := encoderVLCTable0[(cq<<8)|(rho<<4)|eps]
 		return int(entry)
 	}
-	entry := ojphEncoderVLCTable1[(cq<<8)|(rho<<4)|eps]
+	entry := encoderVLCTable1[(cq<<8)|(rho<<4)|eps]
 	return int(entry)
 }
 
-var ojphEncoderVLCTable0 [2048]uint16
-var ojphEncoderVLCTable1 [2048]uint16
+var encoderVLCTable0 [2048]uint16
+var encoderVLCTable1 [2048]uint16
 
 func init() {
-	initOJPHEncoderVLCTable(VLCTbl0, &ojphEncoderVLCTable0)
-	initOJPHEncoderVLCTable(VLCTbl1, &ojphEncoderVLCTable1)
+	initEncoderVLCTable(VLCTbl0, &encoderVLCTable0)
+	initEncoderVLCTable(VLCTbl1, &encoderVLCTable1)
 }
 
-func initOJPHEncoderVLCTable(src []VLCEntry, dst *[2048]uint16) {
+func initEncoderVLCTable(src []VLCEntry, dst *[2048]uint16) {
 	var best *VLCEntry
 	for i := 0; i < 2048; i++ {
 		cq := i >> 8
@@ -542,7 +542,7 @@ func initOJPHEncoderVLCTable(src []VLCEntry, dst *[2048]uint16) {
 	}
 }
 
-func ojphEncodeMagSgn(ms *ojphMSWriter, rho, uq, tuple int, s []uint32) {
+func encodeMagSgn(ms *msWriter, rho, uq, tuple int, s []uint32) {
 	for i := 0; i < 4; i++ {
 		if rho&(1<<uint(i)) == 0 {
 			continue
@@ -555,10 +555,10 @@ func ojphEncodeMagSgn(ms *ojphMSWriter, rho, uq, tuple int, s []uint32) {
 	}
 }
 
-func ojphEncodeInitialUVLC(vlc *ojphVLCWriter, u0, u1 int) {
+func encodeInitialUVLC(vlc *vlcWriter, u0, u1 int) {
 	if u0 > 2 && u1 > 2 {
-		c0 := ojphUVLC(u0 - 2)
-		c1 := ojphUVLC(u1 - 2)
+		c0 := uvlcCode(u0 - 2)
+		c1 := uvlcCode(u1 - 2)
 		vlc.encode(c0.pre, c0.preLen)
 		vlc.encode(c1.pre, c1.preLen)
 		vlc.encode(c0.suf, c0.sufLen)
@@ -566,30 +566,30 @@ func ojphEncodeInitialUVLC(vlc *ojphVLCWriter, u0, u1 int) {
 		return
 	}
 	if u0 > 2 && u1 > 0 {
-		c0 := ojphUVLC(u0)
+		c0 := uvlcCode(u0)
 		vlc.encode(c0.pre, c0.preLen)
 		vlc.encode(u1-1, 1)
 		vlc.encode(c0.suf, c0.sufLen)
 		return
 	}
-	c0 := ojphUVLC(u0)
-	c1 := ojphUVLC(u1)
+	c0 := uvlcCode(u0)
+	c1 := uvlcCode(u1)
 	vlc.encode(c0.pre, c0.preLen)
 	vlc.encode(c1.pre, c1.preLen)
 	vlc.encode(c0.suf, c0.sufLen)
 	vlc.encode(c1.suf, c1.sufLen)
 }
 
-func ojphEncodeNonInitialUVLC(vlc *ojphVLCWriter, u0, u1 int) {
-	c0 := ojphUVLC(u0)
-	c1 := ojphUVLC(u1)
+func encodeNonInitialUVLC(vlc *vlcWriter, u0, u1 int) {
+	c0 := uvlcCode(u0)
+	c1 := uvlcCode(u1)
 	vlc.encode(c0.pre, c0.preLen)
 	vlc.encode(c1.pre, c1.preLen)
 	vlc.encode(c0.suf, c0.sufLen)
 	vlc.encode(c1.suf, c1.sufLen)
 }
 
-func terminateOJPHMELVLC(mel *ojphMELWriter, vlc *ojphVLCWriter) ([]byte, []byte) {
+func terminateMELVLC(mel *melWriter, vlc *vlcWriter) ([]byte, []byte) {
 	if mel.run > 0 {
 		mel.emitBit(1)
 	}

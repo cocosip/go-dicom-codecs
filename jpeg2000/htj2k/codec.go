@@ -120,7 +120,7 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		return fmt.Errorf("invalid HTJ2K parameters: %w", err)
 	}
 
-	encParams := openJPHEncodeParams(
+	encParams := encodeParams(
 		frameInfo,
 		htj2kParams,
 		c.lossless,
@@ -190,7 +190,7 @@ func validateHTJ2KEncodeFrameInfo(frameInfo codec.FrameInfo) error {
 	return nil
 }
 
-func openJPHEncodeParams(frameInfo codec.FrameInfo, params *Parameters, lossless, explicitProgression bool) *j2kparams.EncodeParams {
+func encodeParams(frameInfo codec.FrameInfo, params *Parameters, lossless, explicitProgression bool) *j2kparams.EncodeParams {
 	encParams := ht.DefaultEncodeParams(
 		int(frameInfo.Width),
 		int(frameInfo.Height),

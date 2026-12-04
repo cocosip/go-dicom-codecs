@@ -70,7 +70,7 @@ func TestDWT97Precision(t *testing.T) {
 			want := wavelet.ConvertFloat64ToFloat32(input)
 
 			wavelet.Inverse97_1D(got)
-			wavelet.Inverse97_1DOpenJPEGWithParity(want, true)
+			wavelet.Inverse97_1DFloat32WithParity(want, true)
 
 			for i := range got {
 				if got[i] != float64(want[i]) {
@@ -141,7 +141,7 @@ func TestDWT97MultiLevel(t *testing.T) {
 			reconstructSize = size
 		}
 		wavelet.Inverse97_1D(got[:reconstructSize])
-		wavelet.Inverse97_1DOpenJPEGWithParity(want[:reconstructSize], true)
+		wavelet.Inverse97_1DFloat32WithParity(want[:reconstructSize], true)
 		currentSize = reconstructSize
 	}
 

@@ -2,7 +2,7 @@ package block
 
 import "testing"
 
-func TestEncoderUsesOpenJPHScupLocator(t *testing.T) {
+func TestEncoderUsesScupLocator(t *testing.T) {
 	data := []int32{
 		1, 0, 2, 0,
 		0, 3, 0, 4,
@@ -10,7 +10,7 @@ func TestEncoderUsesOpenJPHScupLocator(t *testing.T) {
 		0, 7, 0, 8,
 	}
 
-	block, _ := encodeDecodeOpenJPHCleanupForTest(t, 4, 4, data)
+	block, _ := encodeDecodeCleanupForTest(t, 4, 4, data)
 	if len(block) < 2 {
 		t.Fatalf("encoded block too short: %d", len(block))
 	}
@@ -25,8 +25,8 @@ func TestEncoderUsesOpenJPHScupLocator(t *testing.T) {
 	}
 }
 
-func TestEncoderUsesMinimumOpenJPHCleanupForZeroBlock(t *testing.T) {
-	block, decoded := encodeDecodeOpenJPHCleanupForTest(t, 4, 4, make([]int32, 16))
+func TestEncoderUsesMinimumCleanupForZeroBlock(t *testing.T) {
+	block, decoded := encodeDecodeCleanupForTest(t, 4, 4, make([]int32, 16))
 
 	if len(block) != 0 {
 		t.Fatalf("encoded zero block length = %d, want 0 because OpenJPH omits empty codeblocks", len(block))

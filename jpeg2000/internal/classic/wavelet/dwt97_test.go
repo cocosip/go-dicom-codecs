@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-func TestForward97_1DUsesOpenJPEGFloat32Arithmetic(t *testing.T) {
+func TestForward97_1DUsesFloat32Arithmetic(t *testing.T) {
 	input := []float64{0, 17, 33, 71, 129, 251, 502, 777, 1023}
 	got := append([]float64(nil), input...)
-	want := openJPEGForward97_1DFloat32(input, true)
+	want := forward97_1DFloat32(input, true)
 
 	Forward97_1DWithParity(got, true)
 
@@ -30,7 +30,7 @@ func TestFloat32LiftingOperationsRoundBeforeAddition(t *testing.T) {
 	}
 }
 
-func openJPEGForward97_1DFloat32(input []float64, even bool) []float32 {
+func forward97_1DFloat32(input []float64, even bool) []float32 {
 	data := make([]float32, len(input))
 	for i, v := range input {
 		data[i] = float32(v)
@@ -54,15 +54,15 @@ func openJPEGForward97_1DFloat32(input []float64, even bool) []float32 {
 		b = 0
 	}
 
-	openJPEGEncodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(alpha97))
-	openJPEGEncodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(beta97))
-	openJPEGEncodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(gamma97))
-	openJPEGEncodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(delta97))
+	encodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(alpha97))
+	encodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(beta97))
+	encodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(gamma97))
+	encodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(delta97))
 
 	if a == 0 {
-		openJPEGEncodeStep1CombinedFloat32(data, sn, dn, float32(invK97), float32(K97))
+		encodeStep1Float32(data, sn, dn, float32(invK97), float32(K97))
 	} else {
-		openJPEGEncodeStep1CombinedFloat32(data, dn, sn, float32(K97), float32(invK97))
+		encodeStep1Float32(data, dn, sn, float32(K97), float32(invK97))
 	}
 
 	out := make([]float32, len(data))
@@ -84,7 +84,7 @@ func openJPEGForward97_1DFloat32(input []float64, even bool) []float32 {
 	return out
 }
 
-func openJPEGEncodeStep2Float32(data []float32, flStart, fwStart, end, m int32, c float32) {
+func encodeStep2Float32(data []float32, flStart, fwStart, end, m int32, c float32) {
 	imax := min32(end, m)
 	if imax > 0 {
 		fw := fwStart
@@ -110,7 +110,7 @@ func referenceFloat32Mul(a, b float32) float32 {
 	return math.Float32frombits(math.Float32bits(a * b))
 }
 
-func openJPEGEncodeStep1CombinedFloat32(data []float32, itersC1, itersC2 int32, c1, c2 float32) {
+func encodeStep1Float32(data []float32, itersC1, itersC2 int32, c1, c2 float32) {
 	itersCommon := min32(itersC1, itersC2)
 	var i int32
 	fw := int32(0)
@@ -126,7 +126,7 @@ func openJPEGEncodeStep1CombinedFloat32(data []float32, itersC1, itersC2 int32, 
 	}
 }
 
-func TestInverse97_1DMatchesOpenJPEGDecode(t *testing.T) {
+func TestInverse97_1DMatchesReferenceDecode(t *testing.T) {
 	tests := []struct {
 		name string
 		data []float32
@@ -141,9 +141,9 @@ func TestInverse97_1DMatchesOpenJPEGDecode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := append([]float32(nil), tt.data...)
-			want := openJPEGInverse97_1DFloat32(tt.data, tt.even)
+			want := inverse97_1DFloat32(tt.data, tt.even)
 
-			Inverse97_1DOpenJPEGWithParity(got, tt.even)
+			Inverse97_1DFloat32WithParity(got, tt.even)
 
 			for i := range got {
 				if got[i] != want[i] {
@@ -154,10 +154,10 @@ func TestInverse97_1DMatchesOpenJPEGDecode(t *testing.T) {
 	}
 }
 
-func TestInverse97_1DWrapperUsesOpenJPEGDecode(t *testing.T) {
+func TestInverse97_1DWrapperUsesReferenceDecode(t *testing.T) {
 	input := []float64{1.25, -2.5, 3.75, -4.5, 5.25}
 	got := append([]float64(nil), input...)
-	want32 := openJPEGInverse97_1DFloat32([]float32{1.25, -2.5, 3.75, -4.5, 5.25}, false)
+	want32 := inverse97_1DFloat32([]float32{1.25, -2.5, 3.75, -4.5, 5.25}, false)
 
 	Inverse97_1DWithParity(got, false)
 
@@ -168,7 +168,7 @@ func TestInverse97_1DWrapperUsesOpenJPEGDecode(t *testing.T) {
 	}
 }
 
-func TestInverseMultilevel97MatchesOpenJPEGDecode(t *testing.T) {
+func TestInverseMultilevel97MatchesReferenceDecode(t *testing.T) {
 	width, height := 4, 3
 	input := []float32{
 		1, 2, 3, 4,
@@ -178,8 +178,8 @@ func TestInverseMultilevel97MatchesOpenJPEGDecode(t *testing.T) {
 	got := append([]float32(nil), input...)
 	want := append([]float32(nil), input...)
 
-	openJPEGInverse97_2DFloat32(want, width, height, width, false, true)
-	InverseMultilevel97OpenJPEGWithParity(got, width, height, 1, 1, 0)
+	inverse97_2DFloat32(want, width, height, width, false, true)
+	InverseMultilevel97Float32WithParity(got, width, height, 1, 1, 0)
 
 	for i := range got {
 		if got[i] != want[i] {
@@ -188,7 +188,7 @@ func TestInverseMultilevel97MatchesOpenJPEGDecode(t *testing.T) {
 	}
 }
 
-func openJPEGInverse97_1DFloat32(input []float32, even bool) []float32 {
+func inverse97_1DFloat32(input []float32, even bool) []float32 {
 	data := append([]float32(nil), input...)
 	width := len(data)
 	var sn, dn int32
@@ -209,24 +209,24 @@ func openJPEGInverse97_1DFloat32(input []float32, even bool) []float32 {
 		b = 0
 	}
 
-	openJPEGInterleaveHFloat32(data, dn, sn, even)
-	openJPEGDecodeStep1Float32(data, a, sn, float32(K97))
-	openJPEGDecodeStep1Float32(data, b, dn, float32(twoInvK97))
-	openJPEGDecodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-delta97))
-	openJPEGDecodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-gamma97))
-	openJPEGDecodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-beta97))
-	openJPEGDecodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-alpha97))
+	interleaveHFloat32(data, dn, sn, even)
+	decodeStep1Float32(data, a, sn, float32(K97))
+	decodeStep1Float32(data, b, dn, float32(twoInvK97))
+	decodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-delta97))
+	decodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-gamma97))
+	decodeStep2Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-beta97))
+	decodeStep2Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-alpha97))
 	return data
 }
 
-func openJPEGInverse97_2DFloat32(data []float32, width, height, stride int, evenRow, evenCol bool) {
+func inverse97_2DFloat32(data []float32, width, height, stride int, evenRow, evenCol bool) {
 	if width > 1 {
 		row := make([]float32, width)
 		for y := 0; y < height; y++ {
 			for x := 0; x < width; x++ {
 				row[x] = data[y*stride+x]
 			}
-			row = openJPEGInverse97_1DFloat32(row, evenRow)
+			row = inverse97_1DFloat32(row, evenRow)
 			for x := 0; x < width; x++ {
 				data[y*stride+x] = row[x]
 			}
@@ -239,7 +239,7 @@ func openJPEGInverse97_2DFloat32(data []float32, width, height, stride int, even
 			for y := 0; y < height; y++ {
 				col[y] = data[y*stride+x]
 			}
-			col = openJPEGInverse97_1DFloat32(col, evenCol)
+			col = inverse97_1DFloat32(col, evenCol)
 			for y := 0; y < height; y++ {
 				data[y*stride+x] = col[y]
 			}
@@ -247,7 +247,7 @@ func openJPEGInverse97_2DFloat32(data []float32, width, height, stride int, even
 	}
 }
 
-func openJPEGInterleaveHFloat32(data []float32, dn, sn int32, even bool) {
+func interleaveHFloat32(data []float32, dn, sn int32, even bool) {
 	tmp := make([]float32, int(dn+sn))
 	if even {
 		for i := int32(0); i < sn; i++ {
@@ -267,13 +267,13 @@ func openJPEGInterleaveHFloat32(data []float32, dn, sn int32, even bool) {
 	copy(data, tmp)
 }
 
-func openJPEGDecodeStep1Float32(data []float32, start, end int32, c float32) {
+func decodeStep1Float32(data []float32, start, end int32, c float32) {
 	for i := int32(0); i < end; i++ {
 		data[start+2*i] *= c
 	}
 }
 
-func openJPEGDecodeStep2Float32(data []float32, flStart, fwStart, end, m int32, c float32) {
+func decodeStep2Float32(data []float32, flStart, fwStart, end, m int32, c float32) {
 	imax := min32(end, m)
 	if imax > 0 {
 		fw := fwStart
@@ -378,7 +378,7 @@ func TestEdgeCases97(t *testing.T) {
 
 	t.Run("Size 2", func(t *testing.T) {
 		data := []float64{10.5, 20.5}
-		want := openJPEGInverse97_1DFloat32([]float32{10.5, 20.5}, true)
+		want := inverse97_1DFloat32([]float32{10.5, 20.5}, true)
 
 		Inverse97_1D(data)
 
@@ -487,9 +487,9 @@ func TestLossyNature97(t *testing.T) {
 	data := ConvertInt32ToFloat32(original)
 
 	ForwardMultilevel97Float32WithParity(data, width, height, 2, 0, 0)
-	InverseMultilevel97OpenJPEGWithParity(data, width, height, 2, 0, 0)
+	InverseMultilevel97Float32WithParity(data, width, height, 2, 0, 0)
 
-	result := ConvertFloat32ToInt32OpenJPEG(data)
+	result := ConvertFloat32ToInt32(data)
 
 	// Calculate error
 	differences := 0

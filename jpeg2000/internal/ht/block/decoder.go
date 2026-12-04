@@ -48,7 +48,7 @@ func (h *Decoder) Decode(codeblock []byte, _ int) ([]int32, error) {
 	if h.bandNumbps <= 0 {
 		return nil, fmt.Errorf("HTJ2K OpenJPH cleanup decoding requires band precision context")
 	}
-	decoded, err := decodeOpenJPHCleanupWithMode(
+	decoded, err := decodeCleanupWithMode(
 		codeblock, h.width, h.height, h.bandNumbps, h.zeroBitplanes, h.irreversible,
 	)
 	if err != nil {

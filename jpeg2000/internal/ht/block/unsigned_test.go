@@ -24,7 +24,7 @@ func TestEncoderUnsignedValues(t *testing.T) {
 
 			t.Logf("Input (first 16): %v", tt.values[:16])
 
-			_, decoded := encodeDecodeOpenJPHCleanupForTest(t, width, height, tt.values)
+			_, decoded := encodeDecodeCleanupForTest(t, width, height, tt.values)
 
 			t.Logf("Decoded (first 16): %v", decoded[:16])
 

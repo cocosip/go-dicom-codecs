@@ -2,10 +2,10 @@ package t2
 
 import "testing"
 
-func TestNormalizeOpenJPEGReversibleT1Coefficients(t *testing.T) {
+func TestNormalizeReversibleT1Coefficients(t *testing.T) {
 	coeffs := []int32{-17, -3, -2, -1, 0, 1, 2, 3, 17}
 
-	normalizeOpenJPEGReversibleT1Coefficients(coeffs)
+	normalizeReversibleT1Coefficients(coeffs)
 
 	want := []int32{-8, -1, -1, 0, 0, 0, 1, 1, 8}
 	for i := range want {
@@ -15,7 +15,7 @@ func TestNormalizeOpenJPEGReversibleT1Coefficients(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGIrreversibleDequantizationPreservesHalfStep(t *testing.T) {
+func TestIrreversibleDequantizationPreservesHalfStep(t *testing.T) {
 	td := &TileDecoder{}
 	data := []float32{96, -96}
 

@@ -10,7 +10,7 @@ import (
 	pixel "github.com/cocosip/go-dicom/pkg/dicom/pixel"
 )
 
-func TestHTJ2KHeaderMatchesOpenJPHSignals(t *testing.T) {
+func TestHTJ2KHeaderMatchesReferenceSignals(t *testing.T) {
 	tests := []struct {
 		name        string
 		codec       *Codec

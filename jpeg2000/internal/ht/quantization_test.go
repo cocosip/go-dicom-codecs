@@ -10,8 +10,8 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
 )
 
-func TestOpenJPHIrreversibleSubbandToCodeblockVectors(t *testing.T) {
-	state := openJPHIrreversibleSubbandState(0xb718, 1, 0)
+func TestIrreversibleSubbandToCodeblockVectors(t *testing.T) {
+	state := irreversibleSubbandState(0xb718, 1, 0)
 	if state.kmax != 22 {
 		t.Fatalf("Kmax = %d, want 22", state.kmax)
 	}
@@ -24,26 +24,26 @@ func TestOpenJPHIrreversibleSubbandToCodeblockVectors(t *testing.T) {
 
 	coefficients := []float32{-0.5, -0.125, 0, 0.125, 0.49609375}
 	wantQuantized := []int32{-569105408, -142276352, 0, 142276352, 564659264}
-	if got := quantizeOpenJPHIrreversible(coefficients, state.deltaInv); !reflect.DeepEqual(got, wantQuantized) {
+	if got := quantizeIrreversible(coefficients, state.deltaInv); !reflect.DeepEqual(got, wantQuantized) {
 		t.Fatalf("quantized coefficients = %v, want %v", got, wantQuantized)
 	}
 	want := []uint32{0xa1ebdc00, 0x887af700, 0, 0x087af700, 0x21a80440}
-	if got := openJPHIrreversibleCodeblockWords(coefficients, state.deltaInv); !reflect.DeepEqual(got, want) {
+	if got := irreversibleCodeblockWords(coefficients, state.deltaInv); !reflect.DeepEqual(got, want) {
 		t.Fatalf("code-block words = %08x, want %08x", got, want)
 	}
 }
 
-func TestOpenJPHIrreversibleQuantizationMatchesNativeSIMDRounding(t *testing.T) {
+func TestIrreversibleQuantizationMatchesNativeSIMDRounding(t *testing.T) {
 	coefficient := math.Float32frombits(0x38e37023)
 	deltaInv := math.Float32frombits(0x4e0951f0)
 	want := []int32{62464}
 
-	if got := quantizeOpenJPHIrreversible([]float32{coefficient}, deltaInv); !reflect.DeepEqual(got, want) {
+	if got := quantizeIrreversible([]float32{coefficient}, deltaInv); !reflect.DeepEqual(got, want) {
 		t.Fatalf("quantized accepted-range coefficient = %v, want %v", got, want)
 	}
 }
 
-func TestOpenJPHIrreversibleQuantizationUsesPerSubbandQCDState(t *testing.T) {
+func TestIrreversibleQuantizationUsesPerSubbandQCDState(t *testing.T) {
 	coefficients := []float32{
 		-0.5, 0.5, -0.5, 0.5,
 		0.5, -0.5, 0.5, -0.5,
@@ -58,7 +58,7 @@ func TestOpenJPHIrreversibleQuantizationUsesPerSubbandQCDState(t *testing.T) {
 		287981056, -287981056, 145746512, -145746512,
 	}
 
-	got := applyOpenJPHIrreversibleQuantization(coefficients, 4, 4, 0, 0, 1, encodedSteps, 1)
+	got := applyIrreversibleQuantization(coefficients, 4, 4, 0, 0, 1, encodedSteps, 1)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("quantized subbands = %v, want %v", got, want)
 	}

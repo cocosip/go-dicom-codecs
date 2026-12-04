@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestOpenJPHSampleConversionVectors(t *testing.T) {
+func TestSampleConversionVectors(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		sample    int32
@@ -31,7 +31,7 @@ func TestOpenJPHSampleConversionVectors(t *testing.T) {
 	}
 }
 
-func TestOpenJPHIrreversibleSampleRoundingAndClamp(t *testing.T) {
+func TestIrreversibleSampleRoundingAndClamp(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		value    float32
@@ -54,7 +54,7 @@ func TestOpenJPHIrreversibleSampleRoundingAndClamp(t *testing.T) {
 	}
 }
 
-func TestPrepareIrreversibleDataNormalizesBeforeOpenJPHICT(t *testing.T) {
+func TestPrepareIrreversibleDataNormalizesBeforeICT(t *testing.T) {
 	params := DefaultEncodeParams(1, 1, 3, 8, false)
 	params.Lossless = false
 	params.EnableMCT = true

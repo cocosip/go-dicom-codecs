@@ -9,7 +9,7 @@ import (
 // TestT1ContextAlignmentToOpenJPEG verifies complete T1 context alignment
 // Reference: ISO/IEC 15444-1:2019 Annex D - EBCOT Tier-1 coding
 // OpenJPEG reference: t1_luts.h, t1.c
-func TestT1ContextAlignmentToOpenJPEG(t *testing.T) {
+func TestT1ContextAlignmentToReference(t *testing.T) {
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("T1 Context Alignment Validation Suite")
 	t.Log("Reference: OpenJPEG t1_luts.h")

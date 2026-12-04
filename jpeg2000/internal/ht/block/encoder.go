@@ -30,9 +30,9 @@ type Encoder struct {
 
 	// Scratch owned by this encoder and reused by every block it codes.
 	words []uint32
-	mel   *ojphMELWriter
-	vlc   *ojphVLCWriter
-	ms    *ojphMSWriter
+	mel   *melWriter
+	vlc   *vlcWriter
+	ms    *msWriter
 	eVal  []uint8
 	cxVal []uint8
 }
@@ -91,7 +91,7 @@ func (h *Encoder) Encode(data []int32, _ int, roishift int) ([]byte, error) {
 	if h.kmax <= 0 {
 		return nil, fmt.Errorf("HTJ2K OpenJPH cleanup encoding requires Kmax coding context")
 	}
-	return h.encodeOpenJPHCleanup(data)
+	return h.encodeCleanup(data)
 }
 
 // QuadInfo holds encoding information for a single quad

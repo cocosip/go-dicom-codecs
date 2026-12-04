@@ -16,7 +16,7 @@ func (w *countingPacketBitWriter) writeBits(int, int) {
 	w.writeBitsCalls++
 }
 
-func TestEncodeCodeBlockLengthsUsesOpenJPEGPassTermFlags(t *testing.T) {
+func TestEncodeCodeBlockLengthsUsesPassTermFlags(t *testing.T) {
 	cb := &PrecinctCodeBlock{
 		NumLenBits: 3,
 		Passes: []t1.PassData{

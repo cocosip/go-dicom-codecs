@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestOpenJPHRCTScalarVectors(t *testing.T) {
+func TestRCTScalarVectors(t *testing.T) {
 	tests := []struct {
 		r, g, b   int32
 		y, cb, cr int32
@@ -28,7 +28,7 @@ func TestOpenJPHRCTScalarVectors(t *testing.T) {
 	}
 }
 
-func TestOpenJPHICTScalarFloatBits(t *testing.T) {
+func TestICTScalarFloatBits(t *testing.T) {
 	tests := []struct {
 		r, g, b          float32
 		forward, inverse [3]uint32

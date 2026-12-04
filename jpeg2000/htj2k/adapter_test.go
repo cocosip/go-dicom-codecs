@@ -148,7 +148,7 @@ func TestCodecEncodeRejectsInvalidPixelBitMetadata(t *testing.T) {
 	}
 }
 
-func TestOpenJPHEncodeParamsSeparateStoredPrecisionFromAllocatedContainer(t *testing.T) {
+func TestEncodeParamsSeparateStoredPrecisionFromAllocatedContainer(t *testing.T) {
 	tests := []struct {
 		name        string
 		info        *dicomcodec.FrameInfo
@@ -185,7 +185,7 @@ func TestOpenJPHEncodeParamsSeparateStoredPrecisionFromAllocatedContainer(t *tes
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := openJPHEncodeParams(*tt.info, tt.params, tt.lossless, false)
+			got := encodeParams(*tt.info, tt.params, tt.lossless, false)
 			if got.Width != 17 || got.Height != 9 || got.Components != int(tt.info.SamplesPerPixel) ||
 				got.BitDepth != int(tt.info.BitDepth.BitsStored) || got.InputBitsAllocated != int(tt.info.BitDepth.BitsAllocated) ||
 				got.IsSigned != (tt.info.PixelRepresentation != 0) {

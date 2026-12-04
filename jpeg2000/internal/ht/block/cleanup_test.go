@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func encodeDecodeOpenJPHCleanupForTest(t *testing.T, width, height int, coeffs []int32) ([]byte, []int32) {
+func encodeDecodeCleanupForTest(t *testing.T, width, height int, coeffs []int32) ([]byte, []int32) {
 	t.Helper()
 	kmax := testKmaxForCoeffs(coeffs)
 	encoder := NewEncoder(width, height)
@@ -41,7 +41,7 @@ func testKmaxForCoeffs(coeffs []int32) int {
 	return kmax
 }
 
-func TestOpenJPHCleanupFirstPairStaysWithinKmax(t *testing.T) {
+func TestCleanupFirstPairStaysWithinKmax(t *testing.T) {
 	coeffs := []int32{
 		-64, -32, 0, 37,
 		-64, -32, 0, 37,
@@ -54,7 +54,7 @@ func TestOpenJPHCleanupFirstPairStaysWithinKmax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode failed: %v", err)
 	}
-	decoded, err := decodeOpenJPHCleanup(encoded, 4, 4, 9, 8)
+	decoded, err := decodeCleanup(encoded, 4, 4, 9, 8)
 	if err != nil {
 		t.Fatalf("decode cleanup failed: %v encoded=% X", err, encoded)
 	}
@@ -63,7 +63,7 @@ func TestOpenJPHCleanupFirstPairStaysWithinKmax(t *testing.T) {
 			t.Fatalf("decoded[%d] = %d, want %d encoded=% X", i, decoded[i], coeffs[i], encoded)
 		}
 	}
-	trace, err := traceOpenJPHCleanupFirstPair(encoded)
+	trace, err := traceCleanupFirstPair(encoded)
 	if err != nil {
 		t.Fatalf("trace cleanup failed: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestOpenJPHCleanupFirstPairStaysWithinKmax(t *testing.T) {
 	}
 }
 
-func TestOpenJPHCleanupSingleSampleRoundTrip(t *testing.T) {
+func TestCleanupSingleSampleRoundTrip(t *testing.T) {
 	coeffs := []int32{64}
 	encoder := NewEncoder(1, 1)
 	encoder.SetKMax(9)
@@ -81,11 +81,11 @@ func TestOpenJPHCleanupSingleSampleRoundTrip(t *testing.T) {
 		t.Fatalf("Encode failed: %v", err)
 	}
 
-	decoded, err := decodeOpenJPHCleanup(encoded, 1, 1, 9, 8)
+	decoded, err := decodeCleanup(encoded, 1, 1, 9, 8)
 	if err != nil {
 		t.Fatalf("decode cleanup failed: %v", err)
 	}
-	trace, err := traceOpenJPHCleanupFirstPair(encoded)
+	trace, err := traceCleanupFirstPair(encoded)
 	if err != nil {
 		t.Fatalf("trace cleanup failed: %v", err)
 	}
@@ -98,14 +98,14 @@ func TestOpenJPHCleanupSingleSampleRoundTrip(t *testing.T) {
 	}
 }
 
-func TestOpenJPHCleanupAllOnesAcrossQuadPairs(t *testing.T) {
+func TestCleanupAllOnesAcrossQuadPairs(t *testing.T) {
 	width, height := 8, 8
 	coeffs := make([]int32, width*height)
 	for i := range coeffs {
 		coeffs[i] = 1
 	}
 
-	encoded, decoded := encodeDecodeOpenJPHCleanupForTest(t, width, height, coeffs)
+	encoded, decoded := encodeDecodeCleanupForTest(t, width, height, coeffs)
 	for i := range coeffs {
 		if decoded[i] != coeffs[i] {
 			t.Fatalf("decoded[%d] = %d, want %d encoded=% X decoded=%v",
@@ -114,12 +114,12 @@ func TestOpenJPHCleanupAllOnesAcrossQuadPairs(t *testing.T) {
 	}
 }
 
-func TestOpenJPHCleanupSingleNonZeroDoesNotLeakEvents(t *testing.T) {
+func TestCleanupSingleNonZeroDoesNotLeakEvents(t *testing.T) {
 	width, height := 8, 8
 	coeffs := make([]int32, width*height)
 	coeffs[0] = 100
 
-	encoded, decoded := encodeDecodeOpenJPHCleanupForTest(t, width, height, coeffs)
+	encoded, decoded := encodeDecodeCleanupForTest(t, width, height, coeffs)
 	for i := range coeffs {
 		if decoded[i] != coeffs[i] {
 			t.Fatalf("decoded[%d] = %d, want %d encoded=% X",

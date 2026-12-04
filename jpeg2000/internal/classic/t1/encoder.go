@@ -39,7 +39,7 @@ type Encoder struct {
 	segmentation       bool // Use segmentation symbols
 	nmseDecFracBits    int  // Number of T1_NMSEDEC_FRACBITS already present in data
 	distortionWeight   float64
-	openJPEGDistortion struct {
+	distortionModel struct {
 		enabled  bool
 		mctNorm  float64
 		dwtNorm  float64
@@ -118,11 +118,11 @@ func (t1 *Encoder) Reset(width, height int) {
 	t1.roishift = 0
 	t1.nmseDecFracBits = 0
 	t1.distortionWeight = 1
-	t1.openJPEGDistortion.enabled = false
-	t1.openJPEGDistortion.mctNorm = 0
-	t1.openJPEGDistortion.dwtNorm = 0
-	t1.openJPEGDistortion.stepSize = 0
-	t1.openJPEGDistortion.log2Gain = 0
+	t1.distortionModel.enabled = false
+	t1.distortionModel.mctNorm = 0
+	t1.distortionModel.dwtNorm = 0
+	t1.distortionModel.stepSize = 0
+	t1.distortionModel.log2Gain = 0
 	t1.loadCoefficients(nil)
 }
 
@@ -189,7 +189,7 @@ func (t1 *Encoder) SetDistortionWeight(weight float64) {
 
 // SetOpenJPEGDistortionParameters configures opj_t1_getwmsedec-compatible
 // per-pass weighted MSE calculation for irreversible transforms.
-func (t1 *Encoder) SetOpenJPEGDistortionParameters(mctNorm, dwtNorm, stepSize float64, log2Gain int) {
+func (t1 *Encoder) SetDistortionParameters(mctNorm, dwtNorm, stepSize float64, log2Gain int) {
 	if mctNorm <= 0 {
 		mctNorm = 1
 	}
@@ -202,11 +202,11 @@ func (t1 *Encoder) SetOpenJPEGDistortionParameters(mctNorm, dwtNorm, stepSize fl
 	if log2Gain < 0 {
 		log2Gain = 0
 	}
-	t1.openJPEGDistortion.enabled = true
-	t1.openJPEGDistortion.mctNorm = mctNorm
-	t1.openJPEGDistortion.dwtNorm = dwtNorm
-	t1.openJPEGDistortion.stepSize = stepSize
-	t1.openJPEGDistortion.log2Gain = log2Gain
+	t1.distortionModel.enabled = true
+	t1.distortionModel.mctNorm = mctNorm
+	t1.distortionModel.dwtNorm = dwtNorm
+	t1.distortionModel.stepSize = stepSize
+	t1.distortionModel.log2Gain = log2Gain
 }
 
 // Encode encodes a code-block

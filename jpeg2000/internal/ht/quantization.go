@@ -57,7 +57,7 @@ func subbandParams(idx, numLevels int) (orient, level int) {
 	return orient, level
 }
 
-func calcOpenJPEGStepSizes97(numLevels int, scale float64) []float64 {
+func calcStepSizes97(numLevels int, scale float64) []float64 {
 	if numLevels <= 0 {
 		return []float64{scale}
 	}
@@ -113,7 +113,7 @@ func decodeQuantizationStepWithGain(encoded uint16, bitDepth, log2Gain int) floa
 // OpenJPEGRuntimeQuantizationSteps mirrors tcd.c band->stepsize initialization.
 // OpenJPEG writes QCD as mantissa/exponent, then decodes those encoded values
 // back into OPJ_FLOAT32 band steps before T1 quantization.
-func OpenJPEGRuntimeQuantizationSteps(encoded []uint16, numLevels, bitDepth int) []float64 {
+func RuntimeQuantizationSteps(encoded []uint16, numLevels, bitDepth int) []float64 {
 	steps := make([]float64, len(encoded))
 	for idx, step := range encoded {
 		orient, _ := subbandParams(idx, numLevels)
@@ -149,7 +149,7 @@ type QuantizationParams struct {
 	EncodedSteps []uint16
 }
 
-// CalculateQuantizationParams calculates quantization parameters based on quality.
+// CalculateDefaultQuantizationParams calculates quantization parameters based on quality.
 // quality: 1-100 (1 = maximum compression, 100 = minimal quantization/near-lossless)
 // numLevels: number of wavelet decomposition levels
 // bitDepth: original bit depth of the image
@@ -173,7 +173,7 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 
 	// Convert quality to a global scale and apply OpenJPEG norms for 9/7.
 	scale := qualityScale(quality)
-	params.StepSizes = calcOpenJPEGStepSizes97(numLevels, scale)
+	params.StepSizes = calcStepSizes97(numLevels, scale)
 
 	// Encode step sizes using OpenJPEG's stepsize encoding.
 	for i, stepSize := range params.StepSizes {
@@ -185,7 +185,7 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 
 // CalculateOpenJPEGQuantizationParams mirrors OpenJPEG's opj_dwt_calc_explicit_stepsizes
 // for the default irreversible 9/7 encoder path used by fo-dicom.Codecs.
-func CalculateOpenJPEGQuantizationParams(numLevels, bitDepth int) *QuantizationParams {
+func CalculateDefaultQuantizationParams(numLevels, bitDepth int) *QuantizationParams {
 	if numLevels < 0 {
 		numLevels = 0
 	}
@@ -211,18 +211,18 @@ func CalculateOpenJPEGQuantizationParams(numLevels, bitDepth int) *QuantizationP
 	return params
 }
 
-var openJPH97LowGain = []float64{1, 1.4021, 2.0304, 2.9012, 4.1153, 5.8245, 8.2388}
-var openJPH97HighGain = []float64{1.4425, 1.9669, 2.8839, 4.1475, 5.8946, 8.3472}
-var openJPH53LowBIBO = []float64{1, 1.5, 1.625, 1.6875, 1.6963, 1.7067, 1.7116}
-var openJPH53HighBIBO = []float64{2, 2.5, 2.75, 2.8047, 2.8198, 2.8410}
+var irreversible97LowGain = []float64{1, 1.4021, 2.0304, 2.9012, 4.1153, 5.8245, 8.2388}
+var irreversible97HighGain = []float64{1.4425, 1.9669, 2.8839, 4.1475, 5.8946, 8.3472}
+var reversible53LowBIBO = []float64{1, 1.5, 1.625, 1.6875, 1.6963, 1.7067, 1.7116}
+var reversible53HighBIBO = []float64{2, 2.5, 2.75, 2.8047, 2.8198, 2.8410}
 
-type openJPHIrreversibleState struct {
+type irreversibleState struct {
 	kmax     int
 	delta    float32
 	deltaInv float32
 }
 
-func openJPHIrreversibleSubbandState(encoded uint16, guardBits, band int) openJPHIrreversibleState {
+func irreversibleSubbandState(encoded uint16, guardBits, band int) irreversibleState {
 	bandScale := [...]float32{1, 2, 2, 4}
 	epsilon := int(encoded >> 11)
 	kmax := epsilon - 1 + guardBits
@@ -230,27 +230,27 @@ func openJPHIrreversibleSubbandState(encoded uint16, guardBits, band int) openJP
 	mantissa /= float32(1 << 11)
 	mantissa /= float32(uint32(1) << epsilon)
 	delta := mantissa / float32(uint32(1)<<(31-kmax))
-	return openJPHIrreversibleState{
+	return irreversibleState{
 		kmax:     kmax,
 		delta:    delta,
 		deltaInv: float32(1) / delta,
 	}
 }
 
-func quantizeOpenJPHIrreversible(coefficients []float32, deltaInv float32) []int32 {
+func quantizeIrreversible(coefficients []float32, deltaInv float32) []int32 {
 	quantized := make([]int32, len(coefficients))
 	for i, coefficient := range coefficients {
-		quantized[i] = quantizeOpenJPHNativeSIMD(coefficient, deltaInv)
+		quantized[i] = quantizeNativeSIMD(coefficient, deltaInv)
 	}
 	return quantized
 }
 
-func quantizeOpenJPHNativeSIMD(coefficient, deltaInv float32) int32 {
+func quantizeNativeSIMD(coefficient, deltaInv float32) int32 {
 	product := coefficient * deltaInv
 	return int32(math.RoundToEven(float64(product)))
 }
 
-func applyOpenJPHIrreversibleQuantization(
+func applyIrreversibleQuantization(
 	coefficients []float32,
 	width, height, x0, y0, numLevels int,
 	encodedSteps []uint16,
@@ -263,12 +263,12 @@ func applyOpenJPHIrreversibleQuantization(
 			if stepIndex < 0 || stepIndex >= len(encodedSteps) {
 				continue
 			}
-			state := openJPHIrreversibleSubbandState(encodedSteps[stepIndex], guardBits, band.band)
+			state := irreversibleSubbandState(encodedSteps[stepIndex], guardBits, band.band)
 			for y := 0; y < band.height; y++ {
 				row := (band.offsetY+y)*width + band.offsetX
 				for x := 0; x < band.width; x++ {
 					index := row + x
-					quantized[index] = quantizeOpenJPHNativeSIMD(coefficients[index], state.deltaInv)
+					quantized[index] = quantizeNativeSIMD(coefficients[index], state.deltaInv)
 				}
 			}
 		}
@@ -276,8 +276,8 @@ func applyOpenJPHIrreversibleQuantization(
 	return quantized
 }
 
-func openJPHIrreversibleCodeblockWords(coefficients []float32, deltaInv float32) []uint32 {
-	quantized := quantizeOpenJPHIrreversible(coefficients, deltaInv)
+func irreversibleCodeblockWords(coefficients []float32, deltaInv float32) []uint32 {
+	quantized := quantizeIrreversible(coefficients, deltaInv)
 	words := make([]uint32, len(quantized))
 	for i, value := range quantized {
 		if value < 0 {
@@ -290,13 +290,13 @@ func openJPHIrreversibleCodeblockWords(coefficients []float32, deltaInv float32)
 }
 
 // CalculateOpenJPHQuantizationParams mirrors OpenJPH param_qcd for HTJ2K.
-func CalculateOpenJPHQuantizationParams(numLevels, bitDepth int, lossless bool) *QuantizationParams {
-	return calculateOpenJPHQuantizationParams(numLevels, bitDepth, lossless, false)
+func CalculateHTQuantizationParams(numLevels, bitDepth int, lossless bool) *QuantizationParams {
+	return calculateHTQuantizationParams(numLevels, bitDepth, lossless, false)
 }
 
 // calculateOpenJPHQuantizationParams mirrors OpenJPH param_qcd for HTJ2K.
 // OpenJPH reserves one extra magnitude bit when COD enables RCT.
-func calculateOpenJPHQuantizationParams(numLevels, bitDepth int, lossless, usesRCT bool) *QuantizationParams {
+func calculateHTQuantizationParams(numLevels, bitDepth int, lossless, usesRCT bool) *QuantizationParams {
 	if numLevels < 0 {
 		numLevels = 0
 	}
@@ -310,11 +310,11 @@ func calculateOpenJPHQuantizationParams(numLevels, bitDepth int, lossless, usesR
 		}
 		values := make([]float64, 0, 3*numLevels+1)
 		appendExponent := func(v float64) { values = append(values, float64(precision)+math.Ceil(math.Log2(v*v))-1) }
-		appendExponent(openJPH53LowBIBO[numLevels])
+		appendExponent(reversible53LowBIBO[numLevels])
 		for d := numLevels; d > 0; d-- {
-			appendExponent(math.Sqrt(openJPH53LowBIBO[d] * openJPH53HighBIBO[d-1]))
-			appendExponent(math.Sqrt(openJPH53LowBIBO[d] * openJPH53HighBIBO[d-1]))
-			appendExponent(openJPH53HighBIBO[d-1])
+			appendExponent(math.Sqrt(reversible53LowBIBO[d] * reversible53HighBIBO[d-1]))
+			appendExponent(math.Sqrt(reversible53LowBIBO[d] * reversible53HighBIBO[d-1]))
+			appendExponent(reversible53HighBIBO[d-1])
 		}
 		encoded := make([]uint16, len(values))
 		for i, v := range values {
@@ -336,11 +336,11 @@ func calculateOpenJPHQuantizationParams(numLevels, bitDepth int, lossless, usesR
 		}
 		steps = append(steps, uint16(exp<<11|mant))
 	}
-	appendStep(base / (openJPH97LowGain[numLevels] * openJPH97LowGain[numLevels]))
+	appendStep(base / (irreversible97LowGain[numLevels] * irreversible97LowGain[numLevels]))
 	for d := numLevels; d > 0; d-- {
-		appendStep(base / (openJPH97LowGain[d] * openJPH97HighGain[d-1]))
-		appendStep(base / (openJPH97LowGain[d] * openJPH97HighGain[d-1]))
-		appendStep(base / (openJPH97HighGain[d-1] * openJPH97HighGain[d-1]))
+		appendStep(base / (irreversible97LowGain[d] * irreversible97HighGain[d-1]))
+		appendStep(base / (irreversible97LowGain[d] * irreversible97HighGain[d-1]))
+		appendStep(base / (irreversible97HighGain[d-1] * irreversible97HighGain[d-1]))
 	}
 	return &QuantizationParams{Style: 2, GuardBits: 1, EncodedSteps: steps}
 }

@@ -50,7 +50,7 @@ func TestEncoderDecoder(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoded, decoded := encodeDecodeOpenJPHCleanupForTest(t, tt.width, tt.height, tt.data)
+			encoded, decoded := encodeDecodeCleanupForTest(t, tt.width, tt.height, tt.data)
 
 			// Compare
 			if len(decoded) != len(tt.data) {

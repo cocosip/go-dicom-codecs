@@ -37,7 +37,7 @@ type Decoder struct {
 	resetctx               bool // Reset context on each pass
 	termall                bool // Terminate all passes
 	segmentation           bool // Use segmentation symbols
-	openJPEGReconstruction bool // Use OpenJPEG T1 decode reconstruction centers
+	reconstruction bool // Use OpenJPEG T1 decode reconstruction centers
 }
 
 // NewT1Decoder creates a new Tier-1 decoder
@@ -85,8 +85,8 @@ func (t1 *Decoder) Reset(width, height int) {
 
 // SetOpenJPEGReconstruction switches decoded coefficient reconstruction to
 // OpenJPEG's one-plus-half / poshalf rules.
-func (t1 *Decoder) SetOpenJPEGReconstruction(enabled bool) {
-	t1.openJPEGReconstruction = enabled
+func (t1 *Decoder) SetReconstruction(enabled bool) {
+	t1.reconstruction = enabled
 }
 
 // DecodeWithBitplane decodes a code-block starting from a specific bitplane
@@ -671,7 +671,7 @@ func refineReconstructedValue(current int32, bitplane int, bit int) int32 {
 }
 
 func (t1 *Decoder) reconstructSignificantValue(bitplane int, sign int) int32 {
-	if t1.openJPEGReconstruction {
+	if t1.reconstruction {
 		return reconstructSignificantValue(bitplane, sign)
 	}
 	val := int32(1) << uint(bitplane)
@@ -682,7 +682,7 @@ func (t1 *Decoder) reconstructSignificantValue(bitplane int, sign int) int32 {
 }
 
 func (t1 *Decoder) refineReconstructedValue(current int32, bitplane int, bit int) int32 {
-	if t1.openJPEGReconstruction {
+	if t1.reconstruction {
 		return refineReconstructedValue(current, bitplane, bit)
 	}
 	if bit == 0 {

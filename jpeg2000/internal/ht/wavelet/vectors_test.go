@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestOpenJPHReversible53ScalarVectors(t *testing.T) {
+func TestReversible53ScalarVectors(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		even  bool
@@ -31,7 +31,7 @@ func TestOpenJPHReversible53ScalarVectors(t *testing.T) {
 	}
 }
 
-func TestOpenJPHIrreversible97ScalarFloatBits(t *testing.T) {
+func TestIrreversible97ScalarFloatBits(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		even        bool
@@ -72,7 +72,7 @@ func TestOpenJPHIrreversible97ScalarFloatBits(t *testing.T) {
 	}
 }
 
-func TestOpenJPHIrreversible97OddOrigin2DFloatBits(t *testing.T) {
+func TestIrreversible97OddOrigin2DFloatBits(t *testing.T) {
 	got := []float32{
 		-0.5, -0.375, -0.25,
 		-0.125, 0, 0.125,
@@ -105,11 +105,11 @@ func TestOpenJPHIrreversible97OddOrigin2DFloatBits(t *testing.T) {
 	}
 }
 
-func TestOpenJPHIrreversibleOutputScalesBeforeNativeSIMDRounding(t *testing.T) {
+func TestIrreversibleOutputScalesBeforeNativeSIMDRounding(t *testing.T) {
 	input := []float32{0.001953125, -0.001953125, 0.25, -0.25}
 	want := []int32{0, 0, 64, -64}
 
-	got := ConvertFloat32ToInt32OpenJPH(input, 8)
+	got := ConvertFloat32ToInt32(input, 8)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("irreversible output samples = %v, want %v", got, want)
 	}

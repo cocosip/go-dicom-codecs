@@ -2,7 +2,7 @@ package t1
 
 import "testing"
 
-func TestOpenJPEGLayeredEncodeDoesNotTerminateAtLayerBoundariesWhenCblkStyleIsZero(t *testing.T) {
+func TestLayeredEncodeDoesNotTerminateAtLayerBoundariesWhenCblkStyleIsZero(t *testing.T) {
 	data := make([]int32, 64)
 	for i := range data {
 		data[i] = int32((i % 31) + 1)
@@ -24,7 +24,7 @@ func TestOpenJPEGLayeredEncodeDoesNotTerminateAtLayerBoundariesWhenCblkStyleIsZe
 	}
 }
 
-func TestOpenJPEGLayeredDistortionUsesNMSEReductionLookup(t *testing.T) {
+func TestLayeredDistortionUsesNMSEReductionLookup(t *testing.T) {
 	enc := NewT1Encoder(1, 1, 0)
 	passes, _, err := enc.EncodeLayered([]int32{1}, 1, 0, nil, 0x00)
 	if err != nil {
@@ -40,10 +40,10 @@ func TestOpenJPEGLayeredDistortionUsesNMSEReductionLookup(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLayeredDistortionUsesNativeWeightedMSEOperationOrder(t *testing.T) {
+func TestLayeredDistortionUsesNativeWeightedMSEOperationOrder(t *testing.T) {
 	enc := NewT1Encoder(1, 1, 0)
 	enc.SetNMSEDecFractionalBits(6)
-	enc.SetOpenJPEGDistortionParameters(1.805, 2.022, 0.8671875, 1)
+	enc.SetDistortionParameters(1.805, 2.022, 0.8671875, 1)
 
 	passes, _, err := enc.EncodeLayered([]int32{1 << 6}, 1, 0, nil, 0x00)
 	if err != nil {
@@ -64,7 +64,7 @@ func TestOpenJPEGLayeredDistortionUsesNativeWeightedMSEOperationOrder(t *testing
 	}
 }
 
-func TestOpenJPEGLayeredAllZeroBlockHasNoPasses(t *testing.T) {
+func TestLayeredAllZeroBlockHasNoPasses(t *testing.T) {
 	enc := NewT1Encoder(4, 4, 0)
 	passes, data, err := enc.EncodeLayered(make([]int32, 16), 1, 0, nil, 0x00)
 	if err != nil {
@@ -78,7 +78,7 @@ func TestOpenJPEGLayeredAllZeroBlockHasNoPasses(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLayeredSubFractionalCoefficientHasNoPasses(t *testing.T) {
+func TestLayeredSubFractionalCoefficientHasNoPasses(t *testing.T) {
 	enc := NewT1Encoder(1, 1, 0)
 	enc.SetNMSEDecFractionalBits(6)
 

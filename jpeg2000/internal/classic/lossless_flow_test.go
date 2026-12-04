@@ -8,7 +8,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
 )
 
-func TestOpenJPEGLosslessMultiLayerCODDoesNotEnableTERMALL(t *testing.T) {
+func TestLosslessMultiLayerCODDoesNotEnableTERMALL(t *testing.T) {
 	params := DefaultEncodeParams(64, 64, 1, 16, false)
 	params.Lossless = true
 	params.NumLayers = 8
@@ -30,7 +30,7 @@ func TestOpenJPEGLosslessMultiLayerCODDoesNotEnableTERMALL(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGVersionCOMUsesDefaultComment(t *testing.T) {
+func TestVersionCOMUsesDefaultComment(t *testing.T) {
 	params := DefaultEncodeParams(8, 8, 1, 8, false)
 	var buf bytes.Buffer
 
@@ -53,21 +53,21 @@ func TestOpenJPEGVersionCOMUsesDefaultComment(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLayerBudgetSubtractsMainHeaderBytes(t *testing.T) {
+func TestLayerBudgetSubtractsMainHeaderBytes(t *testing.T) {
 	params := DefaultEncodeParams(852, 1100, 1, 8, false)
 	params.NumLayers = 8
 	params.LayerRates = []float64{1280, 640, 320, 160, 80, 40, 20, 0}
 
 	enc := NewEncoder(params)
-	enc.openJPEGMainHeaderBytes = 119
-	budgets := enc.openJPEGLayerBudgets(1_000_000)
+	enc.mainHeaderBytes = 119
+	budgets := enc.layerBudgets(1_000_000)
 
 	if got, want := budgets[0], 614.0; got != want {
 		t.Fatalf("first layer budget = %.0f, want %.0f", got, want)
 	}
 }
 
-func TestOpenJPEGLossyQCDMatchesFoDicomDefaultSteps(t *testing.T) {
+func TestLossyQCDMatchesFoDicomDefaultSteps(t *testing.T) {
 	params := DefaultEncodeParams(852, 1100, 1, 8, false)
 	params.Lossless = false
 	params.NumLayers = 7
@@ -91,7 +91,7 @@ func TestOpenJPEGLossyQCDMatchesFoDicomDefaultSteps(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLossyQuantizationRoundsAfterT1FractionalScaling(t *testing.T) {
+func TestLossyQuantizationRoundsAfterT1FractionalScaling(t *testing.T) {
 	params := DefaultEncodeParams(1, 1, 1, 8, false)
 	params.Lossless = false
 	enc := NewEncoder(params)
@@ -104,7 +104,7 @@ func TestOpenJPEGLossyQuantizationRoundsAfterT1FractionalScaling(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLossyDistortionWeightUsesRuntimeStepAndDWTNorm(t *testing.T) {
+func TestLossyDistortionWeightUsesRuntimeStepAndDWTNorm(t *testing.T) {
 	params := DefaultEncodeParams(64, 64, 1, 8, false)
 	params.Lossless = false
 	params.NumLevels = 5
@@ -125,10 +125,10 @@ func TestOpenJPEGLossyDistortionWeightUsesRuntimeStepAndDWTNorm(t *testing.T) {
 		t.Fatalf("passes = %d, want 1", len(passes))
 	}
 
-	quantParams := CalculateOpenJPEGQuantizationParams(params.NumLevels, params.BitDepth)
+	quantParams := CalculateDefaultQuantizationParams(params.NumLevels, params.BitDepth)
 	steps := RuntimeQuantizationSteps(quantParams.EncodedSteps, params.NumLevels, params.BitDepth)
 	step := steps[subbandIndexForResolutionBand(params.NumLevels, 4, 1)]
-	want := 8192.0 * openJPEGDistortionWeight(false, params.NumLevels-4, 1, step)
+	want := 8192.0 * blockDistortionWeight(false, params.NumLevels-4, 1, step)
 
 	if got := passes[0].Distortion; got != want {
 		t.Fatalf("distortion = %.12g, want OpenJPEG weighted MSE %.12g", got, want)

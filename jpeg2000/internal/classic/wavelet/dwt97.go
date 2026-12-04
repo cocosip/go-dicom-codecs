@@ -190,13 +190,13 @@ func Inverse97_1D(data []float64) {
 	Inverse97_1DWithParity(data, true)
 }
 
-// Inverse97_1DWithParity performs the inverse 9/7 wavelet transform on a 1D signal.
+// Inverse97_1DFloat32WithParity performs the inverse 9/7 wavelet transform on a 1D signal.
 // even=true means low-pass starts at even indices (cas=0). even=false means odd (cas=1).
 //
 // This reverses the OpenJPEG forward transform to ensure 100% compatibility.
 func Inverse97_1DWithParity(data []float64, even bool) {
 	floatData := ConvertFloat64ToFloat32(data)
-	Inverse97_1DOpenJPEGWithParity(floatData, even)
+	Inverse97_1DFloat32WithParity(floatData, even)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
@@ -205,7 +205,7 @@ func Inverse97_1DWithParity(data []float64, even bool) {
 // Inverse97_1DOpenJPEGWithParity performs OpenJPEG's irreversible 9/7 inverse
 // decode path. It uses float32 arithmetic, opj_K for low-pass samples, and
 // OpenJPEG's historic two_invK high-pass scaling.
-func Inverse97_1DOpenJPEGWithParity(data []float32, even bool) {
+func Inverse97_1DFloat32WithParity(data []float32, even bool) {
 	width := len(data)
 	if width <= 1 {
 		return
@@ -230,12 +230,12 @@ func Inverse97_1DOpenJPEGWithParity(data []float32, even bool) {
 	}
 
 	interleaveH97Float32(data, dn, sn, even)
-	decodeStep1OpenJPEG97Float32(data, a, sn, float32(K97))
-	decodeStep1OpenJPEG97Float32(data, b, dn, float32(twoInvK97))
-	decodeStep2OpenJPEG97Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-delta97))
-	decodeStep2OpenJPEG97Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-gamma97))
-	decodeStep2OpenJPEG97Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-beta97))
-	decodeStep2OpenJPEG97Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-alpha97))
+	decodeStep197Float32(data, a, sn, float32(K97))
+	decodeStep197Float32(data, b, dn, float32(twoInvK97))
+	decodeStep297Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-delta97))
+	decodeStep297Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-gamma97))
+	decodeStep297Float32(data, b, a+1, sn, min32(sn, dn-a), float32(-beta97))
+	decodeStep297Float32(data, a, b+1, dn, min32(dn, sn-b), float32(-alpha97))
 }
 
 func interleaveH97Float32(data []float32, dn, sn int32, even bool) {
@@ -276,13 +276,13 @@ func Forward97_2DWithParity(data []float64, width, height, stride int, evenRow, 
 	}
 }
 
-func decodeStep1OpenJPEG97Float32(data []float32, start, end int32, c float32) {
+func decodeStep197Float32(data []float32, start, end int32, c float32) {
 	for i := int32(0); i < end; i++ {
 		data[start+2*i] = float32Mul(data[start+2*i], c)
 	}
 }
 
-func decodeStep2OpenJPEG97Float32(data []float32, flStart, fwStart, end, m int32, c float32) {
+func decodeStep297Float32(data []float32, flStart, fwStart, end, m int32, c float32) {
 	imax := min32(end, m)
 	if imax > 0 {
 		fw := fwStart
@@ -328,11 +328,11 @@ func Inverse97_2D(data []float64, width, height, stride int) {
 	Inverse97_2DWithParity(data, width, height, stride, true, true)
 }
 
-// Inverse97_2DWithParity performs the inverse 9/7 wavelet transform on a 2D image
+// Inverse97_2DFloat32WithParity performs the inverse 9/7 wavelet transform on a 2D image
 // IMPORTANT: Inverse order - HORIZONTAL (rows) first, then VERTICAL (columns).
 func Inverse97_2DWithParity(data []float64, width, height, stride int, evenRow, evenCol bool) {
 	floatData := ConvertFloat64ToFloat32(data)
-	Inverse97_2DOpenJPEGWithParity(floatData, width, height, stride, evenRow, evenCol)
+	Inverse97_2DFloat32WithParity(floatData, width, height, stride, evenRow, evenCol)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
@@ -354,20 +354,20 @@ func ForwardMultilevel97WithParity(data []float64, width, height, levels int, x0
 
 // Inverse97_2DOpenJPEGWithParity matches OpenJPEG's opj_dwt_decode_tile_97
 // order: horizontal rows first, then vertical columns.
-func Inverse97_2DOpenJPEGWithParity(data []float32, width, height, stride int, evenRow, evenCol bool) {
+func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, evenRow, evenCol bool) {
 	if width <= 1 && height <= 1 {
 		return
 	}
 
 	if width > 1 {
 		for y := 0; y < height; y++ {
-			Inverse97_1DOpenJPEGWithParity(data[y*stride:y*stride+width], evenRow)
+			Inverse97_1DFloat32WithParity(data[y*stride:y*stride+width], evenRow)
 		}
 	}
 
 	if height > 1 {
 		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
-			Inverse97_1DOpenJPEGWithParity(line, evenCol)
+			Inverse97_1DFloat32WithParity(line, evenCol)
 		})
 	}
 }
@@ -399,10 +399,10 @@ func InverseMultilevel97(data []float64, width, height, levels int) {
 	InverseMultilevel97WithParity(data, width, height, levels, 0, 0)
 }
 
-// InverseMultilevel97WithParity performs multilevel 9/7 wavelet reconstruction with origin parity
+// InverseMultilevel97Float32WithParity performs multilevel 9/7 wavelet reconstruction with origin parity
 func InverseMultilevel97WithParity(data []float64, width, height, levels int, x0, y0 int) {
 	floatData := ConvertFloat64ToFloat32(data)
-	InverseMultilevel97OpenJPEGWithParity(floatData, width, height, levels, x0, y0)
+	InverseMultilevel97Float32WithParity(floatData, width, height, levels, x0, y0)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
@@ -410,7 +410,7 @@ func InverseMultilevel97WithParity(data []float64, width, height, levels int, x0
 
 // InverseMultilevel97OpenJPEGWithParity reconstructs OpenJPEG irreversible
 // decoder samples from dequantized float32 subbands.
-func InverseMultilevel97OpenJPEGWithParity(data []float32, width, height, levels int, x0, y0 int) {
+func InverseMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int) {
 	originalStride := width
 
 	levelWidths := make([]int, levels+1)
@@ -434,7 +434,7 @@ func InverseMultilevel97OpenJPEGWithParity(data []float32, width, height, levels
 		evenRow := isEven(levelX0[level])
 		evenCol := isEven(levelY0[level])
 
-		Inverse97_2DOpenJPEGWithParity(data, curWidth, curHeight, originalStride, evenRow, evenCol)
+		Inverse97_2DFloat32WithParity(data, curWidth, curHeight, originalStride, evenRow, evenCol)
 	}
 }
 
@@ -458,7 +458,7 @@ func ConvertInt32ToFloat32(data []int32) []float32 {
 
 // ConvertFloat32ToInt32OpenJPEG rounds like OpenJPEG's opj_lrintf-based
 // irreversible decode finalization.
-func ConvertFloat32ToInt32OpenJPEG(data []float32) []int32 {
+func ConvertFloat32ToInt32(data []float32) []int32 {
 	result := make([]int32, len(data))
 	for i, v := range data {
 		result[i] = int32(roundFloat32ToNearestEven(v))

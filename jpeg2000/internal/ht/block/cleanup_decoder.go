@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"math/bits"
 	"sync"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
-type ojphMELReader struct {
+type melReader struct {
 	data    []byte
 	pos     int
 	size    int
@@ -18,11 +20,11 @@ type ojphMELReader struct {
 	bitBuf  []uint8
 }
 
-func newOJPHMELReader(data []byte) *ojphMELReader {
-	return &ojphMELReader{data: data, size: len(data) - 1}
+func newMELReader(data []byte) *melReader {
+	return &melReader{data: data, size: len(data) - 1}
 }
 
-func (m *ojphMELReader) getRun() int {
+func (m *melReader) getRun() int {
 	if !m.inited {
 		m.init()
 	}
@@ -38,11 +40,11 @@ func (m *ojphMELReader) getRun() int {
 	return run
 }
 
-func (m *ojphMELReader) init() {
+func (m *melReader) init() {
 	m.inited = true
 }
 
-func (m *ojphMELReader) decodeMore() {
+func (m *melReader) decodeMore() {
 	for m.numRuns < 8 {
 		eval := MelE[m.k]
 		run := 0
@@ -71,7 +73,7 @@ func (m *ojphMELReader) decodeMore() {
 	}
 }
 
-func (m *ojphMELReader) readBit() uint8 {
+func (m *melReader) readBit() uint8 {
 	for len(m.bitBuf) == 0 {
 		if m.size <= 0 {
 			return 1
@@ -99,26 +101,26 @@ func (m *ojphMELReader) readBit() uint8 {
 	return b
 }
 
-type ojphMSReader struct {
+type msReader struct {
 	dec *MagSgnDecoder
 }
 
-func newOJPHMSReader(data []byte) *ojphMSReader {
-	return &ojphMSReader{dec: NewMagSgnDecoder(data)}
+func newMSReader(data []byte) *msReader {
+	return &msReader{dec: NewMagSgnDecoder(data)}
 }
 
-func (m *ojphMSReader) fetch(n int) uint32 {
+func (m *msReader) fetch(n int) uint32 {
 	v, _ := m.dec.readBits(n)
 	return uint32(v)
 }
 
-func decodeOpenJPHCleanup(codeblock []byte, width, height, kmax, missingMSBs int) ([]int32, error) {
-	return decodeOpenJPHCleanupWithMode(codeblock, width, height, kmax, missingMSBs, false)
+func decodeCleanup(codeblock []byte, width, height, kmax, missingMSBs int) ([]int32, error) {
+	return decodeCleanupWithMode(codeblock, width, height, kmax, missingMSBs, false)
 }
 
-func decodeOpenJPHCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs int, irreversible bool) ([]int32, error) {
+func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs int, irreversible bool) ([]int32, error) {
 	if len(codeblock) == 0 {
-		return make([]int32, width*height), nil
+		return planepool.AcquireBlock(width * height), nil
 	}
 	if kmax <= 0 {
 		return nil, fmt.Errorf("missing HTJ2K Kmax")
@@ -138,39 +140,39 @@ func decodeOpenJPHCleanupWithMode(codeblock []byte, width, height, kmax, missing
 	p := uint(30 - missingMSBs)
 	sstr := ((width + 2) + 7) &^ 7
 
-	scratch := ojphScratchPool.Get().([]uint16)
+	scratch := scratchPool.Get().([]uint16)
 	if cap(scratch) < sstr*((height+1)/2+1)+8 {
 		scratch = make([]uint16, sstr*((height+1)/2+1)+8)
 	}
 	scratch = scratch[:sstr*((height+1)/2+1)+8]
 	clear(scratch)
-	defer ojphScratchPool.Put(scratch[:0])
+	defer scratchPool.Put(scratch[:0])
 
-	cb := ojphMSOutPool.Get().([]uint32)
+	cb := msOutPool.Get().([]uint32)
 	if cap(cb) < width*height {
 		cb = make([]uint32, width*height)
 	}
 	cb = cb[:width*height]
-	defer ojphMSOutPool.Put(cb[:0])
+	defer msOutPool.Put(cb[:0])
 
-	mel := newOJPHMELReader(cleanupData)
+	mel := newMELReader(cleanupData)
 	vlc := NewVLCDecoder(cleanupData)
 	reverse := &reverseBitReader{data: cleanupData}
 	vlc.reader = reverse
 	vlc.reverse = reverse
-	state := ojphCleanupState{mel: mel, vlc: vlc, run: mel.getRun()}
-	decodeOpenJPHInitialRow(scratch, width, &state)
+	state := cleanupState{mel: mel, vlc: vlc, run: mel.getRun()}
+	decodeInitialRow(scratch, width, &state)
 	initialSentinel := ((width + 3) / 4) * 4
 	scratch[initialSentinel+0] = 0
 	scratch[initialSentinel+1] = 0
 
-	decodeOpenJPHRemainingRows(scratch, width, height, sstr, &state)
+	decodeRemainingRows(scratch, width, height, sstr, &state)
 
-	if err := decodeOJPHScratchMagSgn(magsgnData, scratch, cb, width, height, sstr, p, missingMSBs); err != nil {
+	if err := decodeScratchMagSgn(magsgnData, scratch, cb, width, height, sstr, p, missingMSBs); err != nil {
 		return nil, err
 	}
 
-	out := make([]int32, width*height)
+	out := planepool.AcquireBlock(width * height)
 	shift := uint(31 - kmax)
 	for i, v := range cb {
 		magnitude := v & 0x7FFFFFFF
@@ -189,17 +191,17 @@ func decodeOpenJPHCleanupWithMode(codeblock []byte, width, height, kmax, missing
 // The per-code-block scratch buffers are not retained past the decode, so a
 // pool keeps a stream of small blocks from churning the heap.
 var (
-	ojphScratchPool = sync.Pool{New: func() any { return make([]uint16, 0, 4096) }}
-	ojphMSOutPool   = sync.Pool{New: func() any { return make([]uint32, 0, 4096) }}
+	scratchPool = sync.Pool{New: func() any { return make([]uint16, 0, 4096) }}
+	msOutPool   = sync.Pool{New: func() any { return make([]uint32, 0, 4096) }}
 )
 
-type ojphCleanupState struct {
-	mel *ojphMELReader
+type cleanupState struct {
+	mel *melReader
 	vlc *VLCDecoder
 	run int
 }
 
-func (s *ojphCleanupState) applyZeroRun(entry VLCLookupEntry) VLCLookupEntry {
+func (s *cleanupState) applyZeroRun(entry VLCLookupEntry) VLCLookupEntry {
 	s.run -= 2
 	if s.run != -1 {
 		entry = 0
@@ -210,7 +212,7 @@ func (s *ojphCleanupState) applyZeroRun(entry VLCLookupEntry) VLCLookupEntry {
 	return entry
 }
 
-func decodeOpenJPHInitialRow(scratch []uint16, width int, state *ojphCleanupState) {
+func decodeInitialRow(scratch []uint16, width int, state *cleanupState) {
 	cq := 0
 	for x, sp := 0, 0; x < width; sp += 4 {
 		t0 := VLCLookupTable0[cq+int(state.vlc.readerPeek()&0x7F)]
@@ -244,13 +246,13 @@ func decodeOpenJPHInitialRow(scratch []uint16, width int, state *ojphCleanupStat
 				state.run = state.mel.getRun()
 			}
 		}
-		u0, u1 := decodeOJPHUVLC(true, uvlcMode, state.vlc)
+		u0, u1 := decodeUVLC(true, uvlcMode, state.vlc)
 		scratch[sp+1] = uint16(1 + u0)
 		scratch[sp+3] = uint16(1 + u1)
 	}
 }
 
-func decodeOpenJPHRemainingRows(scratch []uint16, width, height, sstr int, state *ojphCleanupState) {
+func decodeRemainingRows(scratch []uint16, width, height, sstr int, state *cleanupState) {
 	for y := 2; y < height; y += 2 {
 		cq := 0
 		sp := (y >> 1) * sstr
@@ -280,7 +282,7 @@ func decodeOpenJPHRemainingRows(scratch []uint16, width, height, sstr int, state
 			cq |= int(scratch[sp-sstr+2] & 0x80)
 			state.vlc.readerAdvance(int(t1 & 0x7))
 
-			u0, u1 := decodeOJPHUVLC(false, int((t0&0x8)<<3)|int((t1&0x8)<<4), state.vlc)
+			u0, u1 := decodeUVLC(false, int((t0&0x8)<<3)|int((t1&0x8)<<4), state.vlc)
 			scratch[sp+1] = uint16(u0)
 			scratch[sp+3] = uint16(u1)
 		}
@@ -289,7 +291,7 @@ func decodeOpenJPHRemainingRows(scratch []uint16, width, height, sstr int, state
 	}
 }
 
-func decodeOJPHUVLC(initial bool, mode int, vlc *VLCDecoder) (int, int) {
+func decodeUVLC(initial bool, mode int, vlc *VLCDecoder) (int, int) {
 	vlcVal := vlc.readerPeek()
 	tableIndex := mode + int(vlcVal&0x3F)
 	var entry UVLCDecodeEntry
@@ -309,9 +311,9 @@ func decodeOJPHUVLC(initial bool, mode int, vlc *VLCDecoder) (int, int) {
 	return u0, u1
 }
 
-func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, width, height, sstr int, p uint, missingMSBs int) error {
+func decodeScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, width, height, sstr int, p uint, missingMSBs int) error {
 	mmsbp2 := missingMSBs + 2
-	ms := newOJPHMSReader(magsgnData)
+	ms := newMSReader(magsgnData)
 	vnScratch := make([]uint32, width+4)
 
 	prevVN := uint32(0)
@@ -323,9 +325,9 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 		if uq > mmsbp2 {
 			return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", uq, mmsbp2)
 		}
-		v0, _ := decodeOJPHSampleMS0(ms, inf, uq, p)
+		v0, _ := decodeSampleMS0(ms, inf, uq, p)
 		out[x] = v0
-		v1, v1vn := decodeOJPHSampleMS1(ms, inf, uq, p)
+		v1, v1vn := decodeSampleMS1(ms, inf, uq, p)
 		if height > 1 {
 			out[width+x] = v1
 		}
@@ -337,9 +339,9 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 			vp++
 			break
 		}
-		v2, _ := decodeOJPHSampleMS2(ms, inf, uq, p)
+		v2, _ := decodeSampleMS2(ms, inf, uq, p)
 		out[x] = v2
-		v3, v3vn := decodeOJPHSampleMS3(ms, inf, uq, p)
+		v3, v3vn := decodeSampleMS3(ms, inf, uq, p)
 		if height > 1 {
 			out[width+x] = v3
 		}
@@ -366,9 +368,9 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 			if Uq > mmsbp2 {
 				return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", Uq, mmsbp2)
 			}
-			v0, _ := decodeOJPHSampleMS0(ms, inf, Uq, p)
+			v0, _ := decodeSampleMS0(ms, inf, Uq, p)
 			out[y*width+x] = v0
-			v1, v1vn := decodeOJPHSampleMS1(ms, inf, Uq, p)
+			v1, v1vn := decodeSampleMS1(ms, inf, Uq, p)
 			if y+1 < height {
 				out[(y+1)*width+x] = v1
 			}
@@ -380,9 +382,9 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 				vp++
 				break
 			}
-			v2, _ := decodeOJPHSampleMS2(ms, inf, Uq, p)
+			v2, _ := decodeSampleMS2(ms, inf, Uq, p)
 			out[y*width+x] = v2
-			v3, v3vn := decodeOJPHSampleMS3(ms, inf, Uq, p)
+			v3, v3vn := decodeSampleMS3(ms, inf, Uq, p)
 			if y+1 < height {
 				out[(y+1)*width+x] = v3
 			}
@@ -395,7 +397,7 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 	return nil
 }
 
-type ojphCleanupTrace struct {
+type cleanupTrace struct {
 	VLCVal   uint32
 	T0       VLCLookupEntry
 	T1       VLCLookupEntry
@@ -404,12 +406,12 @@ type ojphCleanupTrace struct {
 	U1       int
 }
 
-func traceOpenJPHCleanupFirstPair(codeblock []byte) (ojphCleanupTrace, error) {
+func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
 	_, cleanupData, err := parseStandardSegments(codeblock)
 	if err != nil {
-		return ojphCleanupTrace{}, err
+		return cleanupTrace{}, err
 	}
-	mel := newOJPHMELReader(cleanupData)
+	mel := newMELReader(cleanupData)
 	vlc := NewVLCDecoder(cleanupData)
 	reverse := &reverseBitReader{data: cleanupData}
 	vlc.reader = reverse
@@ -444,8 +446,8 @@ func traceOpenJPHCleanupFirstPair(codeblock []byte) (ojphCleanupTrace, error) {
 			_ = mel.getRun()
 		}
 	}
-	u0, u1 := decodeOJPHUVLC(true, uvlcMode, vlc)
-	return ojphCleanupTrace{
+	u0, u1 := decodeUVLC(true, uvlcMode, vlc)
+	return cleanupTrace{
 		VLCVal:   vlcVal,
 		T0:       t0,
 		T1:       t1,
@@ -455,7 +457,7 @@ func traceOpenJPHCleanupFirstPair(codeblock []byte) (ojphCleanupTrace, error) {
 	}, nil
 }
 
-type ojphDecodedSample struct {
+type decodedSample struct {
 	val uint32
 	vn  uint32
 }
@@ -463,7 +465,7 @@ type ojphDecodedSample struct {
 // The four sample positions are separate functions so the shift amounts stay
 // constant and each one inlines into the magnitude decode loop; the generic
 // function took the bit index as a parameter and never inlined.
-func decodeOJPHSampleMS0(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+func decodeSampleMS0(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {
 	if inf&0x10 == 0 {
 		return 0, 0
 	}
@@ -473,7 +475,7 @@ func decodeOJPHSampleMS0(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, 
 	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
 }
 
-func decodeOJPHSampleMS1(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+func decodeSampleMS1(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {
 	if inf&0x20 == 0 {
 		return 0, 0
 	}
@@ -483,7 +485,7 @@ func decodeOJPHSampleMS1(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, 
 	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
 }
 
-func decodeOJPHSampleMS2(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+func decodeSampleMS2(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {
 	if inf&0x40 == 0 {
 		return 0, 0
 	}
@@ -493,7 +495,7 @@ func decodeOJPHSampleMS2(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, 
 	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
 }
 
-func decodeOJPHSampleMS3(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+func decodeSampleMS3(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {
 	if inf&0x80 == 0 {
 		return 0, 0
 	}

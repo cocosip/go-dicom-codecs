@@ -10,7 +10,7 @@ import (
 
 // TestOpenJPEGVectorIntegration performs integration testing across all core modules
 // Reference: ISO/IEC 15444-1:2019 - Complete encoding pipeline
-func TestOpenJPEGVectorIntegration(t *testing.T) {
+func TestReferenceVectorIntegration(t *testing.T) {
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("OpenJPEG Integration Validation")
 	t.Log("Testing: DWT → Quantization → T1 → MQ")
@@ -183,7 +183,7 @@ func TestOpenJPEGVectorIntegration(t *testing.T) {
 }
 
 // TestOpenJPEGAlignmentStatus provides overall alignment status
-func TestOpenJPEGAlignmentStatus(t *testing.T) {
+func TestAlignmentStatus(t *testing.T) {
 	t.Log("")
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("JPEG 2000 OpenJPEG Alignment Status Report")

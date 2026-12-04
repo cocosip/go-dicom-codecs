@@ -573,7 +573,7 @@ func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth,
 					}
 					if blockDecoder == nil {
 						blockDecoder = t1.NewT1Decoder(actualWidth, actualHeight, int(td.cod.CodeBlockStyle))
-						blockDecoder.SetOpenJPEGReconstruction(true)
+						blockDecoder.SetReconstruction(true)
 					} else {
 						blockDecoder.Reset(actualWidth, actualHeight)
 					}
@@ -701,7 +701,7 @@ func (td *TileDecoder) decodeCodeBlock(comp *ComponentDecoder, cbd *CodeBlockDec
 		}
 	}
 	if td.cod.Transformation == 1 {
-		normalizeOpenJPEGReversibleT1Coefficients(cbd.coeffs)
+		normalizeReversibleT1Coefficients(cbd.coeffs)
 	}
 	if td.roi != nil && style == 1 && shiftVal > 0 && inside {
 		blockMask := td.roi.blockMask(comp.componentIdx, cbd.x0, cbd.y0, cbd.x1, cbd.y1)
@@ -881,8 +881,8 @@ func (td *TileDecoder) applyIDWT(comp *ComponentDecoder) error {
 		} else {
 			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
 		}
-		wavelet.InverseMultilevel97OpenJPEGWithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
-		comp.samples = wavelet.ConvertFloat32ToInt32OpenJPEG(floatCoeffs)
+		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
+		comp.samples = wavelet.ConvertFloat32ToInt32(floatCoeffs)
 	default:
 		return fmt.Errorf("unsupported wavelet transformation type: %d", td.cod.Transformation)
 	}
@@ -955,7 +955,7 @@ func (td *TileDecoder) dequantizeSubbandFloat(data []float32, x0, y0, w, h, stri
 	}
 }
 
-func normalizeOpenJPEGReversibleT1Coefficients(coeffs []int32) {
+func normalizeReversibleT1Coefficients(coeffs []int32) {
 	for i := range coeffs {
 		coeffs[i] /= 2
 	}

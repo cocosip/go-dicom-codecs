@@ -20,7 +20,7 @@ func nearlyEqual(a, b, tol float64) bool {
 	return diff/denom <= tol
 }
 
-func TestCalculateQuantizationParams_StyleAndLengths(t *testing.T) {
+func TestCalculateDefaultQuantizationParams_StyleAndLengths(t *testing.T) {
 	// quality 100 should still produce near-lossless lossy quantization
 	numLevels := 4
 	pNearLossless := CalculateQuantizationParams(100, numLevels, 16)
@@ -45,7 +45,7 @@ func TestCalculateQuantizationParams_StyleAndLengths(t *testing.T) {
 	}
 
 	scale := qualityScale(80)
-	expected := calcOpenJPEGStepSizes97(numLevels, scale)
+	expected := calcStepSizes97(numLevels, scale)
 	if !nearlyEqual(pLossy.StepSizes[0], expected[0], 0.01) {
 		t.Fatalf("LL step mismatch: got %.6f want %.6f", pLossy.StepSizes[0], expected[0])
 	}
@@ -65,8 +65,8 @@ func TestEncodedSteps_DecodeApprox(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLossyExplicitStepsMatchFoDicomBaseline(t *testing.T) {
-	p := CalculateOpenJPEGQuantizationParams(5, 8)
+func TestLossyExplicitStepsMatchFoDicomBaseline(t *testing.T) {
+	p := CalculateDefaultQuantizationParams(5, 8)
 
 	if p.Style != 2 {
 		t.Fatalf("Style = %d, want OpenJPEG scalar expounded style 2", p.Style)
@@ -85,8 +85,8 @@ func TestOpenJPEGLossyExplicitStepsMatchFoDicomBaseline(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGLossyRuntimeStepsUseEncodedQCDValues(t *testing.T) {
-	p := CalculateOpenJPEGQuantizationParams(5, 8)
+func TestLossyRuntimeStepsUseEncodedQCDValues(t *testing.T) {
+	p := CalculateDefaultQuantizationParams(5, 8)
 	if len(p.StepSizes) == 0 || len(p.EncodedSteps) == 0 {
 		t.Fatal("missing OpenJPEG quantization steps")
 	}
@@ -276,7 +276,7 @@ func TestSubbandGainRelationships(t *testing.T) {
 	quality := 80
 	numLevels := 5
 	p := CalculateQuantizationParams(quality, numLevels, 16)
-	expected := calcOpenJPEGStepSizes97(numLevels, qualityScale(quality))
+	expected := calcStepSizes97(numLevels, qualityScale(quality))
 
 	if len(p.StepSizes) != len(expected) {
 		t.Fatalf("step count mismatch: got %d want %d", len(p.StepSizes), len(expected))
@@ -368,7 +368,7 @@ func TestQualityStepSizeRange(t *testing.T) {
 	}
 }
 
-func BenchmarkCalculateQuantizationParams(b *testing.B) {
+func BenchmarkCalculateDefaultQuantizationParams(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		CalculateQuantizationParams(80, 5, 16)
 	}

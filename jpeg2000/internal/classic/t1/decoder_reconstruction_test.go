@@ -2,7 +2,7 @@ package t1
 
 import "testing"
 
-func TestOpenJPEGDecodeReconstructionValues(t *testing.T) {
+func TestDecodeReconstructionValues(t *testing.T) {
 	tests := []struct {
 		name     string
 		bitplane int
@@ -23,7 +23,7 @@ func TestOpenJPEGDecodeReconstructionValues(t *testing.T) {
 	}
 }
 
-func TestOpenJPEGDecodeRefinementValues(t *testing.T) {
+func TestDecodeRefinementValues(t *testing.T) {
 	tests := []struct {
 		name     string
 		current  int32

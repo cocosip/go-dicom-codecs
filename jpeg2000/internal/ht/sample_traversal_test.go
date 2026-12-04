@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestConvertPixelDataMatchesOpenJPHWrapperTraversal(t *testing.T) {
+func TestConvertPixelDataMatchesWrapperTraversal(t *testing.T) {
 	tests := []struct {
 		name     string
 		width    int

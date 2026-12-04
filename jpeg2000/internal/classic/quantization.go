@@ -81,7 +81,7 @@ func subbandParams(idx, numLevels int) (orient, level int) {
 	return orient, level
 }
 
-func calcOpenJPEGStepSizes97(numLevels int, scale float64) []float64 {
+func calcStepSizes97(numLevels int, scale float64) []float64 {
 	if numLevels <= 0 {
 		return []float64{scale}
 	}
@@ -173,7 +173,7 @@ type QuantizationParams struct {
 	EncodedSteps []uint16
 }
 
-// CalculateQuantizationParams calculates quantization parameters based on quality.
+// CalculateDefaultQuantizationParams calculates quantization parameters based on quality.
 // quality: 1-100 (1 = maximum compression, 100 = minimal quantization/near-lossless)
 // numLevels: number of wavelet decomposition levels
 // bitDepth: original bit depth of the image
@@ -197,7 +197,7 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 
 	// Convert quality to a global scale and apply OpenJPEG norms for 9/7.
 	scale := qualityScale(quality)
-	params.StepSizes = calcOpenJPEGStepSizes97(numLevels, scale)
+	params.StepSizes = calcStepSizes97(numLevels, scale)
 
 	// Encode step sizes using OpenJPEG's stepsize encoding.
 	for i, stepSize := range params.StepSizes {
@@ -209,7 +209,7 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 
 // CalculateOpenJPEGQuantizationParams mirrors OpenJPEG's opj_dwt_calc_explicit_stepsizes
 // for the default irreversible 9/7 encoder path used by fo-dicom.Codecs.
-func CalculateOpenJPEGQuantizationParams(numLevels, bitDepth int) *QuantizationParams {
+func CalculateDefaultQuantizationParams(numLevels, bitDepth int) *QuantizationParams {
 	if numLevels < 0 {
 		numLevels = 0
 	}

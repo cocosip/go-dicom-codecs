@@ -14,7 +14,7 @@ func TestVerifyEncoderChange(t *testing.T) {
 	testCoeffs := make([]int32, size)
 	testCoeffs[0] = 100 // Only first sample significant
 
-	encoded, decoded := encodeDecodeOpenJPHCleanupForTest(t, width, height, testCoeffs)
+	encoded, decoded := encodeDecodeCleanupForTest(t, width, height, testCoeffs)
 
 	t.Logf("Single value=100: %d bytes: %v", len(encoded), encoded)
 
@@ -24,7 +24,7 @@ func TestVerifyEncoderChange(t *testing.T) {
 		testCoeffs2[i] = int32(i + 1) // All non-zero
 	}
 
-	encoded2, _ := encodeDecodeOpenJPHCleanupForTest(t, width, height, testCoeffs2)
+	encoded2, _ := encodeDecodeCleanupForTest(t, width, height, testCoeffs2)
 
 	t.Logf("All non-zero: %d bytes: %v", len(encoded2), encoded2)
 

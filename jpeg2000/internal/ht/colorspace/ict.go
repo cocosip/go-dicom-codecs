@@ -4,33 +4,33 @@ package colorspace
 import "math"
 
 var (
-	openJPHBetaCb   = math.Float32frombits(0x3f107833)
-	openJPHBetaCr   = math.Float32frombits(0x3f3698a6)
-	openJPHGammaCbG = math.Float32frombits(0x3eb032a1)
-	openJPHGammaCrG = math.Float32frombits(0x3f36d1a2)
-	openJPHGammaCbB = math.Float32frombits(0x3fe2d0e5)
-	openJPHGammaCrR = math.Float32frombits(0x3fb374bc)
+	ictBetaCb   = math.Float32frombits(0x3f107833)
+	ictBetaCr   = math.Float32frombits(0x3f3698a6)
+	ictGammaCbG = math.Float32frombits(0x3eb032a1)
+	ictGammaCrG = math.Float32frombits(0x3f36d1a2)
+	ictGammaCbB = math.Float32frombits(0x3fe2d0e5)
+	ictGammaCrR = math.Float32frombits(0x3fb374bc)
 )
 
 const (
-	openJPHAlphaR float32 = 0.299
-	openJPHAlphaG float32 = 0.587
-	openJPHAlphaB float32 = 0.114
+	ictAlphaR float32 = 0.299
+	ictAlphaG float32 = 0.587
+	ictAlphaB float32 = 0.114
 )
 
 // ICTForwardFloat32 matches OpenJPH's scalar gen_ict_forward operation order.
 func ICTForwardFloat32(r, g, b float32) (y, cb, cr float32) {
-	y = float32Add(float32Add(float32Mul(openJPHAlphaR, r), float32Mul(openJPHAlphaG, g)), float32Mul(openJPHAlphaB, b))
-	cb = float32Mul(openJPHBetaCb, float32Sub(b, y))
-	cr = float32Mul(openJPHBetaCr, float32Sub(r, y))
+	y = float32Add(float32Add(float32Mul(ictAlphaR, r), float32Mul(ictAlphaG, g)), float32Mul(ictAlphaB, b))
+	cb = float32Mul(ictBetaCb, float32Sub(b, y))
+	cr = float32Mul(ictBetaCr, float32Sub(r, y))
 	return
 }
 
 // ICTInverseFloat32 matches OpenJPH's scalar gen_ict_backward operation order.
 func ICTInverseFloat32(y, cb, cr float32) (r, g, b float32) {
-	g = float32Sub(float32Sub(y, float32Mul(openJPHGammaCrG, cr)), float32Mul(openJPHGammaCbG, cb))
-	r = float32Add(y, float32Mul(openJPHGammaCrR, cr))
-	b = float32Add(y, float32Mul(openJPHGammaCbB, cb))
+	g = float32Sub(float32Sub(y, float32Mul(ictGammaCrG, cr)), float32Mul(ictGammaCbG, cb))
+	r = float32Add(y, float32Mul(ictGammaCrR, cr))
+	b = float32Add(y, float32Mul(ictGammaCbB, cb))
 	return
 }
 

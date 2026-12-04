@@ -18,7 +18,7 @@ func irreversibleSampleToInternal(sample int32, bitDepth int, isSigned bool) flo
 func irreversibleInternalToSample(value float32, bitDepth int, isSigned bool) int32 {
 	mul := float32(uint64(1) << bitDepth)
 	t := value * mul
-	v := openJPHRound(t)
+	v := roundSample(t)
 	low := int32(-int64(1 << (bitDepth - 1)))
 	high := int32((int64(1) << (bitDepth - 1)) - 1)
 	if t < float32(low) {
@@ -32,7 +32,7 @@ func irreversibleInternalToSample(value float32, bitDepth int, isSigned bool) in
 	return v
 }
 
-func openJPHRound(value float32) int32 {
+func roundSample(value float32) int32 {
 	if value >= 0 {
 		return int32(value + 0.5)
 	}

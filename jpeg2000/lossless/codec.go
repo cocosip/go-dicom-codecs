@@ -115,7 +115,7 @@ func (c *Codec) configureLosslessEncodeParams(frameInfo codec.FrameInfo, lossles
 	if targetRatio > 0 && losslessParams.AppendLosslessLayer {
 		encParams.NumLayers++
 	}
-	encParams.LayerRates = openJPEGLayerRates(
+	encParams.LayerRates = layerRates(
 		losslessParams.Rate,
 		losslessParams.RateLevels,
 		int(frameInfo.BitDepth.BitsStored),
@@ -296,7 +296,7 @@ func layersFromRateLevels(rate int, levels []int) int {
 	return layers
 }
 
-func openJPEGLayerRates(rate int, levels []int, bitsStored, bitsAllocated int, appendLossless bool) []float64 {
+func layerRates(rate int, levels []int, bitsStored, bitsAllocated int, appendLossless bool) []float64 {
 	if rate <= 0 {
 		return nil
 	}

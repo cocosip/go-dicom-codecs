@@ -80,8 +80,8 @@ type Encoder struct {
 	qcdGuard                int
 	qcdExpn                 []int
 	qcdSteps                []uint16
-	openJPEGMainHeaderBytes int
-	openJPEGNumTiles        int
+	mainHeaderBytes int
+	numTiles        int
 }
 
 // NewEncoder creates a new JPEG 2000 encoder
@@ -119,7 +119,7 @@ func (e *Encoder) Encode(pixelData []byte) ([]byte, error) {
 				y, cb, cr := colorspace.ApplyRCTToComponents(e.data[0], e.data[1], e.data[2])
 				e.data[0], e.data[1], e.data[2] = y, cb, cr
 			} else {
-				e.irreversibleMCTData = e.applyOpenJPEGIrreversibleMCT()
+				e.irreversibleMCTData = e.applyIrreversibleMCT()
 			}
 		}
 	}
@@ -174,7 +174,7 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 				y, cb, cr := colorspace.ApplyRCTToComponents(e.data[0], e.data[1], e.data[2])
 				e.data[0], e.data[1], e.data[2] = y, cb, cr
 			} else {
-				e.irreversibleMCTData = e.applyOpenJPEGIrreversibleMCT()
+				e.irreversibleMCTData = e.applyIrreversibleMCT()
 			}
 		}
 	}
@@ -190,7 +190,7 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 
 // applyOpenJPEGIrreversibleMCT keeps the irreversible ICT result in float32,
 // matching opj_tcd_dc_level_shift_encode and opj_mct_encode_real.
-func (e *Encoder) applyOpenJPEGIrreversibleMCT() [][]float32 {
+func (e *Encoder) applyIrreversibleMCT() [][]float32 {
 	r := wavelet.ConvertInt32ToFloat32(e.data[0])
 	g := wavelet.ConvertInt32ToFloat32(e.data[1])
 	b := wavelet.ConvertInt32ToFloat32(e.data[2])
@@ -354,7 +354,7 @@ func (e *Encoder) buildCodestream() ([]byte, error) {
 		return nil, fmt.Errorf("failed to write MCT/MCC: %w", err)
 	}
 
-	e.openJPEGMainHeaderBytes = buf.Len()
+	e.mainHeaderBytes = buf.Len()
 
 	if err := e.writeTiles(buf); err != nil {
 		return nil, fmt.Errorf("failed to write tiles: %w", err)
@@ -1444,7 +1444,7 @@ func (e *Encoder) lossyQuantizationParams() *QuantizationParams {
 		}
 	}
 	if len(e.params.LayerRates) > 0 {
-		return CalculateOpenJPEGQuantizationParams(e.params.NumLevels, e.params.BitDepth)
+		return CalculateDefaultQuantizationParams(e.params.NumLevels, e.params.BitDepth)
 	}
 	return CalculateQuantizationParams(e.params.Quality, e.params.NumLevels, e.params.BitDepth)
 }
@@ -1798,7 +1798,7 @@ func (e *Encoder) writeTiles(buf *bytes.Buffer) error {
 	numTilesX := (p.Width + tileWidth - 1) / tileWidth
 	numTilesY := (p.Height + tileHeight - 1) / tileHeight
 	numTiles := numTilesX * numTilesY
-	e.openJPEGNumTiles = numTiles
+	e.numTiles = numTiles
 
 	useGlobalPCRD := numTiles > 1 && (e.params.NumLayers > 1 || e.params.TargetRatio > 0)
 	if useGlobalPCRD {
@@ -1966,7 +1966,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 	if e.params.NumLevels == 0 {
 		transformed := make([][]int32, len(tileData))
 		for c := range tileData {
-			transformed[c] = wavelet.ConvertFloat32ToInt32OpenJPEG(tileData[c])
+			transformed[c] = wavelet.ConvertFloat32ToInt32(tileData[c])
 		}
 		return transformed
 	}
@@ -2432,14 +2432,14 @@ func (e *Encoder) computeRDBudget(targetBudget, totalRate float64) float64 {
 
 func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t1.PassData, blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, numLayers int, budget float64) *LayerAllocation {
 	if len(e.params.LayerRates) > 0 {
-		layerBudgets := e.openJPEGLayerBudgets(budget)
+		layerBudgets := e.layerBudgets(budget)
 		var measurer PacketRateMeasurer
 		if len(packetEncs) > 0 {
 			measurer = func(layer int, selected []int, committed [][]int) (int, error) {
-				return MeasureOpenJPEGLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
+				return MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
 			}
 		}
-		return AllocateLayersOpenJPEGThresholdMeasured(passesPerBlock, layerBudgets, measurer)
+		return AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, measurer)
 	}
 	if e.params.UsePCRDOpt && e.params.TargetRatio > 8.0 {
 		layerBudgets := ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
@@ -2448,7 +2448,7 @@ func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t1.PassData, block
 	return AllocateLayersRateDistortionPasses(passesPerBlock, numLayers, budget)
 }
 
-func (e *Encoder) openJPEGLayerBudgets(fullBudget float64) []float64 {
+func (e *Encoder) layerBudgets(fullBudget float64) []float64 {
 	numLayers := e.params.NumLayers
 	if numLayers <= 0 {
 		numLayers = 1
@@ -2474,12 +2474,12 @@ func (e *Encoder) openJPEGLayerBudgets(fullBudget float64) []float64 {
 			continue
 		}
 		budget := (sizePixel * pixels) / (rate * bitsEmpty)
-		if e.openJPEGMainHeaderBytes > 0 {
-			numTiles := e.openJPEGNumTiles
+		if e.mainHeaderBytes > 0 {
+			numTiles := e.numTiles
 			if numTiles <= 0 {
 				numTiles = 1
 			}
-			budget -= float64(e.openJPEGMainHeaderBytes) / float64(numTiles)
+			budget -= float64(e.mainHeaderBytes) / float64(numTiles)
 		}
 		if budget < 30 {
 			budget = 30
@@ -3049,11 +3049,11 @@ func (e *Encoder) newCodeBlockEncoder(width, height, component, res, band, _ int
 		weight := norm * norm / 8192.0
 		blockEnc.SetDistortionWeight(weight)
 	} else {
-		step := e.openJPEGRuntimeStepForBand(res, band)
+		step := e.runtimeStepForBand(res, band)
 		level := e.params.NumLevels - res
 		mctNorm := 1.0
 		if e.irreversibleMCTData != nil {
-			mctNorm = openJPEGIrreversibleMCTNorm(component)
+			mctNorm = irreversibleMCTNorm(component)
 		}
 		log2Gain := 0
 		if band == 3 {
@@ -3061,12 +3061,12 @@ func (e *Encoder) newCodeBlockEncoder(width, height, component, res, band, _ int
 		} else if band != 0 {
 			log2Gain = 1
 		}
-		blockEnc.SetOpenJPEGDistortionParameters(mctNorm, dwtNorm97(level, band), step, log2Gain)
+		blockEnc.SetDistortionParameters(mctNorm, dwtNorm97(level, band), step, log2Gain)
 	}
 	return blockEnc
 }
 
-func openJPEGIrreversibleMCTNorm(component int) float64 {
+func irreversibleMCTNorm(component int) float64 {
 	// opj_mct_norms_real in OpenJPEG's mct.c.
 	const defaultNorm = 1.0
 	var norms = [...]float64{1.732, 1.805, 1.573}
@@ -3076,7 +3076,7 @@ func openJPEGIrreversibleMCTNorm(component int) float64 {
 	return norms[component]
 }
 
-func (e *Encoder) openJPEGRuntimeStepForBand(res, band int) float64 {
+func (e *Encoder) runtimeStepForBand(res, band int) float64 {
 	quantParams := e.lossyQuantizationParams()
 	steps := RuntimeQuantizationSteps(quantParams.EncodedSteps, e.params.NumLevels, e.params.BitDepth)
 	idx := subbandIndexForResolutionBand(e.params.NumLevels, res, band)
@@ -3096,7 +3096,7 @@ func subbandIndexForResolutionBand(numLevels, res, band int) int {
 	return 1 + (res-1)*3 + (band - 1)
 }
 
-func openJPEGDistortionWeight(lossless bool, level, orient int, stepSize float64) float64 {
+func blockDistortionWeight(lossless bool, level, orient int, stepSize float64) float64 {
 	if lossless {
 		norm := dwtNorm53(level, orient)
 		return norm * norm / 8192.0

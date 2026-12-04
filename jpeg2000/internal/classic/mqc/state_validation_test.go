@@ -2,8 +2,8 @@ package mqc
 
 import "testing"
 
-func TestMQCTablesMatchOpenJPEG(t *testing.T) {
-	expected := loadOpenJPEGMQCTables(t)
+func TestMQCTablesMatchReference(t *testing.T) {
+	expected := loadMQCTables(t)
 
 	for i := 0; i < 47; i++ {
 		if qeTable[i] != expected.qe[i] {

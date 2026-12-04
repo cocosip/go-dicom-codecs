@@ -6,11 +6,11 @@ import (
 	"testing"
 )
 
-func TestOpenJPHIrreversibleCodeblockTransferDoesNotShiftQuantizedMagnitude(t *testing.T) {
+func TestIrreversibleCodeblockTransferDoesNotShiftQuantizedMagnitude(t *testing.T) {
 	quantized := []int32{-569105408, -142276352, 0, 142276352, 564659264}
 	want := []uint32{0xa1ebdc00, 0x887af700, 0, 0x087af700, 0x21a80440}
 
-	got, maxValue := openJPHCodeblockWords(quantized, 22, true)
+	got, maxValue := codeblockWords(quantized, 22, true)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("code-block words = %08x, want %08x", got, want)
 	}
@@ -19,7 +19,7 @@ func TestOpenJPHIrreversibleCodeblockTransferDoesNotShiftQuantizedMagnitude(t *t
 	}
 }
 
-func TestOpenJPHCleanupEncoderSelectsIrreversibleCodeblockTransfer(t *testing.T) {
+func TestCleanupEncoderSelectsIrreversibleCodeblockTransfer(t *testing.T) {
 	reversibleData := make([]int32, 16)
 	irreversibleData := make([]int32, 16)
 	for i := range reversibleData {
@@ -50,7 +50,7 @@ func TestOpenJPHCleanupEncoderSelectsIrreversibleCodeblockTransfer(t *testing.T)
 	}
 }
 
-func TestOpenJPHCleanupDecoderPreservesIrreversibleBinCenterMagnitude(t *testing.T) {
+func TestCleanupDecoderPreservesIrreversibleBinCenterMagnitude(t *testing.T) {
 	encoder := NewEncoder(1, 1)
 	encoder.SetKMax(22)
 	encoder.SetIrreversible(true)

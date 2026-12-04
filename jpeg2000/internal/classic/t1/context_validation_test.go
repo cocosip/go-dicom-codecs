@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-func TestOpenJPEGLUTAlignment(t *testing.T) {
-	zc := parseOpenJPEGLUT(t, "lut_ctxno_zc", 2048)
-	sc := parseOpenJPEGLUT(t, "lut_ctxno_sc", 256)
-	spb := parseOpenJPEGLUT(t, "lut_spb", 256)
+func TestLUTAlignment(t *testing.T) {
+	zc := parseLUT(t, "lut_ctxno_zc", 2048)
+	sc := parseLUT(t, "lut_ctxno_sc", 256)
+	spb := parseLUT(t, "lut_spb", 256)
 
 	for i, v := range zc {
 		if lutCtxnoZc[i] != uint8(v) {
@@ -180,9 +180,9 @@ func TestStateFlagDefinitions(t *testing.T) {
 	}
 }
 
-func parseOpenJPEGLUT(t *testing.T, name string, expectedLen int) []int {
+func parseLUT(t *testing.T, name string, expectedLen int) []int {
 	t.Helper()
-	source := readOpenJPEGFile(t, "t1_luts.h")
+	source := readTableFile(t, "t1_luts.h")
 	start := strings.Index(source, name)
 	if start == -1 {
 		t.Fatalf("OpenJPEG %s not found", name)
@@ -214,7 +214,7 @@ func parseOpenJPEGLUT(t *testing.T, name string, expectedLen int) []int {
 	return values
 }
 
-func readOpenJPEGFile(t *testing.T, name string) string {
+func readTableFile(t *testing.T, name string) string {
 	t.Helper()
 	root := findRepoRoot(t)
 	path := filepath.Join(root, "fo-dicom-codec-code", "Native", "Common", "OpenJPEG", name)

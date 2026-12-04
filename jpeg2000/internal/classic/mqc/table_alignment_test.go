@@ -10,28 +10,28 @@ import (
 	"testing"
 )
 
-type openjpegMQCEntry struct {
+type mqcEntry struct {
 	qe      uint32
 	mps     int
 	nmpsIdx int
 	nlpsIdx int
 }
 
-type openjpegMQCTables struct {
+type mqcTables struct {
 	qe     [47]uint32
 	nmps   [47]uint8
 	nlps   [47]uint8
 	switchB [47]uint8
 }
 
-func loadOpenJPEGMQCTables(t *testing.T) openjpegMQCTables {
+func loadMQCTables(t *testing.T) mqcTables {
 	t.Helper()
-	source := readOpenJPEGFile(t, "mqc.c")
-	entries := parseOpenJPEGMQCEntries(t, source)
-	return buildOpenJPEGMQCTables(t, entries)
+	source := readTableFile(t, "mqc.c")
+	entries := parseMQCEntries(t, source)
+	return buildMQCTables(t, entries)
 }
 
-func parseOpenJPEGMQCEntries(t *testing.T, source string) []openjpegMQCEntry {
+func parseMQCEntries(t *testing.T, source string) []mqcEntry {
 	t.Helper()
 	start := strings.Index(source, "static const opj_mqc_state_t mqc_states")
 	if start == -1 {
@@ -54,7 +54,7 @@ func parseOpenJPEGMQCEntries(t *testing.T, source string) []openjpegMQCEntry {
 		t.Fatalf("expected 94 MQC state entries, got %d", len(matches))
 	}
 
-	entries := make([]openjpegMQCEntry, 0, len(matches))
+	entries := make([]mqcEntry, 0, len(matches))
 	for _, match := range matches {
 		qe, err := strconv.ParseUint(match[1], 0, 32)
 		if err != nil {
@@ -72,7 +72,7 @@ func parseOpenJPEGMQCEntries(t *testing.T, source string) []openjpegMQCEntry {
 		if err != nil {
 			t.Fatalf("invalid NLPS index %q: %v", match[4], err)
 		}
-		entries = append(entries, openjpegMQCEntry{
+		entries = append(entries, mqcEntry{
 			qe:      uint32(qe),
 			mps:     mps,
 			nmpsIdx: nmpsIdx,
@@ -82,13 +82,13 @@ func parseOpenJPEGMQCEntries(t *testing.T, source string) []openjpegMQCEntry {
 	return entries
 }
 
-func buildOpenJPEGMQCTables(t *testing.T, entries []openjpegMQCEntry) openjpegMQCTables {
+func buildMQCTables(t *testing.T, entries []mqcEntry) mqcTables {
 	t.Helper()
 	if len(entries) != 94 {
 		t.Fatalf("expected 94 MQC entries, got %d", len(entries))
 	}
 
-	var tables openjpegMQCTables
+	var tables mqcTables
 	for i := 0; i < 47; i++ {
 		e0 := entries[i*2]
 		e1 := entries[i*2+1]
@@ -128,7 +128,7 @@ func buildOpenJPEGMQCTables(t *testing.T, entries []openjpegMQCEntry) openjpegMQ
 	return tables
 }
 
-func readOpenJPEGFile(t *testing.T, name string) string {
+func readTableFile(t *testing.T, name string) string {
 	t.Helper()
 	root := findRepoRoot(t)
 	path := filepath.Join(root, "fo-dicom-codec-code", "Native", "Common", "OpenJPEG", name)

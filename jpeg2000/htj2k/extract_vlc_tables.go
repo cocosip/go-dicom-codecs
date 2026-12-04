@@ -12,7 +12,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("Usage: go run extract_from_openjpeg.go <t1_ht_generate_luts.c>")
+		fmt.Println("Usage: go run extract_vlc_tables.go <t1_ht_generate_luts.c>")
 		os.Exit(1)
 	}
 
@@ -62,7 +62,7 @@ func extractTable(lines []string, name string, start, end int) []string {
 }
 
 func generateGoCode(tbl0, tbl1 []string) {
-	out, err := os.Create("vlc_tables_openjpeg.go")
+	out, err := os.Create("vlc_tables.go")
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		os.Exit(1)
@@ -104,5 +104,5 @@ func generateGoCode(tbl0, tbl1 []string) {
 	}
 	fmt.Fprintln(out, "}")
 
-	fmt.Println("Generated vlc_tables_openjpeg.go")
+	fmt.Println("Generated vlc_tables.go")
 }

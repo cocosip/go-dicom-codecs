@@ -862,6 +862,8 @@ func (td *TileDecoder) assembleSubbands(comp *ComponentDecoder) {
 			}
 			copy(comp.coefficients[dst+x0:dst+x0+actualWidth], cb.coeffs[src:src+actualWidth])
 		}
+		// The tile now holds the block's coefficients; the block plane is free.
+		planepool.ReleaseBlock(cb.coeffs)
 	}
 }
 
@@ -890,6 +892,9 @@ func (td *TileDecoder) applyIDWT(comp *ComponentDecoder) error {
 			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
 			comp.floatSamples = floatCoeffs
 		}
+		// The integer coefficients only fed the float conversion.
+		planepool.Release(comp.coefficients)
+		comp.coefficients = nil
 	default:
 		return fmt.Errorf("unsupported wavelet transformation type: %d", td.cod.Transformation)
 	}
@@ -913,7 +918,7 @@ func (td *TileDecoder) finalizeIrreversibleSamples(floatComponents [][]float32) 
 
 	result := make([][]int32, len(floatComponents))
 	for i := range floatComponents {
-		result[i] = wavelet.ConvertFloat32ToInt32OpenJPH(floatComponents[i], td.siz.Components[i].BitDepth())
+		result[i] = wavelet.ConvertFloat32ToInt32(floatComponents[i], td.siz.Components[i].BitDepth())
 	}
 	return result
 }
@@ -1009,7 +1014,7 @@ func (td *TileDecoder) decodeQuantizationSteps(numLevels int) []float32 {
 					expn = 0
 				}
 			}
-			steps[idx] = decodeOpenJPHIrreversibleStep(expn, baseMant, openJPHBandForSubband(idx))
+			steps[idx] = decodeIrreversibleStep(expn, baseMant, bandForSubband(idx))
 		}
 	case 2:
 		maxBands := len(td.qcd.SPqcd) / 2
@@ -1025,7 +1030,7 @@ func (td *TileDecoder) decodeQuantizationSteps(numLevels int) []float32 {
 			encoded := uint16(td.qcd.SPqcd[offset])<<8 | uint16(td.qcd.SPqcd[offset+1])
 			expn := int((encoded >> 11) & 0x1f)
 			mant := int(encoded & 0x7ff)
-			steps[idx] = decodeOpenJPHIrreversibleStep(expn, mant, openJPHBandForSubband(idx))
+			steps[idx] = decodeIrreversibleStep(expn, mant, bandForSubband(idx))
 		}
 	}
 	for idx := range steps {
@@ -1042,14 +1047,14 @@ func (td *TileDecoder) decodeQuantizationSteps(numLevels int) []float32 {
 	return steps
 }
 
-func openJPHBandForSubband(idx int) int {
+func bandForSubband(idx int) int {
 	if idx == 0 {
 		return 0
 	}
 	return (idx-1)%3 + 1
 }
 
-func decodeOpenJPHIrreversibleStep(expn, mant, band int) float32 {
+func decodeIrreversibleStep(expn, mant, band int) float32 {
 	bandScale := [...]float32{1, 2, 2, 4}
 	delta := float32(mant|0x800) * bandScale[band]
 	delta /= float32(1 << 11)

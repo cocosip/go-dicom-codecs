@@ -194,7 +194,7 @@ func Inverse97_1D(data []float64) {
 	Inverse97_1DWithParity(data, true)
 }
 
-// Inverse97_1DWithParity performs the inverse 9/7 wavelet transform on a 1D signal.
+// Inverse97_1DFloat32WithParity performs the inverse 9/7 wavelet transform on a 1D signal.
 // even=true means low-pass starts at even indices (cas=0). even=false means odd (cas=1).
 //
 // This reverses the OpenJPH forward transform with float32 operation order.
@@ -338,7 +338,7 @@ func Inverse97_2D(data []float64, width, height, stride int) {
 	Inverse97_2DWithParity(data, width, height, stride, true, true)
 }
 
-// Inverse97_2DWithParity performs the inverse 9/7 wavelet transform on a 2D image
+// Inverse97_2DFloat32WithParity performs the inverse 9/7 wavelet transform on a 2D image
 // IMPORTANT: Inverse order - HORIZONTAL (rows) first, then VERTICAL (columns).
 func Inverse97_2DWithParity(data []float64, width, height, stride int, evenRow, evenCol bool) {
 	floatData := ConvertFloat64ToFloat32(data)
@@ -416,7 +416,7 @@ func InverseMultilevel97(data []float64, width, height, levels int) {
 	InverseMultilevel97WithParity(data, width, height, levels, 0, 0)
 }
 
-// InverseMultilevel97WithParity performs multilevel 9/7 wavelet reconstruction with origin parity
+// InverseMultilevel97Float32WithParity performs multilevel 9/7 wavelet reconstruction with origin parity
 func InverseMultilevel97WithParity(data []float64, width, height, levels int, x0, y0 int) {
 	floatData := ConvertFloat64ToFloat32(data)
 	InverseMultilevel97Float32WithParity(floatData, width, height, levels, x0, y0)
@@ -475,7 +475,7 @@ func ConvertInt32ToFloat32(data []int32) []float32 {
 
 // ConvertFloat32ToInt32OpenJPH mirrors the x64 OpenJPH irreversible output
 // conversion from normalized float samples to centered integer samples.
-func ConvertFloat32ToInt32OpenJPH(data []float32, bitDepth int) []int32 {
+func ConvertFloat32ToInt32(data []float32, bitDepth int) []int32 {
 	result := make([]int32, len(data))
 	scale := float32(uint64(1) << bitDepth)
 	for i, v := range data {

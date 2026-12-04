@@ -8,7 +8,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 )
 
-func TestOpenJPHIrreversibleDecodeTransferMatchesTxFromCodeblock32(t *testing.T) {
+func TestIrreversibleDecodeTransferMatchesTxFromCodeblock32(t *testing.T) {
 	decoder := &TileDecoder{
 		cod: &codestream.CODSegment{Transformation: 0},
 		qcd: &codestream.QCDSegment{
@@ -35,7 +35,7 @@ func TestOpenJPHIrreversibleDecodeTransferMatchesTxFromCodeblock32(t *testing.T)
 	}
 }
 
-func TestOpenJPHIrreversibleICTRunsBeforeIntegerConversion(t *testing.T) {
+func TestIrreversibleICTRunsBeforeIntegerConversion(t *testing.T) {
 	decoder := &TileDecoder{
 		cod: &codestream.CODSegment{
 			Transformation:             0,
@@ -58,7 +58,7 @@ func TestOpenJPHIrreversibleICTRunsBeforeIntegerConversion(t *testing.T) {
 	}
 }
 
-func TestOpenJPHIrreversibleNoDecompositionRetainsFloatSamples(t *testing.T) {
+func TestIrreversibleNoDecompositionRetainsFloatSamples(t *testing.T) {
 	decoder := &TileDecoder{
 		cod: &codestream.CODSegment{Transformation: 0},
 		siz: &codestream.SIZSegment{

@@ -529,8 +529,8 @@ func AllocateLayersWithLambda(passesPerBlock [][]t1.PassData, numLayers int, lay
 // each positive-rate layer selects all remaining passes whose incremental
 // distortion/rate slope is above a searched threshold; a zero-rate layer takes
 // all remaining passes.
-func AllocateLayersOpenJPEGThreshold(passesPerBlock [][]t1.PassData, layerBudgets []float64) *LayerAllocation {
-	return AllocateLayersOpenJPEGThresholdMeasured(passesPerBlock, layerBudgets, nil)
+func AllocateLayersThreshold(passesPerBlock [][]t1.PassData, layerBudgets []float64) *LayerAllocation {
+	return AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, nil)
 }
 
 // PacketRateMeasurer reports cumulative packet bytes through a candidate layer.
@@ -539,7 +539,7 @@ type PacketRateMeasurer func(layer int, selected []int, committed [][]int) (int,
 // AllocateLayersOpenJPEGThresholdMeasured mirrors OpenJPEG's threshold search.
 // When measurer is provided it validates each temporary makelayer selection
 // with packet header+body bytes, equivalent to opj_t2_encode_packets(THRESH_CALC).
-func AllocateLayersOpenJPEGThresholdMeasured(passesPerBlock [][]t1.PassData, layerBudgets []float64, measurer PacketRateMeasurer) *LayerAllocation {
+func AllocateLayersThresholdMeasured(passesPerBlock [][]t1.PassData, layerBudgets []float64, measurer PacketRateMeasurer) *LayerAllocation {
 	numBlocks := len(passesPerBlock)
 	numLayers := len(layerBudgets)
 	if numLayers <= 0 {
@@ -582,7 +582,7 @@ func AllocateLayersOpenJPEGThresholdMeasured(passesPerBlock [][]t1.PassData, lay
 			// A positive OpenJPEG rate target still applies the threshold rule.
 			// This retains all rate-bearing passes while excluding trailing passes
 			// with neither bytes nor distortion reduction.
-			copy(selected, selectOpenJPEGThreshold(passesPerBlock, selected, 0))
+			copy(selected, selectThreshold(passesPerBlock, selected, 0))
 			for cb := range passesPerBlock {
 				alloc.CodeBlockPasses[cb][layer] = selected[cb]
 			}
@@ -600,7 +600,7 @@ func AllocateLayersOpenJPEGThresholdMeasured(passesPerBlock [][]t1.PassData, lay
 				break
 			}
 			thresh = newThresh
-			candidate := selectOpenJPEGThreshold(passesPerBlock, selected, thresh)
+			candidate := selectThreshold(passesPerBlock, selected, thresh)
 			allocationSame := i != 0 && sameSelection(candidate, lastCandidate)
 			lastCandidate = candidate
 
@@ -632,7 +632,7 @@ func AllocateLayersOpenJPEGThresholdMeasured(passesPerBlock [][]t1.PassData, lay
 		if stableThresh != 0 {
 			goodThresh = stableThresh
 		}
-		best := selectOpenJPEGThreshold(passesPerBlock, selected, goodThresh)
+		best := selectThreshold(passesPerBlock, selected, goodThresh)
 		copy(selected, best)
 		for cb := range passesPerBlock {
 			alloc.CodeBlockPasses[cb][layer] = selected[cb]
@@ -659,7 +659,7 @@ func sameSelection(a, b []int) bool {
 
 // MeasureOpenJPEGLayerSelectionBytes measures packet bytes for a candidate
 // OpenJPEG-style layer selection without mutating the final block assignments.
-func MeasureOpenJPEGLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) (int, error) {
+func MeasureLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) (int, error) {
 	snapshots := snapshotLayerAssignments(blocks)
 	applyCandidateLayerAssignments(blocks, numLayers, layer, selected, committed)
 	defer restoreLayerAssignments(blocks, snapshots)
@@ -822,7 +822,7 @@ func rdSlopeRange(passesPerBlock [][]t1.PassData) (float64, float64) {
 	return minSlope, maxSlope
 }
 
-func selectOpenJPEGThreshold(passesPerBlock [][]t1.PassData, selected []int, threshold float64) []int {
+func selectThreshold(passesPerBlock [][]t1.PassData, selected []int, threshold float64) []int {
 	const dblEpsilon = 2.220446049250313e-16
 	out := append([]int(nil), selected...)
 	for cb, passes := range passesPerBlock {

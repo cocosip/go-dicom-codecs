@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestNewLosslessParametersMatchesOpenJPEGDefaults(t *testing.T) {
+func TestNewLosslessParametersMatchesDefaults(t *testing.T) {
 	params := NewLosslessParameters()
 
 	if params.Rate != 20 {
@@ -20,7 +20,7 @@ func TestNewLosslessParametersMatchesOpenJPEGDefaults(t *testing.T) {
 	}
 }
 
-func TestConfigureLosslessEncodeParamsExpandsOpenJPEGLayers(t *testing.T) {
+func TestConfigureLosslessEncodeParamsExpandsLayers(t *testing.T) {
 	codec := NewCodec()
 	params := NewLosslessParameters()
 	frameInfo := &dicomcodec.FrameInfo{
