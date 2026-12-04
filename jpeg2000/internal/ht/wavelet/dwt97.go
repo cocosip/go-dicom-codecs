@@ -44,6 +44,12 @@ func Forward97_1DWithParity(data []float64, even bool) {
 
 // Forward97_1DFloat32WithParity performs OpenJPH's forward 9/7 transform on float32 data.
 func Forward97_1DFloat32WithParity(data []float32, even bool) {
+	forward97_1DFloat32(data, even, nil)
+}
+
+// forward97_1DFloat32 takes the deinterleave scratch from the caller, so a 2D
+// pass reuses one buffer per line instead of allocating one per transform.
+func forward97_1DFloat32(data []float32, even bool, scratch []float32) {
 	width := len(data)
 	if width == 1 {
 		if !even {
@@ -96,7 +102,7 @@ func Forward97_1DFloat32WithParity(data []float32, even bool) {
 	}
 
 	// Deinterleave to [L | H] format
-	deinterleaveH97Float32(data, dn, sn, even)
+	deinterleaveH97Float32(data, dn, sn, even, scratch)
 }
 
 func encodeStep2_97Float32(data []float32, flStart, fwStart int32, end, m int32, c float64) {
@@ -141,9 +147,14 @@ func encodeStep1Combined97Float32(data []float32, itersC1, itersC2 int32, c1, c2
 	}
 }
 
-func deinterleaveH97Float32(data []float32, dn, sn int32, even bool) {
+func deinterleaveH97Float32(data []float32, dn, sn int32, even bool, scratch []float32) {
 	width := int(dn + sn)
-	tmp := make([]float32, width)
+	var tmp []float32
+	if cap(scratch) >= width {
+		tmp = scratch[:width]
+	} else {
+		tmp = make([]float32, width)
+	}
 
 	if even {
 		for i := int32(0); i < sn; i++ {
@@ -318,13 +329,18 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 	// Transform columns (vertical pass).
 	if height > 1 {
 		col := make([]float32, height)
+		scratch := make([]float32, max(width, height))
 		for x := 0; x < width; x++ {
+			src := x
 			for y := 0; y < height; y++ {
-				col[y] = data[y*stride+x]
+				col[y] = data[src]
+				src += stride
 			}
-			Forward97_1DFloat32WithParity(col, evenCol)
+			forward97_1DFloat32(col, evenCol, scratch)
+			dst := x
 			for y := 0; y < height; y++ {
-				data[y*stride+x] = col[y]
+				data[dst] = col[y]
+				dst += stride
 			}
 		}
 	}
@@ -332,8 +348,9 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 	// Transform rows (horizontal pass); rows are contiguous, so they are
 	// transformed in place instead of through a gather/scatter copy.
 	if width > 1 {
+		scratch := make([]float32, width)
 		for y := 0; y < height; y++ {
-			Forward97_1DFloat32WithParity(data[y*stride:y*stride+width], evenRow)
+			forward97_1DFloat32(data[y*stride:y*stride+width], evenRow, scratch)
 		}
 	}
 }
