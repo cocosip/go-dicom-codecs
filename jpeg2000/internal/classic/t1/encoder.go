@@ -385,9 +385,9 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 		dbase := s * rowSamples
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			if flags[fi] == 0 {
-				// No row of this column carries a flag, so the pass has
-				// nothing to code here.
+			if w := flags[fi]; w&flagSigNbrAll == 0 || w&flagSigAll == flagSigAll {
+				// No row of this column has a significant neighbour, or every row
+				// is already significant, so the pass has nothing to code here.
 				continue
 			}
 			d := dbase + x<<2
@@ -473,7 +473,8 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 		dbase := s * rowSamples
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			if flags[fi] == 0 {
+			if w := flags[fi]; w&flagSigAll == 0 || w&flagVisitAll == flagVisitAll {
+				// Nothing significant, or every row already visited this bit-plane.
 				continue
 			}
 			d := dbase + x<<2
@@ -536,6 +537,11 @@ func (t1 *Encoder) encodeCleanupPass() int {
 		dbase := s * rowSamples
 		for x := 0; x < width; x++ {
 			fi := fbase + x
+			if w := flags[fi]; w&flagVisitOrSig == flagVisitOrSig {
+				// Every row is either already coded this bit-plane or already
+				// significant, so only run-length coding could have work left.
+				continue
+			}
 			d := dbase + x<<2
 
 			// Run-length coding needs all four rows unseen and without a

@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.13/1.29, JPEG 2000 2.78/2.09, HTJ2K 4.54/4.88. The JPEG figure
+JPEG-LS 1.13/1.29, JPEG 2000 2.73/2.04, HTJ2K 4.54/4.88. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -327,6 +327,13 @@ noise of the host, and the frozen adapter-bytes comparison confirms a recycled
 encoder carries no state from the block before it. Together the two layout
 changes moved the family from `2.05-2.81`/`2.31-2.35` to `1.93-2.78`/`2.00-2.09`
 on a quiet host.
+All three passes in both directions then test the column word once for work
+before walking its rows: a column where no row has a significant neighbour, or
+where every row is already significant, or where every row is already coded in
+this bit-plane, is skipped with one compare instead of four field extractions
+and branches. Paired runs on a quiet host measured `0.97-0.99` on decode and
+`0.95-0.99` on the encode rows, and the frozen codestream and encoder-bytes
+comparisons are unchanged.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
@@ -375,7 +382,7 @@ per 2D pass instead of allocating a line buffer per transform, which is worth
 another `2-9%` on the lossy encode row. What is left of `ref-htj2k-lossy`
 decode is `inverse97_1D` at `17%` and the block decoder at `33%`.
 
-Ten rounds in, JPEG 2000 (`2.35-2.81`, now `1.93-2.78`/`2.00-2.09`) and HTJ2K (`4.08-4.88`) are still far
+Ten rounds in, JPEG 2000 (`2.35-2.81`, now `1.88-2.73`/`2.01-2.04`) and HTJ2K (`4.08-4.88`) are still far
 from their parity targets (`1.15`, and `2.00`/`3.00`), and the work now points
 at the same three reference advantages rather than at anything left undone in
 this implementation. OpenJPEG and the Rust reference keep the entropy coder

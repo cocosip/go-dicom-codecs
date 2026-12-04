@@ -13,6 +13,12 @@ const (
 	// flagFieldMask32 and flagFieldMask64 select one row's field.
 	flagFieldMask32 = uint32(0xFFFF)
 	flagFieldMask64 = uint64(0xFFFF)
+	// The same single flag bit in all four row fields, so a pass can compare a
+	// whole column against it with one instruction.
+	flagSigAll      = uint64(T1Sig) * 0x0001000100010001
+	flagVisitAll    = uint64(T1Visit) * 0x0001000100010001
+	flagSigNbrAll   = uint64(T1SigNeighbors) * 0x0001000100010001
+	flagVisitOrSig  = flagVisitAll | flagSigAll
 )
 
 // stripeCountOf is the number of four-row stripes a block of this height
