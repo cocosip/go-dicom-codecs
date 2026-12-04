@@ -131,16 +131,20 @@ through this document's Git history.
 The full 47-row matrix on the current tree reports no failing case. Every
 lossless row decodes to identical samples in both directions (`max=0
 mse=0.000`): RLE round-trips, JPEG lossless p14, JPEG SV1, JPEG-LS lossless,
-JPEG 2000 lossless, and HTJ2K lossless and RPCL. The twelve-bit Extended
-encoder and the JPEG lossless, JPEG SV1, and JPEG-LS encoders reproduce the
-reference bytes exactly on their mono fixtures (`encoded_bytes_equal=true`).
+JPEG 2000 lossless, and HTJ2K lossless and RPCL. The JPEG encoders reproduce
+the reference bytes exactly on every fixture but one: grayscale Baseline,
+twelve-bit Extended, JPEG lossless on both fixtures, and JPEG SV1 all match
+byte for byte. Baseline `rgb8-odd` differs in 135 of 139264 coefficients
+(18104 against 17929 bytes), all of them in the padding block past the last
+pixel column, and still decodes to identical samples. The JPEG-LS encoders
+reproduce the reference bytes exactly on their mono fixtures.
 
-Five rows report different bytes without a decode failure, and both decoders
-agree on both streams in every one of them: JPEG Baseline (quantizer rounding),
-JPEG lossless `rgb8-odd` (104277 against 104293 bytes), JPEG-LS lossless
-`rgb8-odd` (76981 against 76553), JPEG-LS near-lossless `rgb8-odd` (35572
-against 34353), and the JPEG 2000 and HTJ2K rows, where the two encoders make
-different rate decisions. JPEG 2000 lossy compresses much less than the
+The remaining rows report different bytes without a decode failure, and both
+decoders agree on both streams in every one of them: JPEG Baseline `rgb8-odd`
+(padding block only), JPEG-LS lossless `rgb8-odd` (76981 against 76553),
+JPEG-LS near-lossless `rgb8-odd` (35572 against 34353), and the JPEG 2000 and
+HTJ2K rows, where the two encoders make different rate decisions. JPEG 2000
+lossy compresses much less than the
 reference (46465 against 6100 bytes for `mono12-detail`) because the quality
 parameter maps differently; that is a coding choice to revisit, not an interop
 defect.
