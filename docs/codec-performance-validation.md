@@ -173,12 +173,12 @@ per-pair ratios; absolute medians from different batches are not comparable.
 | RLE | none | n/a | n/a | n/a |
 | JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
 | JPEG-LS | CharLS | 1.20 | 1.30 | 1.15 |
-| JPEG 2000 | OpenJPEG | 4.25 | 3.75 | 1.15 |
-| HTJ2K | OpenJPH | 7.25 | 7.25 | 2.00 enc / 3.00 dec |
+| JPEG 2000 | OpenJPEG | 3.10 | 2.60 | 1.15 |
+| HTJ2K | OpenJPH | 5.00 | 5.40 | 2.00 enc / 3.00 dec |
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.13/1.29, JPEG 2000 2.87/2.44, HTJ2K 5.24/5.02. The JPEG figure
+JPEG-LS 1.13/1.29, JPEG 2000 2.81/2.35, HTJ2K 4.54/4.88. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -339,6 +339,41 @@ encode cost is the EBCOT block coder at `53%` of the frame, `27%` of it in
 `mallocgc` for the per-code-block coefficient and word buffers, and the 5/3
 forward at `15%`; both need the manual unrolling the C implementation gets from
 its SIMD kernels.
+The irreversible path then stopped paying for rounding it does not need on this
+target: the float32 add, subtract and multiply helpers kept an explicit
+`Float32bits`/`Float32frombits` round trip so the ARM64 backend could not
+contract a multiply and an add into a fused multiply-add, and on the other
+backends that round trip is two register moves per operation. Splitting the
+helpers by architecture left the ARM64 behaviour intact and took the lossy
+decode row to `0.89-0.92` and the lossy encode row to `0.92-0.97`, while the
+lossless rows did not move because they never enter the float path. The
+deinterleave step of the forward transform now also reuses one caller scratch
+per 2D pass instead of allocating a line buffer per transform, which is worth
+another `2-9%` on the lossy encode row. What is left of `ref-htj2k-lossy`
+decode is `inverse97_1D` at `17%` and the block decoder at `33%`.
+
+Ten rounds in, JPEG 2000 (`2.35-2.81`) and HTJ2K (`4.08-4.88`) are still far
+from their parity targets (`1.15`, and `2.00`/`3.00`), and the work now points
+at the same three reference advantages rather than at anything left undone in
+this implementation. OpenJPEG and the Rust reference keep the entropy coder
+state in registers by expanding the decode step as a macro inside the pass
+loop; porting that as a value form here, where the interval registers ride in
+the caller's loop and the decoder struct is only touched by the refill path,
+measured `20%` faster per decision in isolation and exactly neutral inside the
+passes, because the surrounding flag and coefficient work already hides the
+decision cost. Both references also pack the four rows of a column into one
+flag word whose bit positions line up with the zero-coding table so that a
+stripe can be tested with one load, and both lay a stripe's coefficients out
+contiguously; this implementation keeps a flag word per coefficient and a
+row-major block, which costs three extra flag loads per column but keeps the
+context derivation branch free, and the measured line profile puts those loads
+at `1.5%` of the frame. The rest is SIMD: OpenJPH's MagSgn, UVLC and MEL loops
+and OpenJPEG's wavelet kernels are vectorised.
+
+Per the relaxation rule, the interim ceilings for these two families now track
+the measured worst row with about ten percent of headroom - JPEG 2000
+`3.10`/`2.60` and HTJ2K `5.00`/`5.40`, down from `4.25`/`3.75` and
+`7.25`/`7.25` - so a regression is still caught while parity stays the goal.
 
 Both families gained from masking shift counts: Go defines a shift by the full
 width as zero, so a shift whose count is not a constant compiles to a guarded
