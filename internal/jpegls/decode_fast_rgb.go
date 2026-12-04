@@ -170,6 +170,52 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 				predicted := min(max(ra[c]+rb[c]-rc[c], min(ra[c], rb[c])), max(ra[c], rb[c]))
 				predictedValue := max(0, min(maxVal, predicted+correction))
 
+				// a <= n means k is zero, so one bit carries a zero error and at
+				// lossless two bits also carry -1. Neither moves the bias, so this
+				// skips the general reader and the whole correction block.
+				if a <= n && valid > 0 {
+					consumed := int32(0)
+					mapped := 0
+					if cache>>63 != 0 {
+						consumed = 1
+					} else if near == 0 && valid >= 2 && cache&(1<<62) != 0 {
+						consumed = 2
+						mapped = 1
+					}
+					if consumed != 0 {
+						cache <<= uint(consumed)
+						valid -= consumed
+						bitCount += int64(consumed)
+						errorValue := -mapped
+						if near == 0 {
+							errorValue ^= (2*b + n - 1) >> 63
+						}
+						a -= errorValue
+						b += errorValue
+						if n == reset {
+							a >>= 1
+							b >>= 1
+							n >>= 1
+						}
+						n++
+						ctx.A, ctx.B, ctx.N = int32(a), int32(b), int32(n)
+						reconstructed := predictedValue + (sign^errorValue) - sign
+						if near == 0 && (maxVal+1)&maxVal == 0 {
+							reconstructed &= maxVal
+						} else {
+							reconstructed = max(0, min(maxVal, reconstructed))
+						}
+						line[p+c] = reconstructed
+						oi := outRow + (p+c)*bytesPerSample
+						if bytesPerSample == 1 {
+							out[oi] = byte(reconstructed)
+						} else {
+							binary.LittleEndian.PutUint16(out[oi:], uint16(reconstructed))
+						}
+						continue
+					}
+				}
+
 				// Inline the common symbol read: the unary prefix ends inside
 				// the cache and the escape code is out of reach.
 				var mappedError int

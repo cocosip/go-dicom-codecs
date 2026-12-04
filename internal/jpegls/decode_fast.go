@@ -293,6 +293,47 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		correction := (sign ^ c) - sign
 		predictedValue := max(0, min(maxVal, predicted+correction))
 
+		// a <= n means k is zero, so one bit carries a zero error and at lossless
+		// two bits also carry -1. Neither moves the bias, so this skips the general
+		// reader and the whole correction block.
+		if a <= n && gr.validBits > 0 {
+			consumed := int32(0)
+			mapped := 0
+			if gr.readCache>>63 != 0 {
+				consumed = 1
+			} else if near == 0 && gr.validBits >= 2 && gr.readCache&(1<<62) != 0 {
+				consumed = 2
+				mapped = 1
+			}
+			if consumed != 0 {
+				gr.readCache <<= uint(consumed)
+				gr.validBits -= consumed
+				gr.bitsRead += int64(consumed)
+				errorValue := -mapped
+				if near == 0 {
+					errorValue ^= (2*b + n - 1) >> 63
+				}
+				a -= errorValue
+				b += errorValue
+				if n == reset {
+					a >>= 1
+					b >>= 1
+					n >>= 1
+				}
+				n++
+				ctx.A, ctx.B, ctx.N = int32(a), int32(b), int32(n)
+				reconstructed := predictedValue + (sign^errorValue) - sign
+				if near == 0 && (maxVal+1)&maxVal == 0 {
+					reconstructed &= maxVal
+				} else {
+					reconstructed = max(0, min(maxVal, reconstructed))
+				}
+				cur[x] = reconstructed
+				x++
+				continue
+			}
+		}
+
 		// Inline the common symbol read: the unary prefix ends inside the
 		// cache and the escape code is out of reach.
 		var mappedError int

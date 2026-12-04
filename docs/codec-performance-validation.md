@@ -276,6 +276,22 @@ measures the same drop, which confirms the cost was collection, not the copy;
 the codec's own allocation now sits at a twenty-kilobyte context table per
 decode.
 
+The decoder then took the reference's zero-error fast path. When `A <= N` the
+Golomb parameter is zero, so the commonest symbol is a single bit, and at
+lossless a two-bit peek also covers `-1`; neither moves the bias, which means
+the general reader and the whole correction block are skipped. The
+near-lossless decode rows moved `4` to `9` percent (`ref-jls81` `1.27` to
+`1.21-1.22`, near `rgb8-odd` `1.27` to `1.23-1.25`) and lossless `ref-jls80`
+measures `1.25-1.32` against a `1.30` ceiling, so that row straddles it from run
+to run. The lossless RGB decode rows still sit at `1.34-1.38` and the encoder's
+`rgb8-odd` row at `1.21`, so the family does not yet reach its parity target;
+the remaining work is the encoder's own zero-error path. A structural port of
+the reference was measured and reverted: sentinel columns, byte row buffers, two
+gradient lookups per sample, and one table read for the three unit-Rice symbols
+of a pixel together ran `3` percent slower on the RGB decode row, so the
+residual gap on that loop is code generation rather than the algebra it
+computes. Every row stays byte-identical to the reference in both directions.
+
 JPEG 2000 remains the widest gap: decode is `2.35` to `2.44` and encode `2.23`
 to `2.87`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
 The profile is roughly a third MQ and T1 decode, a second T1 in both
