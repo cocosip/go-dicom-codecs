@@ -1,6 +1,8 @@
 // Package wavelet implements discrete wavelet transforms used by JPEG 2000.
 package wavelet
 
+import "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
+
 // DWT53 implements the 5/3 reversible wavelet transform
 // Used for lossless JPEG 2000 compression
 // Reference: ISO/IEC 15444-1:2019 Annex F
@@ -274,16 +276,9 @@ func Forward53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 
 	// Step 1: Transform columns (VERTICAL pass - OpenJPEG does this FIRST)
 	if height > 1 {
-		line := make([]int32, height)
-		for x := 0; x < width; x++ {
-			for y := 0; y < height; y++ {
-				line[y] = data[y*stride+x]
-			}
+		waveletcol.ForColumns(data, width, height, stride, func(line []int32) {
 			forward53_1D(line, scratch, evenCol)
-			for y := 0; y < height; y++ {
-				data[y*stride+x] = line[y]
-			}
-		}
+		})
 	}
 
 	// Step 2: Transform rows (HORIZONTAL pass - OpenJPEG does this SECOND)
@@ -322,16 +317,9 @@ func Inverse53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 
 	// Step 2: Inverse transform columns (VERTICAL pass - done SECOND in inverse)
 	if height > 1 {
-		line := make([]int32, height)
-		for x := 0; x < width; x++ {
-			for y := 0; y < height; y++ {
-				line[y] = data[y*stride+x]
-			}
+		waveletcol.ForColumns(data, width, height, stride, func(line []int32) {
 			inverse53_1D(line, scratch, evenCol)
-			for y := 0; y < height; y++ {
-				data[y*stride+x] = line[y]
-			}
-		}
+		})
 	}
 }
 

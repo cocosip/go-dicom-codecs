@@ -1,7 +1,11 @@
 // Package wavelet implements discrete wavelet transforms used by JPEG 2000.
 package wavelet
 
-import "math"
+import (
+	"math"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
+)
 
 // DWT97 implements the 9/7 irreversible wavelet transform
 // Used for lossy JPEG 2000 compression
@@ -313,21 +317,10 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 
 	// Transform columns (vertical pass).
 	if height > 1 {
-		col := make([]float32, height)
 		scratch := make([]float32, max(width, height))
-		for x := 0; x < width; x++ {
-			src := x
-			for y := 0; y < height; y++ {
-				col[y] = data[src]
-				src += stride
-			}
-			forward97_1DFloat32(col, evenCol, scratch)
-			dst := x
-			for y := 0; y < height; y++ {
-				data[dst] = col[y]
-				dst += stride
-			}
-		}
+		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+			forward97_1DFloat32(line, evenCol, scratch)
+		})
 	}
 
 	// Transform rows (horizontal pass); rows are contiguous, so they are
@@ -391,16 +384,9 @@ func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 	}
 
 	if height > 1 {
-		col := make([]float32, height)
-		for x := 0; x < width; x++ {
-			for y := 0; y < height; y++ {
-				col[y] = data[y*stride+x]
-			}
-			inverse97_1D(col, tmp[:height], evenCol)
-			for y := 0; y < height; y++ {
-				data[y*stride+x] = col[y]
-			}
-		}
+		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+			inverse97_1D(line, tmp[:height], evenCol)
+		})
 	}
 }
 // ForwardMultilevel97Float32WithParity performs OpenJPH's multilevel 9/7 decomposition.

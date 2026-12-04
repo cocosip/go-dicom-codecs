@@ -1,7 +1,11 @@
 // Package wavelet implements discrete wavelet transforms used by JPEG 2000.
 package wavelet
 
-import "math"
+import (
+	"math"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
+)
 
 // DWT97 implements the 9/7 irreversible wavelet transform
 // Used for lossy JPEG 2000 compression
@@ -306,29 +310,15 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 
 	// Transform columns (VERTICAL pass - OpenJPEG does this FIRST)
 	if height > 1 {
-		col := make([]float32, height)
-		for x := 0; x < width; x++ {
-			for y := 0; y < height; y++ {
-				col[y] = data[y*stride+x]
-			}
-			Forward97_1DFloat32WithParity(col, evenCol)
-			for y := 0; y < height; y++ {
-				data[y*stride+x] = col[y]
-			}
-		}
+		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+			Forward97_1DFloat32WithParity(line, evenCol)
+		})
 	}
 
 	// Transform rows (HORIZONTAL pass - OpenJPEG does this SECOND)
 	if width > 1 {
-		row := make([]float32, width)
 		for y := 0; y < height; y++ {
-			for x := 0; x < width; x++ {
-				row[x] = data[y*stride+x]
-			}
-			Forward97_1DFloat32WithParity(row, evenRow)
-			for x := 0; x < width; x++ {
-				data[y*stride+x] = row[x]
-			}
+			Forward97_1DFloat32WithParity(data[y*stride:y*stride+width], evenRow)
 		}
 	}
 }
@@ -370,29 +360,15 @@ func Inverse97_2DOpenJPEGWithParity(data []float32, width, height, stride int, e
 	}
 
 	if width > 1 {
-		row := make([]float32, width)
 		for y := 0; y < height; y++ {
-			for x := 0; x < width; x++ {
-				row[x] = data[y*stride+x]
-			}
-			Inverse97_1DOpenJPEGWithParity(row, evenRow)
-			for x := 0; x < width; x++ {
-				data[y*stride+x] = row[x]
-			}
+			Inverse97_1DOpenJPEGWithParity(data[y*stride:y*stride+width], evenRow)
 		}
 	}
 
 	if height > 1 {
-		col := make([]float32, height)
-		for x := 0; x < width; x++ {
-			for y := 0; y < height; y++ {
-				col[y] = data[y*stride+x]
-			}
-			Inverse97_1DOpenJPEGWithParity(col, evenCol)
-			for y := 0; y < height; y++ {
-				data[y*stride+x] = col[y]
-			}
-		}
+		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+			Inverse97_1DOpenJPEGWithParity(line, evenCol)
+		})
 	}
 }
 
