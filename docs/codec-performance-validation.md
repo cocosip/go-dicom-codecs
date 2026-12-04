@@ -48,18 +48,8 @@ the median over every round's samples. The implementations alternate which side
 starts in each round, so both meet the same cache and background-load
 conditions. `-rounds 1` reproduces the single-pass behaviour.
 
-Pin the run to one logical CPU from outside the harness, the way
-[radicom-codecs](https://github.com/cocosip/radicom-codecs) records its runs:
-the child process inherits the mask, so the Go and native calls take turns on
-that single core. Set `GOMAXPROCS=1` as well, otherwise the Go runtime schedules
-several threads onto the pinned core and the samples become noisy.
-
-```powershell
-$env:GOMAXPROCS = '1'
-$start = "& '$bench' -runs 5 -rounds 5 -streams '$streams' -reference '$reference'"
-cmd /c "start /affinity 0x10 /wait pwsh -Command $start"
-```
-
+Leave the run unpinned. Pinning to a single core bought nothing measurable here:
+five repetitions of the same case spread by about a fifth either way.
 
 Frozen decode fixtures supply compressed input for both implementations. The
 JPEG-LS cases whose fixture is also encoded generate a codestream before
@@ -168,28 +158,22 @@ Correctness checks gate a case first. Timings then pass or fail at two levels.
 The **parity target** is the definition of done: JPEG, JPEG-LS, and JPEG 2000
 encode and decode stay at or below `1.15` on every case. The **interim
 ceiling** keeps releases moving and catches regressions until a family reaches
-parity. Measure with `-runs 9` on a pinned core (see below); rerun a case within
-10% of a ceiling before recording a result. HTJ2K lossy rows are diagnostic, not
-a gate.
+parity. Measure with `-runs 9 -rounds 5`; rerun a case within 10% of a ceiling
+before recording a result. HTJ2K lossy rows are diagnostic, not a gate.
 
-### Pin both sides to one core
+### Repeat the case and alternate the sides
 
 The host carries other work, and a batch drifts by up to 10% between runs, which
-is larger than most of the remaining gaps. Bind the harness to a single CPU so
-that the Go side and the native reference it spawns inherit the same affinity,
-and alternate the two builds under test so that first-run warmth cannot favour
-either:
+is larger than most of the remaining gaps. `-rounds` repeats each case and
+alternates which implementation starts, so first-run warmth cannot favour
+either side:
 
 ```powershell
-# affinity mask 2 pins the process (and its reference subprocess) to CPU 1
-cmd /c "start `"`" /affinity 2 /wait /b bench.exe -codec jpeg -runs 9 ..."
+& $bench -codec jpeg -runs 9 -rounds 5 -streams $streams -reference $reference
 ```
 
-`runtime.NumCPU` then reports one CPU, the harness sets `GOMAXPROCS=1` to match
-what the reference does, and the lock contention that a 22-way `GOMAXPROCS`
-adds to a single-threaded workload disappears from the profile. Compare the two
-builds in alternating order over at least five pairs and take the median of the
-per-pair ratios; absolute medians from different batches are not comparable.
+Take the median over every round's samples. Absolute medians from different
+batches are not comparable, so compare runs that used the same flags.
 
 | Family | Native reference | Interim encode | Interim decode | Parity target |
 | --- | --- | ---: | ---: | ---: |
@@ -199,9 +183,12 @@ per-pair ratios; absolute medians from different batches are not comparable.
 | JPEG 2000 | OpenJPEG | 3.05 | 2.30 | 1.15 |
 | HTJ2K | OpenJPH | 5.00 | 5.40 | 2.00 enc / 3.00 dec |
 
-The 2026-12-04 pinned run is the current accepted baseline. Worst measured
-ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.13/1.29, JPEG 2000 2.49/1.73, HTJ2K 4.13/4.21. The JPEG figure
+The 2026-12-04 run is the recorded baseline. Worst measured ratio per family and
+direction across five runs: JPEG 1.02/0.95, JPEG-LS 1.13/1.29, JPEG 2000
+2.49/1.73, HTJ2K 4.13/4.21. Those numbers were taken with the quantised wall
+clock described above, which overstated Go's cost; with the corrected timer the
+JPEG rows measure 0.68–0.95, so re-measure the other families before treating
+their ratios as current. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -226,8 +213,8 @@ RLE has no native comparator, so it carries only the correctness and change
 gates. The HTJ2K ratio is still noisy because the native call is below a
 millisecond, but the Go side no longer dominates the host's run-to-run spread.
 
-Parity status: JPEG meets the `1.15` parity target on every row of the pinned
-matrix with room to spare. The worst row is twelve-bit Extended encode at
+Parity status: JPEG meets the `1.15` parity target on every row of the matrix
+with room to spare. The worst row is twelve-bit Extended encode at
 `1.02`; 4:4:4 baseline decode is `0.84` and 4:2:2 decode `0.76`, both with
 quartile spreads of one point, 4:4:4 having fallen from `1.10` when the decoder
 stopped running the inverse transform on flat blocks (88% of the blocks in that
@@ -237,7 +224,7 @@ rows run `0.21` to `0.98`. The 4:4:4 row still profiles at roughly a third
 IDCT, a quarter Huffman, and a sixth colour conversion, and what is left of the
 transform cost is the 32-bit multiply lanes where the reference's SSE2 kernel
 works in 16-bit lanes. JPEG-LS holds `1.13` encode and `1.29` decode over five
-pinned runs on an idle core; the colour rows spread by roughly ten points
+runs on an idle core; the colour rows spread by roughly ten points
 across those runs, which is the host, not the decoder. The `1.20` acceptance
 threshold is met by all six encode rows and by the twelve-bit lossless decode
 row at `1.18`. The other five decode rows measure `1.15` to `1.29`: the
@@ -274,7 +261,7 @@ of a data-dependent branch; the reference decode rows improved about two percent
 The decode rows then gained the most from the scanner's own garbage rather than
 from its sample loop. The scanner copied the unstuffed scan into a buffer as
 large as the compressed frame, which is a large-object allocation that the
-runtime hands out zeroed, and the pinned runs decode in one process so that
+runtime hands out zeroed, and the runs decode in one process so that
 garbage shares a heap with every earlier case. Recycling that buffer between
 decodes took the two reference streams from `1.49` and `1.40` to `1.22-1.29`
 and the remaining rows to `1.15-1.29`. Running the same suite with `GOGC=off`
