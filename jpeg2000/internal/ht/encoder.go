@@ -174,11 +174,21 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 
 func (e *Encoder) prepareIrreversibleData() [][]float32 {
 	data := make([][]float32, len(e.data))
+	// The level shift and the scale belong to the component, so they are resolved
+	// once instead of once per sample.
+	bitDepth := e.params.BitDepth
+	levelShift := int32(0)
+	if !e.params.IsSigned {
+		levelShift = int32(1 << (bitDepth - 1))
+	}
+	scale := float32(1.0 / float64(uint64(1)<<bitDepth))
 	for component := range e.data {
-		data[component] = make([]float32, len(e.data[component]))
-		for i, sample := range e.data[component] {
-			data[component][i] = irreversibleSampleToInternal(sample, e.params.BitDepth, e.params.IsSigned)
+		src := e.data[component]
+		dst := make([]float32, len(src))
+		for i, sample := range src {
+			dst[i] = float32(sample-levelShift) * scale
 		}
+		data[component] = dst
 	}
 	standardICT := e.params.EnableMCT && e.params.Components == 3 &&
 		len(e.params.MCTBindings) == 0 && e.params.MCTMatrix == nil
