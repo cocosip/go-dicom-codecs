@@ -172,13 +172,13 @@ per-pair ratios; absolute medians from different batches are not comparable.
 | --- | --- | ---: | ---: | ---: |
 | RLE | none | n/a | n/a | n/a |
 | JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
-| JPEG-LS | CharLS | 1.20 | 1.40 | 1.15 |
+| JPEG-LS | CharLS | 1.20 | 1.30 | 1.15 |
 | JPEG 2000 | OpenJPEG | 4.25 | 3.75 | 1.15 |
 | HTJ2K | OpenJPH | 7.25 | 7.25 | 2.00 enc / 3.00 dec |
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.12/1.34, JPEG 2000 2.87/2.44, HTJ2K 5.24/5.02. The JPEG figure
+JPEG-LS 1.13/1.29, JPEG 2000 2.87/2.44, HTJ2K 5.24/5.02. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -208,15 +208,15 @@ twelve-bit Extended decode `0.79`, SV1 decode `0.45`, and the remaining encode
 rows run `0.21` to `0.98`. The 4:4:4 row still profiles at roughly a third
 IDCT, a quarter Huffman, and a sixth colour conversion, and what is left of the
 transform cost is the 32-bit multiply lanes where the reference's SSE2 kernel
-works in 16-bit lanes. JPEG-LS holds `1.12` encode and `1.34` decode over five
+works in 16-bit lanes. JPEG-LS holds `1.13` encode and `1.29` decode over five
 pinned runs on an idle core; the colour rows spread by roughly ten points
 across those runs, which is the host, not the decoder. The `1.20` acceptance
 threshold is met by all six encode rows and by the twelve-bit lossless decode
-row at `1.19`. The other five decode rows measure `1.16` to `1.34`: the
-sample-interleaved eight-bit colour rows at `1.16` lossless and `1.17`
-near-lossless, the line-interleaved colour rows at `1.30` and `1.34`, and the
-twelve-bit near-lossless row at `1.34`. Decode therefore carries a temporary
-`1.40` ceiling, two ten-percent steps above the target, and goes back to `1.20`
+row at `1.18`. The other five decode rows measure `1.15` to `1.29`: the
+sample-interleaved eight-bit colour rows at `1.15-1.16` lossless and
+near-lossless, the line-interleaved colour rows at `1.22-1.29`, and the
+twelve-bit near-lossless row at `1.29`. Decode therefore carries a temporary
+`1.30` ceiling, one ten-percent step above the target, and goes back to `1.20`
 when three consecutive reports put those rows at or below `1.30`.
 
 The remaining gap is the sample loop alone, and the four ways to close it that
@@ -243,6 +243,16 @@ ran `9%` slower than the pair of bit-length counts. What did pay off is giving
 the previous row one padded right neighbour so the last sample needs no line-end
 test, and deriving the `k = 0` error correction from a shift of `2B+N-1` instead
 of a data-dependent branch; the reference decode rows improved about two percent.
+The decode rows then gained the most from the scanner's own garbage rather than
+from its sample loop. The scanner copied the unstuffed scan into a buffer as
+large as the compressed frame, which is a large-object allocation that the
+runtime hands out zeroed, and the pinned runs decode in one process so that
+garbage shares a heap with every earlier case. Recycling that buffer between
+decodes took the two reference streams from `1.49` and `1.40` to `1.22-1.29`
+and the remaining rows to `1.15-1.29`. Running the same suite with `GOGC=off`
+measures the same drop, which confirms the cost was collection, not the copy;
+the codec's own allocation now sits at a twenty-kilobyte context table per
+decode.
 
 JPEG 2000 remains the widest gap: decode is `2.35` to `2.44` and encode `2.23`
 to `2.87`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
