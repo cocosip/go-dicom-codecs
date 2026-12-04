@@ -139,6 +139,16 @@ table, the `jccolor.c` fixed-point coefficients, the `jcsample.c` alternating
 downsample bias, and an empty block past the last pixel column. The JPEG-LS
 encoders reproduce the reference bytes exactly on their mono fixtures.
 
+Every JPEG decode row is byte-identical to the reference decoder as well
+(`max=0 mse=0.000`), including the lossy streams. What the earlier matrix
+reported was a reconstruction gap, not a stream difference, and closing it took
+three changes. The inverse transform is libjpeg's integer islow instead of the
+faster approximation, with `PASS1_BITS` lowered to one at twelve-bit precision
+the way `jidctint.c` does to avoid overflow. The decoder expands 4:2:2 chroma
+with `h2v1_fancy_upsample` before colour conversion. And the YCbCr to RGB
+conversion rounds like `jdcolor.c`: one `ONE_HALF` bias per channel, with the
+two green terms summed before their single shift.
+
 The remaining rows report different bytes without a decode failure, and both
 decoders agree on both streams in every one of them: JPEG-LS lossless
 `rgb8-odd` (76981 against 76553), JPEG-LS near-lossless `rgb8-odd` (35572
@@ -147,13 +157,6 @@ different rate decisions. JPEG 2000 lossy compresses much less than the
 reference (46465 against 6100 bytes for `mono12-detail`) because the quality
 parameter maps differently; that is a coding choice to revisit, not an interop
 defect.
-
-Two decode rows carry a bounded difference between the decoders rather than an
-error. `ref-jpeg444` differs by `max=3 mse=0.078`, which is inverse-transform
-rounding. `ref-jpeg422` differs by `max=76 mse=6.760` because the reference
-upsamples chroma with a fancy filter while this decoder replicates each chroma
-sample across its two luma samples; the stream is read identically, so the
-matrix records the reconstruction gap without gating on it.
 
 ## Performance acceptance baseline
 
@@ -216,17 +219,18 @@ RLE has no native comparator, so it carries only the correctness and change
 gates. The HTJ2K ratio is still noisy because the native call is below a
 millisecond, but the Go side no longer dominates the host's run-to-run spread.
 
-Parity status: JPEG meets the `1.15` parity target on every row of the matrix
-with room to spare. The worst row is twelve-bit Extended encode at
-`1.02`; 4:4:4 baseline decode is `0.84` and 4:2:2 decode `0.76`, both with
-quartile spreads of one point, 4:4:4 having fallen from `1.10` when the decoder
-stopped running the inverse transform on flat blocks (88% of the blocks in that
-fixture carry only their DC coefficient). Lossless p14 decode is `0.95`,
-twelve-bit Extended decode `0.79`, SV1 decode `0.45`, and the remaining encode
-rows run `0.21` to `0.98`. The 4:4:4 row still profiles at roughly a third
-IDCT, a quarter Huffman, and a sixth colour conversion, and what is left of the
-transform cost is the 32-bit multiply lanes where the reference's SSE2 kernel
-works in 16-bit lanes. JPEG-LS holds `1.13` encode and `1.29` decode over five
+Parity status: JPEG meets the `1.15` parity target on every row of the matrix,
+in both directions and byte for byte. The worst rows sit just under the line:
+twelve-bit Extended encode at `1.00` and 4:2:2 decode at `0.99`. 4:4:4 decode is
+`0.73`, twelve-bit Extended decode `0.71`, lossless p14 decode `0.80`, SV1
+decode `0.90`, and the remaining encode rows run `0.26` to `0.97`. Matching
+libjpeg's reconstruction had to replace the fast inverse transform and the
+duplicate-chroma colour path; both came back as AVX2 kernels that run the same
+islow arithmetic and the same `ONE_HALF` rounding as the scalar code, and the
+package tests pin each kernel against its scalar twin. 4:4:4 decode also gained
+from the decoder no longer running the inverse transform on flat blocks (88% of
+the blocks in that fixture carry only their DC coefficient). JPEG-LS holds
+`1.13` encode and `1.29` decode over five
 runs on an idle core; the colour rows spread by roughly ten points
 across those runs, which is the host, not the decoder. The `1.20` acceptance
 threshold is met by all six encode rows and by the twelve-bit lossless decode

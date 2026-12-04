@@ -474,20 +474,12 @@ func (d *Decoder) convertToPixels() []byte {
 	yWidth, cbWidth, crWidth := d.components[0].width*8, d.components[1].width*8, d.components[2].width*8
 
 	if maxV == 1 && maxH == 2 && d.components[1].H == 1 && d.components[2].H == 1 {
-		if hasAVX2() {
-			d.convertPixels422AVX2(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
-		} else {
-			d.convertPixels422(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
-		}
+		d.convertPixels422(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
 		d.releasePlanes()
 		return pixelData
 	}
 	if maxH == 1 && maxV == 1 {
-		if hasAVX2() {
-			d.convertPixels444AVX2(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
-		} else {
-			d.convertPixelsIdentity(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
-		}
+		d.convertPixelsIdentity(yPlane, cbPlane, crPlane, yWidth, cbWidth, crWidth, pixelData)
 		d.releasePlanes()
 		return pixelData
 	}
@@ -507,11 +499,7 @@ func (d *Decoder) convertToPixels() []byte {
 		crRow := crPlane[(y*d.components[2].V/maxV)*crWidth:]
 		out := pixelData[y*d.width*3:]
 		for x := 0; x < d.width; x++ {
-			yy := int(yRow[yMap[x]])
-			cb, cr := cbRow[cbMap[x]], crRow[crMap[x]]
-			out[x*3] = clampToByte(yy + int(ycbcrCrR[cr]))
-			out[x*3+1] = clampToByte(yy + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr]))
-			out[x*3+2] = clampToByte(yy + int(ycbcrCbB[cb]))
+			standard.YCbCrPixel(out[x*3:], yRow[yMap[x]], cbRow[cbMap[x]], crRow[crMap[x]])
 		}
 	}
 
@@ -533,67 +521,44 @@ func (d *Decoder) convertPixelsIdentity(yPlane, cbPlane, crPlane []byte, yWidth,
 		yRow := yPlane[y*yWidth:]
 		cbRow := cbPlane[y*cbWidth:]
 		crRow := crPlane[y*crWidth:]
-		out := pixelData[y*d.width*3:]
-		for x := 0; x < d.width; x++ {
-			yy := int(yRow[x])
-			cb, cr := cbRow[x], crRow[x]
-			out[x*3] = clampToByte(yy + int(ycbcrCrR[cr]))
-			out[x*3+1] = clampToByte(yy + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr]))
-			out[x*3+2] = clampToByte(yy + int(ycbcrCbB[cb]))
+		standard.YCbCrToRGB(yRow[:d.width], cbRow[:d.width], crRow[:d.width], pixelData[y*d.width*3:])
+	}
+}
+
+// upsampleH2V1 expands one chroma row of n samples to 2n with libjpeg's
+// h2v1_fancy_upsample triangle filter (jdsample.c): each output sample is 3/4
+// of the nearer input and 1/4 of the further one, rounded with the alternating
+// bias that keeps 0.5 from always rounding up. libjpeg only runs the filter
+// when the row is wider than two samples.
+func upsampleH2V1(dst, src []byte, n int) {
+	if n <= 2 {
+		for i := 0; i < n; i++ {
+			dst[2*i] = src[i]
+			dst[2*i+1] = src[i]
 		}
+		return
 	}
-}
-
-var (
-	ycbcrCrR [256]int32
-	ycbcrCbB [256]int32
-	ycbcrCrG [256]int32
-	ycbcrCbG [256]int32
-)
-
-func init() {
-	for i := 0; i < 256; i++ {
-		v := int32(i - 128)
-		ycbcrCrR[i] = (91881 * v) >> 16
-		ycbcrCbB[i] = (116130 * v) >> 16
-		ycbcrCrG[i] = (-46802 * v) >> 16
-		ycbcrCbG[i] = (-22554 * v) >> 16
+	dst[0] = src[0]
+	for k := 0; k < n-1; k++ {
+		dst[2*k+1] = byte((int(src[k])*3 + int(src[k+1]) + 2) >> 2)
 	}
-}
-
-// clampToByte clamps a converted sample to the 8-bit range.
-func clampToByte(v int) byte {
-	return byte(min(max(v, 0), 255))
+	for k := 1; k < n-1; k++ {
+		dst[2*k] = byte((int(src[k])*3 + int(src[k-1]) + 1) >> 2)
+	}
+	dst[2*n-2] = byte((int(src[n-1])*3 + int(src[n-2]) + 1) >> 2)
+	dst[2*n-1] = src[n-1]
 }
 
 // convertPixels422 converts 4:2:2 planes: two luma samples share one chroma
 // sample per row.
 func (d *Decoder) convertPixels422(yPlane, cbPlane, crPlane []byte, yWidth, cbWidth, crWidth int, pixelData []byte) {
+	n := (d.width + 1) >> 1
+	cbRowFull := make([]byte, 2*n)
+	crRowFull := make([]byte, 2*n)
 	for y := 0; y < d.height; y++ {
 		yRow := yPlane[y*yWidth:]
-		cbRow := cbPlane[y*cbWidth:]
-		crRow := crPlane[y*crWidth:]
-		out := pixelData[y*d.width*3:]
-		x := 0
-		for ; x+1 < d.width; x += 2 {
-			cb, cr := cbRow[x>>1], crRow[x>>1]
-			rAdd := int(ycbcrCrR[cr])
-			gAdd := int(ycbcrCbG[cb]) + int(ycbcrCrG[cr])
-			bAdd := int(ycbcrCbB[cb])
-			y0, y1 := int(yRow[x]), int(yRow[x+1])
-			out[x*3] = clampToByte(y0 + rAdd)
-			out[x*3+1] = clampToByte(y0 + gAdd)
-			out[x*3+2] = clampToByte(y0 + bAdd)
-			out[x*3+3] = clampToByte(y1 + rAdd)
-			out[x*3+4] = clampToByte(y1 + gAdd)
-			out[x*3+5] = clampToByte(y1 + bAdd)
-		}
-		if x < d.width {
-			cb, cr := cbRow[x>>1], crRow[x>>1]
-			y0 := int(yRow[x])
-			out[x*3] = clampToByte(y0 + int(ycbcrCrR[cr]))
-			out[x*3+1] = clampToByte(y0 + int(ycbcrCbG[cb]) + int(ycbcrCrG[cr]))
-			out[x*3+2] = clampToByte(y0 + int(ycbcrCbB[cb]))
-		}
+		upsampleH2V1(cbRowFull, cbPlane[y*cbWidth:], n)
+		upsampleH2V1(crRowFull, crPlane[y*crWidth:], n)
+		standard.YCbCrToRGB(yRow[:d.width], cbRowFull[:d.width], crRowFull[:d.width], pixelData[y*d.width*3:])
 	}
 }

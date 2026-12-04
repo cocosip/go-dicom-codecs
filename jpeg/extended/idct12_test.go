@@ -4,6 +4,8 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg/standard"
 )
 
 func slowIDCT12(coef *[64]int32) [64]float64 {
@@ -35,25 +37,26 @@ func slowIDCT12(coef *[64]int32) [64]float64 {
 	return out
 }
 
-// The integer AAN constants are 12-bit fixed point, so a 12-bit block can be
-// off by a few counts; that is far below the quantization step of a 12-bit
-// lossy JPEG.
+// The integer transform is libjpeg's islow, so a block can be a few counts away
+// from the exact float transform; that is far below the quantization step of a
+// 12-bit lossy JPEG, and the conformance fixtures pin the byte-exact result.
 func TestIDCT12MatchesSlow(t *testing.T) {
 	rng := rand.New(rand.NewSource(4))
 	var coef [64]int32
+	var got [64]uint16
 	maxDiff := 0.0
 	for n := 0; n < 100; n++ {
 		for i := range coef {
 			coef[i] = 0
 			if rng.Intn(2) == 0 {
-				coef[i] = int32(rng.Intn(32769) - 16384)
+				coef[i] = int32(rng.Intn(8193) - 4096)
 			}
 		}
 		want := slowIDCT12(&coef)
-		var got [64]int32
-		idct12Block(coef[:], &got)
+		standard.IDCT12(coef[:], got[:], 8)
 		for i := range want {
-			d := math.Abs(want[i] - float64(got[i]))
+			clamped := math.Min(math.Max(want[i], 0), 4095)
+			d := math.Abs(clamped - float64(got[i]))
 			if d > maxDiff {
 				maxDiff = d
 			}

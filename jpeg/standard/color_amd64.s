@@ -2,14 +2,18 @@
 
 #include "textflag.h"
 
-// func convertRowAVX2(y, cb, cr, out *byte, count, dup int)
-TEXT ·convertRowAVX2(SB), NOSPLIT|NOFRAME, $0-48
+// func yCbCrRowAVX2(y, cb, cr, out *byte, count int)
+//
+// Converts count luma samples of one row to interleaved RGB. Chroma must
+// already be at full width (fancy upsampled for 4:2:2). The arithmetic is
+// libjpeg's build_ycc_rgb_table / ycc_rgb_convert: R and B round with
+// ONE_HALF before the shift, and G adds both scaled terms before rounding.
+TEXT ·yCbCrRowAVX2(SB), NOSPLIT|NOFRAME, $0-40
 	MOVQ y+0(FP), SI
 	MOVQ cb+8(FP), BX
 	MOVQ cr+16(FP), CX
 	MOVQ out+24(FP), DI
 	MOVQ count+32(FP), DX
-	MOVQ dup+40(FP), R8
 	VMOVDQU ·colorCbB(SB), Y9
 	VMOVDQU ·colorCrG(SB), Y10
 	VMOVDQU ·colorCbG(SB), Y11
@@ -25,39 +29,27 @@ loop:
 	VMOVQ 0(SI), X0
 	VPMOVZXBD X0, Y0
 
-	// Chroma samples as 8 x int32, duplicated for 4:2:2.
-	TESTQ R8, R8
-	JZ cbsingle
-	VMOVD 0(BX), X1
-	VPUNPCKLBW X1, X1, X1
-	JMP cbready
-cbsingle:
+	// Chroma samples as 8 x int32.
 	VMOVQ 0(BX), X1
-cbready:
 	VPMOVZXBD X1, Y1
-	TESTQ R8, R8
-	JZ crsingle
-	VMOVD 0(CX), X2
-	VPUNPCKLBW X2, X2, X2
-	JMP crready
-crsingle:
 	VMOVQ 0(CX), X2
-crready:
 	VPMOVZXBD X2, Y2
 	VPSUBD Y14, Y1, Y1
 	VPSUBD Y14, Y2, Y2
 
-	// rAdd = 91881*(cr-128)>>16
+	// rAdd = (91881*(cr-128) + 32768) >> 16
 	VPMULLD Y12, Y2, Y3
+	VPADDD ·colorHalf(SB), Y3, Y3
 	VPSRAD $16, Y3, Y3
-	// gAdd = (-22554*(cb-128)>>16) + (-46802*(cr-128)>>16)
+	// gAdd = ((-22554*(cb-128) + 32768) + -46802*(cr-128)) >> 16
 	VPMULLD Y11, Y1, Y4
-	VPSRAD $16, Y4, Y4
 	VPMULLD Y10, Y2, Y5
-	VPSRAD $16, Y5, Y5
 	VPADDD Y5, Y4, Y4
-	// bAdd = 116130*(cb-128)>>16
+	VPADDD ·colorHalf(SB), Y4, Y4
+	VPSRAD $16, Y4, Y4
+	// bAdd = (116130*(cb-128) + 32768) >> 16
 	VPMULLD Y9, Y1, Y5
+	VPADDD ·colorHalf(SB), Y5, Y5
 	VPSRAD $16, Y5, Y5
 
 	VPADDD Y3, Y0, Y3
@@ -105,16 +97,9 @@ crready:
 	VMOVD X6, 20(DI)
 
 	ADDQ $8, SI
-	ADDQ $24, DI
-	TESTQ R8, R8
-	JZ advance8
-	ADDQ $4, BX
-	ADDQ $4, CX
-	JMP advanceDone
-advance8:
 	ADDQ $8, BX
 	ADDQ $8, CX
-advanceDone:
+	ADDQ $24, DI
 	SUBQ $8, DX
 	JGT loop
 done:
@@ -160,6 +145,16 @@ DATA ·colorCrR+20(SB)/4, $0x166e9
 DATA ·colorCrR+24(SB)/4, $0x166e9
 DATA ·colorCrR+28(SB)/4, $0x166e9
 GLOBL ·colorCrR(SB), RODATA|NOPTR, $32
+
+DATA ·colorHalf+0(SB)/4, $0x8000
+DATA ·colorHalf+4(SB)/4, $0x8000
+DATA ·colorHalf+8(SB)/4, $0x8000
+DATA ·colorHalf+12(SB)/4, $0x8000
+DATA ·colorHalf+16(SB)/4, $0x8000
+DATA ·colorHalf+20(SB)/4, $0x8000
+DATA ·colorHalf+24(SB)/4, $0x8000
+DATA ·colorHalf+28(SB)/4, $0x8000
+GLOBL ·colorHalf(SB), RODATA|NOPTR, $32
 
 DATA ·color128+0(SB)/4, $0x80
 DATA ·color128+4(SB)/4, $0x80

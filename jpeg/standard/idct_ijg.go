@@ -1,21 +1,15 @@
 package standard
 
-// IDCTISlow performs libjpeg's integer inverse DCT and dequantization.
-func IDCTISlow(coef []int32, out []byte, stride int) {
-	ac := int32(0)
-	for i := 1; i < 64; i++ {
-		ac |= coef[i]
-	}
-	if ac == 0 {
-		v := byte(Clamp(int(ijgDescale(coef[0], 3))+128, 0, 255))
-		for y := 0; y < 8; y++ {
-			for x := 0; x < 8; x++ {
-				out[y*stride+x] = v
-			}
-		}
-		return
-	}
+// jidctint.c keeps two first-pass bits at 8-bit precision and one at 12-bit,
+// where the intermediates would otherwise overflow the 32-bit accumulator.
+const (
+	idctPass1Bits8  = 2
+	idctPass1Bits12 = 1
+)
 
+// idctISlowValues runs libjpeg's integer inverse DCT over one dequantized block
+// and leaves the 64 samples, before the level shift, in dst.
+func idctISlowValues(coef []int32, dst *[64]int32, pass1Bits uint) {
 	var workspace [64]int32
 	for x := 0; x < 8; x++ {
 		z2 := coef[16+x]
@@ -56,14 +50,14 @@ func IDCTISlow(coef []int32, out []byte, stride int) {
 		tmp2 += z2 + z3
 		tmp3 += z1 + z4
 
-		workspace[x] = ijgDescale(tmp10+tmp3, ijgConstBits-ijgPass1Bits)
-		workspace[56+x] = ijgDescale(tmp10-tmp3, ijgConstBits-ijgPass1Bits)
-		workspace[8+x] = ijgDescale(tmp11+tmp2, ijgConstBits-ijgPass1Bits)
-		workspace[48+x] = ijgDescale(tmp11-tmp2, ijgConstBits-ijgPass1Bits)
-		workspace[16+x] = ijgDescale(tmp12+tmp1, ijgConstBits-ijgPass1Bits)
-		workspace[40+x] = ijgDescale(tmp12-tmp1, ijgConstBits-ijgPass1Bits)
-		workspace[24+x] = ijgDescale(tmp13+tmp0, ijgConstBits-ijgPass1Bits)
-		workspace[32+x] = ijgDescale(tmp13-tmp0, ijgConstBits-ijgPass1Bits)
+		workspace[x] = ijgDescale(tmp10+tmp3, ijgConstBits-pass1Bits)
+		workspace[56+x] = ijgDescale(tmp10-tmp3, ijgConstBits-pass1Bits)
+		workspace[8+x] = ijgDescale(tmp11+tmp2, ijgConstBits-pass1Bits)
+		workspace[48+x] = ijgDescale(tmp11-tmp2, ijgConstBits-pass1Bits)
+		workspace[16+x] = ijgDescale(tmp12+tmp1, ijgConstBits-pass1Bits)
+		workspace[40+x] = ijgDescale(tmp12-tmp1, ijgConstBits-pass1Bits)
+		workspace[24+x] = ijgDescale(tmp13+tmp0, ijgConstBits-pass1Bits)
+		workspace[32+x] = ijgDescale(tmp13-tmp0, ijgConstBits-pass1Bits)
 	}
 
 	for y := 0; y < 8; y++ {
@@ -104,13 +98,37 @@ func IDCTISlow(coef []int32, out []byte, stride int) {
 		tmp2 += z2 + z3
 		tmp3 += z1 + z4
 
-		out[row/8*stride+0] = byte(Clamp(int(ijgDescale(tmp10+tmp3, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
-		out[row/8*stride+7] = byte(Clamp(int(ijgDescale(tmp10-tmp3, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
-		out[row/8*stride+1] = byte(Clamp(int(ijgDescale(tmp11+tmp2, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
-		out[row/8*stride+6] = byte(Clamp(int(ijgDescale(tmp11-tmp2, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
-		out[row/8*stride+2] = byte(Clamp(int(ijgDescale(tmp12+tmp1, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
-		out[row/8*stride+5] = byte(Clamp(int(ijgDescale(tmp12-tmp1, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
-		out[row/8*stride+3] = byte(Clamp(int(ijgDescale(tmp13+tmp0, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
-		out[row/8*stride+4] = byte(Clamp(int(ijgDescale(tmp13-tmp0, ijgConstBits+ijgPass1Bits+3))+128, 0, 255))
+		shift := ijgConstBits + pass1Bits + 3
+		dst[row+0] = ijgDescale(tmp10+tmp3, shift)
+		dst[row+7] = ijgDescale(tmp10-tmp3, shift)
+		dst[row+1] = ijgDescale(tmp11+tmp2, shift)
+		dst[row+6] = ijgDescale(tmp11-tmp2, shift)
+		dst[row+2] = ijgDescale(tmp12+tmp1, shift)
+		dst[row+5] = ijgDescale(tmp12-tmp1, shift)
+		dst[row+3] = ijgDescale(tmp13+tmp0, shift)
+		dst[row+4] = ijgDescale(tmp13-tmp0, shift)
+	}
+}
+
+// IDCTISlow performs libjpeg's integer inverse DCT for one 8-bit block.
+func IDCTISlow(coef []int32, out []byte, stride int) {
+	var values [64]int32
+	idctISlowValues(coef, &values, idctPass1Bits8)
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			out[y*stride+x] = byte(Clamp(int(values[y*8+x])+128, 0, 255))
+		}
+	}
+}
+
+// IDCT12ISlow performs libjpeg's integer inverse DCT for one 12-bit block.
+// It is the same transform as the 8-bit path, shifted to the 12-bit centre.
+func IDCT12ISlow(coef []int32, out []uint16, stride int) {
+	var values [64]int32
+	idctISlowValues(coef, &values, idctPass1Bits12)
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			out[y*stride+x] = uint16(Clamp(int(values[y*8+x])+2048, 0, 4095))
+		}
 	}
 }

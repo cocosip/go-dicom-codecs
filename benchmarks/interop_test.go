@@ -31,9 +31,9 @@ type frozenRecord struct {
 // means we still interpret a foreign encoder's output byte-for-byte the same.
 var frozenDecode = []frozenRecord{
 	{"ref-rle", familyRLE, false, "aa35bb989dc17551754ad5d3163c8885b4c1239fc64b1d61bd2a023b3d74d6eb"},
-	{"ref-jpeg422", profileJPEGBaseline, false, "f5d5be9be5e42aeb3ba6887560f9b24dee7ff129363413976a73fb09340dc4ec"},
-	{"ref-jpeg444", profileJPEGBaseline, false, "ae6f9292da5ef653d3cd872fac22d0e2af8fba5c86cf6d5b7eb58026f9063aab"},
-	{"ref-jpeg-extended-12bit", profileJPEGExtended, false, "dd062a08f87864565ea4186238a95717381193f6669cae8b36b2f7cb7f6bb9dd"},
+	{"ref-jpeg422", profileJPEGBaseline, false, "c9537babf80067dc4cdff1c84e172e9de3ca87d9a1c2582bf8c50ea7915c5b4c"},
+	{"ref-jpeg444", profileJPEGBaseline, false, "5e846eb63e2963c1abd6993f5e9c8b8e83112a19c51da635250385948e6dc7f1"},
+	{"ref-jpeg-extended-12bit", profileJPEGExtended, false, "f2bd568f03f45fce495d2d1f537f21bcb60c1323a1e2ca0e047f655af3c1aaf1"},
 	{"ref-jpeg-lossless-p14", profileJPEGLossless, false, "fc8130c168e9b3f389c19c0e6d91e17f30bb0f42faf5131b3c2960783dd75b36"},
 	{"ref-jpeg70", profileJPEGSV1, false, "e7855e7dc4921c57f115bd38c8e887218089cd728f078d8652044239a6a99eb0"},
 	{"ref-jls80", profileJPEGLSLossless, false, "a86b7f82e5f60a65e5ba234c5cb7265bc8d5047186b00e22672e43c3c687acab"},
