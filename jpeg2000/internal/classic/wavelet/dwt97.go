@@ -190,7 +190,7 @@ func Inverse97_1D(data []float64) {
 	Inverse97_1DWithParity(data, true)
 }
 
-// Inverse97_1DFloat32WithParity performs the inverse 9/7 wavelet transform on a 1D signal.
+// Inverse97_1DWithParity performs the inverse 9/7 wavelet transform on a 1D signal.
 // even=true means low-pass starts at even indices (cas=0). even=false means odd (cas=1).
 //
 // This reverses the OpenJPEG forward transform to ensure 100% compatibility.
@@ -202,7 +202,7 @@ func Inverse97_1DWithParity(data []float64, even bool) {
 	}
 }
 
-// Inverse97_1DOpenJPEGWithParity performs OpenJPEG's irreversible 9/7 inverse
+// Inverse97_1DFloat32WithParity performs OpenJPEG's irreversible 9/7 inverse
 // decode path. It uses float32 arithmetic, opj_K for low-pass samples, and
 // OpenJPEG's historic two_invK high-pass scaling.
 func Inverse97_1DFloat32WithParity(data []float32, even bool) {
@@ -328,7 +328,7 @@ func Inverse97_2D(data []float64, width, height, stride int) {
 	Inverse97_2DWithParity(data, width, height, stride, true, true)
 }
 
-// Inverse97_2DFloat32WithParity performs the inverse 9/7 wavelet transform on a 2D image
+// Inverse97_2DWithParity performs the inverse 9/7 wavelet transform on a 2D image
 // IMPORTANT: Inverse order - HORIZONTAL (rows) first, then VERTICAL (columns).
 func Inverse97_2DWithParity(data []float64, width, height, stride int, evenRow, evenCol bool) {
 	floatData := ConvertFloat64ToFloat32(data)
@@ -352,7 +352,7 @@ func ForwardMultilevel97WithParity(data []float64, width, height, levels int, x0
 	}
 }
 
-// Inverse97_2DOpenJPEGWithParity matches OpenJPEG's opj_dwt_decode_tile_97
+// Inverse97_2DFloat32WithParity matches OpenJPEG's opj_dwt_decode_tile_97
 // order: horizontal rows first, then vertical columns.
 func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, evenRow, evenCol bool) {
 	if width <= 1 && height <= 1 {
@@ -399,7 +399,7 @@ func InverseMultilevel97(data []float64, width, height, levels int) {
 	InverseMultilevel97WithParity(data, width, height, levels, 0, 0)
 }
 
-// InverseMultilevel97Float32WithParity performs multilevel 9/7 wavelet reconstruction with origin parity
+// InverseMultilevel97WithParity performs multilevel 9/7 wavelet reconstruction with origin parity
 func InverseMultilevel97WithParity(data []float64, width, height, levels int, x0, y0 int) {
 	floatData := ConvertFloat64ToFloat32(data)
 	InverseMultilevel97Float32WithParity(floatData, width, height, levels, x0, y0)
@@ -408,7 +408,7 @@ func InverseMultilevel97WithParity(data []float64, width, height, levels int, x0
 	}
 }
 
-// InverseMultilevel97OpenJPEGWithParity reconstructs OpenJPEG irreversible
+// InverseMultilevel97Float32WithParity reconstructs OpenJPEG irreversible
 // decoder samples from dequantized float32 subbands.
 func InverseMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int) {
 	originalStride := width
@@ -456,7 +456,7 @@ func ConvertInt32ToFloat32(data []int32) []float32 {
 	return result
 }
 
-// ConvertFloat32ToInt32OpenJPEG rounds like OpenJPEG's opj_lrintf-based
+// ConvertFloat32ToInt32 rounds like OpenJPEG's opj_lrintf-based
 // irreversible decode finalization.
 func ConvertFloat32ToInt32(data []float32) []int32 {
 	result := make([]int32, len(data))

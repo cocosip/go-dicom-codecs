@@ -17,8 +17,6 @@ const (
 	colSig = uint32(0b10010010010000)
 	// colVis selects the visited bit of each row, 14 bits higher.
 	colVis = colSig << 14
-	// colRef selects the refined bit of each row, 15 bits higher.
-	colRef = colSig << 15
 	// colNeighborMask selects the eight neighbours inside a nine-bit window that
 	// starts four bits below the sample.
 	colNeighborMask = uint32(0x1EF)
@@ -120,19 +118,19 @@ func zeroCodingContextOf(pattern uint32, orientation int) uint8 {
 	if orientation == 3 {
 		switch diagonal {
 		case 0:
-			switch {
-			case horizontal+vertical == 0:
+			switch horizontal + vertical {
+			case 0:
 				return 0
-			case horizontal+vertical == 1:
+			case 1:
 				return 1
 			default:
 				return 2
 			}
 		case 1:
-			switch {
-			case horizontal+vertical == 0:
+			switch horizontal + vertical {
+			case 0:
 				return 3
-			case horizontal+vertical == 1:
+			case 1:
 				return 4
 			default:
 				return 5

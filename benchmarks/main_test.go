@@ -35,9 +35,11 @@ func TestNativeReferenceFrameProtocol(t *testing.T) {
 	}
 }
 
+const flagCodec = "-codec"
+
 func TestEmbeddedBenchmarkFixture(t *testing.T) {
 	var output bytes.Buffer
-	err := run(context.Background(), []string{"-codec", familyRLE, "-case", fixtureMono8Flat, "-runs", "1"}, &output)
+	err := run(context.Background(), []string{flagCodec, familyRLE, "-case", fixtureMono8Flat, "-runs", "1"}, &output)
 	if err != nil || !strings.Contains(output.String(), "mono8-flat,0,rle") {
 		t.Fatalf("embedded fixture run: %v\n%s", err, &output)
 	}
@@ -47,7 +49,7 @@ func TestEmbeddedBenchmarkFixture(t *testing.T) {
 // median over rounds is not just the first round repeated.
 func TestRoundsRepeatSamples(t *testing.T) {
 	var output bytes.Buffer
-	err := run(context.Background(), []string{"-codec", "rle", "-case", "mono8-flat", "-runs", "2", "-rounds", "3"}, &output)
+	err := run(context.Background(), []string{flagCodec, familyRLE, "-case", fixtureMono8Flat, "-runs", "2", "-rounds", "3"}, &output)
 	if err != nil {
 		t.Fatalf("rounds run: %v\n%s", err, &output)
 	}
@@ -72,7 +74,7 @@ func TestRoundsRepeatSamples(t *testing.T) {
 
 func TestRejectInvalidRoundCount(t *testing.T) {
 	var output bytes.Buffer
-	err := run(context.Background(), []string{"-codec", "rle", "-rounds", "0"}, &output)
+	err := run(context.Background(), []string{flagCodec, familyRLE, "-rounds", "0"}, &output)
 	if err == nil || !strings.Contains(err.Error(), "rounds") {
 		t.Fatalf("expected a rounds range error, got %v", err)
 	}
@@ -90,7 +92,7 @@ func TestCropRetainsTheRequestedPixels(t *testing.T) {
 
 func TestRejectEmptySelectionBeforeOpeningFixtures(t *testing.T) {
 	var output bytes.Buffer
-	err := run(context.Background(), []string{"-fixtures", t.TempDir(), "-codec", "made-up"}, &output)
+	err := run(context.Background(), []string{"-fixtures", t.TempDir(), flagCodec, "made-up"}, &output)
 	if err == nil || !strings.Contains(err.Error(), "no matching cases") {
 		t.Fatalf("expected no matching cases, got %v", err)
 	}

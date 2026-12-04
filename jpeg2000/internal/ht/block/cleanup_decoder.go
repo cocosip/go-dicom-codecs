@@ -140,20 +140,25 @@ func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs in
 	p := uint(30 - missingMSBs)
 	sstr := ((width + 2) + 7) &^ 7
 
-	scratch := scratchPool.Get().([]uint16)
-	if cap(scratch) < sstr*((height+1)/2+1)+8 {
-		scratch = make([]uint16, sstr*((height+1)/2+1)+8)
+	need := sstr*((height+1)/2+1) + 8
+	scratchPtr := scratchPool.Get().(*[]uint16)
+	scratch := *scratchPtr
+	if cap(scratch) < need {
+		scratch = make([]uint16, need)
 	}
-	scratch = scratch[:sstr*((height+1)/2+1)+8]
+	scratch = scratch[:need]
 	clear(scratch)
-	defer scratchPool.Put(scratch[:0])
+	*scratchPtr = scratch
+	defer scratchPool.Put(scratchPtr)
 
-	cb := msOutPool.Get().([]uint32)
+	cbPtr := msOutPool.Get().(*[]uint32)
+	cb := *cbPtr
 	if cap(cb) < width*height {
 		cb = make([]uint32, width*height)
 	}
 	cb = cb[:width*height]
-	defer msOutPool.Put(cb[:0])
+	*cbPtr = cb
+	defer msOutPool.Put(cbPtr)
 
 	mel := newMELReader(cleanupData)
 	vlc := NewVLCDecoder(cleanupData)
@@ -191,8 +196,8 @@ func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs in
 // The per-code-block scratch buffers are not retained past the decode, so a
 // pool keeps a stream of small blocks from churning the heap.
 var (
-	scratchPool = sync.Pool{New: func() any { return make([]uint16, 0, 4096) }}
-	msOutPool   = sync.Pool{New: func() any { return make([]uint32, 0, 4096) }}
+	scratchPool = sync.Pool{New: func() any { s := make([]uint16, 0, 4096); return &s }}
+	msOutPool   = sync.Pool{New: func() any { s := make([]uint32, 0, 4096); return &s }}
 )
 
 type cleanupState struct {
@@ -325,7 +330,7 @@ func decodeScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, widt
 		if uq > mmsbp2 {
 			return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", uq, mmsbp2)
 		}
-		v0, _ := decodeSampleMS0(ms, inf, uq, p)
+		v0 := decodeSampleMS0(ms, inf, uq, p)
 		out[x] = v0
 		v1, v1vn := decodeSampleMS1(ms, inf, uq, p)
 		if height > 1 {
@@ -339,7 +344,7 @@ func decodeScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, widt
 			vp++
 			break
 		}
-		v2, _ := decodeSampleMS2(ms, inf, uq, p)
+		v2 := decodeSampleMS2(ms, inf, uq, p)
 		out[x] = v2
 		v3, v3vn := decodeSampleMS3(ms, inf, uq, p)
 		if height > 1 {
@@ -368,7 +373,7 @@ func decodeScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, widt
 			if Uq > mmsbp2 {
 				return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", Uq, mmsbp2)
 			}
-			v0, _ := decodeSampleMS0(ms, inf, Uq, p)
+			v0 := decodeSampleMS0(ms, inf, Uq, p)
 			out[y*width+x] = v0
 			v1, v1vn := decodeSampleMS1(ms, inf, Uq, p)
 			if y+1 < height {
@@ -382,7 +387,7 @@ func decodeScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, widt
 				vp++
 				break
 			}
-			v2, _ := decodeSampleMS2(ms, inf, Uq, p)
+			v2 := decodeSampleMS2(ms, inf, Uq, p)
 			out[y*width+x] = v2
 			v3, v3vn := decodeSampleMS3(ms, inf, Uq, p)
 			if y+1 < height {
@@ -457,22 +462,17 @@ func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
 	}, nil
 }
 
-type decodedSample struct {
-	val uint32
-	vn  uint32
-}
-
 // The four sample positions are separate functions so the shift amounts stay
 // constant and each one inlines into the magnitude decode loop; the generic
 // function took the bit index as a parameter and never inlined.
-func decodeSampleMS0(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {
+func decodeSampleMS0(ms *msReader, inf uint32, uq int, p uint) uint32 {
 	if inf&0x10 == 0 {
-		return 0, 0
+		return 0
 	}
 	mn := uq - int((inf>>12)&1)
 	msVal := ms.fetch(mn)
 	vn := msVal&((1<<uint(mn))-1) | (((inf >> 8) & 1) << uint(mn)) | 1
-	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
+	return (msVal << 31) | ((vn + 2) << (p - 1))
 }
 
 func decodeSampleMS1(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {
@@ -485,14 +485,14 @@ func decodeSampleMS1(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) 
 	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
 }
 
-func decodeSampleMS2(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {
+func decodeSampleMS2(ms *msReader, inf uint32, uq int, p uint) uint32 {
 	if inf&0x40 == 0 {
-		return 0, 0
+		return 0
 	}
 	mn := uq - int((inf>>14)&1)
 	msVal := ms.fetch(mn)
 	vn := msVal&((1<<uint(mn))-1) | (((inf >> 10) & 1) << uint(mn)) | 1
-	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
+	return (msVal << 31) | ((vn + 2) << (p - 1))
 }
 
 func decodeSampleMS3(ms *msReader, inf uint32, uq int, p uint) (uint32, uint32) {

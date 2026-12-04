@@ -3077,6 +3077,9 @@ func acquireCodeBlockData(n int) []int32 {
 // been encoded.
 func releaseCodeBlockData(buf []int32) {
 	if cap(buf) > 0 {
+		//nolint:staticcheck // The pool hands slices straight to the caller, so
+		// boxing one slice header per release beats threading a pointer through
+		// every acquire and release site.
 		codeBlockDataPool.Put(buf[:0])
 	}
 }

@@ -173,7 +173,7 @@ type QuantizationParams struct {
 	EncodedSteps []uint16
 }
 
-// CalculateDefaultQuantizationParams calculates quantization parameters based on quality.
+// CalculateQuantizationParams calculates quantization parameters based on quality.
 // quality: 1-100 (1 = maximum compression, 100 = minimal quantization/near-lossless)
 // numLevels: number of wavelet decomposition levels
 // bitDepth: original bit depth of the image
@@ -207,7 +207,7 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 	return params
 }
 
-// CalculateOpenJPEGQuantizationParams mirrors OpenJPEG's opj_dwt_calc_explicit_stepsizes
+// CalculateDefaultQuantizationParams mirrors OpenJPEG's opj_dwt_calc_explicit_stepsizes
 // for the default irreversible 9/7 encoder path used by fo-dicom.Codecs.
 func CalculateDefaultQuantizationParams(numLevels, bitDepth int) *QuantizationParams {
 	if numLevels < 0 {

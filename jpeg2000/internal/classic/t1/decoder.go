@@ -85,7 +85,7 @@ func (t1 *Decoder) Reset(width, height int) {
 	}
 }
 
-// SetOpenJPEGReconstruction switches decoded coefficient reconstruction to
+// SetReconstruction switches decoded coefficient reconstruction to
 // OpenJPEG's one-plus-half / poshalf rules.
 func (t1 *Decoder) SetReconstruction(enabled bool) {
 	t1.reconstruction = enabled
@@ -480,7 +480,7 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 				candidates ^= center
 				row := int(shift / 3)
 				ctx := ctxMagBase
-				if f&(uint32(center)<<15) != 0 {
+				if f&(center<<15) != 0 {
 					ctx = ctxMagBase + 2
 				} else if f>>shift&colNeighborMask != 0 {
 					ctx = ctxMagBase + 1
@@ -582,4 +582,3 @@ func (t1 *Decoder) refineReconstructedValue(current int32, bitplane int, bit int
 	}
 	return current - (int32(1) << uint(bitplane))
 }
-

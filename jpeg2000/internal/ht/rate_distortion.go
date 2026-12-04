@@ -524,7 +524,7 @@ func AllocateLayersWithLambda(passesPerBlock [][]t2.PassData, numLayers int, lay
 	return alloc
 }
 
-// AllocateLayersOpenJPEGThreshold approximates OpenJPEG's opj_tcd_makelayer loop:
+// AllocateLayersThreshold approximates OpenJPEG's opj_tcd_makelayer loop:
 // each positive-rate layer selects all remaining passes whose incremental
 // distortion/rate slope is above a searched threshold; a zero-rate layer takes
 // all remaining passes.
@@ -535,7 +535,7 @@ func AllocateLayersThreshold(passesPerBlock [][]t2.PassData, layerBudgets []floa
 // PacketRateMeasurer reports cumulative packet bytes through a candidate layer.
 type PacketRateMeasurer func(layer int, selected []int, committed [][]int) (int, error)
 
-// AllocateLayersOpenJPEGThresholdMeasured mirrors OpenJPEG's threshold search.
+// AllocateLayersThresholdMeasured mirrors OpenJPEG's threshold search.
 // When measurer is provided it validates each temporary makelayer selection
 // with packet header+body bytes, equivalent to opj_t2_encode_packets(THRESH_CALC).
 func AllocateLayersThresholdMeasured(passesPerBlock [][]t2.PassData, layerBudgets []float64, measurer PacketRateMeasurer) *LayerAllocation {
@@ -656,7 +656,7 @@ func sameSelection(a, b []int) bool {
 	return true
 }
 
-// MeasureOpenJPEGLayerSelectionBytes measures packet bytes for a candidate
+// MeasureLayerSelectionBytes measures packet bytes for a candidate
 // OpenJPEG-style layer selection without mutating the final block assignments.
 func MeasureLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) (int, error) {
 	snapshots := snapshotLayerAssignments(blocks)

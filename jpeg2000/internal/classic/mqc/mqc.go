@@ -233,9 +233,8 @@ func (mqc *MQDecoder) renormd() {
 		mqc.c <<= shift
 		mqc.ct = available
 		return
-	} else {
-		mqc.refill(shift)
 	}
+	mqc.refill(shift)
 }
 
 // refill shifts in the pending bits and pulls one more byte until the shift is

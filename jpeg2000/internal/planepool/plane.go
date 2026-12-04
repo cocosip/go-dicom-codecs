@@ -35,6 +35,9 @@ func acquire(pool *sync.Pool, n int) []int32 {
 
 func keep(pool *sync.Pool, p []int32) {
 	if cap(p) > 0 {
+		//nolint:staticcheck // The pool hands slices straight to the caller, so
+		// boxing one slice header per release beats threading a pointer through
+		// every release site.
 		pool.Put(p[:0])
 	}
 }

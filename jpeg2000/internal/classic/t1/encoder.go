@@ -188,7 +188,7 @@ func (t1 *Encoder) SetDistortionWeight(weight float64) {
 	t1.distortionWeight = weight
 }
 
-// SetOpenJPEGDistortionParameters configures opj_t1_getwmsedec-compatible
+// SetDistortionParameters configures opj_t1_getwmsedec-compatible
 // per-pass weighted MSE calculation for irreversible transforms.
 func (t1 *Encoder) SetDistortionParameters(mctNorm, dwtNorm, stepSize float64, log2Gain int) {
 	if mctNorm <= 0 {

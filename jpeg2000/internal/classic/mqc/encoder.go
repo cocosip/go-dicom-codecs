@@ -120,18 +120,6 @@ func init() {
 		mqEncoderStates[b] = entry
 	}
 }
-// renorme renormalizes the encoder (probability interval doubling)
-func (mqe *MQEncoder) renorme() {
-	for mqe.a < 0x8000 {
-		mqe.a <<= 1
-		mqe.c <<= 1
-		mqe.ct--
-		if mqe.ct == 0 {
-			mqe.byteout()
-		}
-	}
-}
-
 // byteout outputs a byte to the stream
 func (mqe *MQEncoder) byteout() {
 	if mqe.bp >= len(mqe.buffer) {

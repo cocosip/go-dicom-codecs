@@ -29,7 +29,8 @@ type clock struct {
 // newClock returns the highest-resolution monotonic source the platform offers.
 func newClock() clock {
 	var frequency int64
-	performanceFrequency.Call(uintptr(unsafe.Pointer(&frequency)))
+	// A failing call leaves frequency at zero, which selects the wall clock.
+	_, _, _ = performanceFrequency.Call(uintptr(unsafe.Pointer(&frequency)))
 	if frequency <= 0 {
 		frequency = 0
 	}
@@ -42,7 +43,7 @@ func (c clock) tick() int64 {
 		return time.Now().UnixNano()
 	}
 	var value int64
-	performanceCounter.Call(uintptr(unsafe.Pointer(&value)))
+	_, _, _ = performanceCounter.Call(uintptr(unsafe.Pointer(&value)))
 	return value
 }
 
