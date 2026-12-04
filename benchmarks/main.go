@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg/baseline"
 	"github.com/cocosip/go-dicom-codecs/jpeg/extended"
@@ -74,6 +73,10 @@ type job struct {
 	fixture string
 	encode  bool
 }
+
+// tick is the high-resolution clock the codec timers read. A zero value falls
+// back to the wall clock, which keeps direct measureGo calls working in tests.
+var tick = newClock()
 
 var diagnosticFixtures = map[string]string{
 	profileJPEGBaseline: "ybr422",
@@ -338,35 +341,26 @@ func (j job) measureGo(ctx context.Context, input frame, encode bool, runs int) 
 	if !encode {
 		warm.data = stripPixelPadding(layoutOf(warm.info), warm.data)
 	}
+	// Time each call individually, the way the C/C++ adapter and radicom-codecs
+	// do. Input copies and output setup stay outside the timer, and the storage
+	// an operation grows is carried into the next call so allocation is not
+	// measured as codec work.
 	samples := make([]int64, runs)
 	var spare []byte
-	batch := 1
 	for i := range samples {
-		for {
-			inputs := make([]frame, batch)
-			outputs := make([]frame, batch)
-			for k := range outputs {
-				inputs[k] = input.owned()
-				outputs[k] = frame{info: input.info, compressed: encode, spare: spare}
-			}
-			start := time.Now()
-			for k := range outputs {
-				if err := operation(ctx, &inputs[k], &outputs[k], params); err != nil {
-					return frame{}, nil, err
-				}
-			}
-			elapsed := time.Since(start)
-			if elapsed >= 10*time.Millisecond || batch >= 256 {
-				if elapsed <= 0 {
-					return frame{}, nil, fmt.Errorf("timer did not advance")
-				}
-				samples[i] = elapsed.Nanoseconds() / int64(batch)
-				// Keep the storage grown by the operation for the next batch.
-				spare = outputs[0].spare
-				break
-			}
-			batch *= 2
+		in := input.owned()
+		out := frame{info: input.info, compressed: encode, spare: spare}
+		start := tick.tick()
+		err := operation(ctx, &in, &out, params)
+		elapsed := tick.elapsed(start, tick.tick())
+		if err != nil {
+			return frame{}, nil, err
 		}
+		if elapsed <= 0 {
+			return frame{}, nil, fmt.Errorf("timer did not advance")
+		}
+		samples[i] = elapsed
+		spare = out.spare
 	}
 	return warm, samples, nil
 }
