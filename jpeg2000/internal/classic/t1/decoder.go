@@ -521,57 +521,55 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 // This matches OpenJPEG's opj_t1_dec_clnpass() implementation and the encoder
 func (t1 *Decoder) decodeCleanupPass() {
 	paddedWidth := t1.width + 2
+	width, height := t1.width, t1.height
+	orientation := t1.orientation
+	bitplane := t1.bitplane
+	flags := t1.flags
+	data := t1.data
+	mqc := t1.mqc
 
 	// Process in groups of 4 rows (vertical RL decoding)
-	for k := 0; k < t1.height; k += 4 {
-		for i := 0; i < t1.width; i++ {
-			// Try run-length decoding for this column (4 vertical coefficients)
-			// Only if all 4 rows are available
-			if k+3 < t1.height {
-				// Check if run-length coding can be applied to this 4-coeff vertical run
+	for k := 0; k < height; k += 4 {
+		full := k+3 < height
+		rows := min(4, height-k)
+		base := (k+1)*paddedWidth + 1
+		for i := 0; i < width; i++ {
+			idx0 := base + i
+
+			// Try run-length decoding for this column (4 vertical coefficients).
+			if full {
 				canUseRL := true
-
+				idx := idx0
 				for dy := 0; dy < 4; dy++ {
-					y := k + dy
-					idx := (y+1)*paddedWidth + (i + 1)
-
-					// Skip if already visited
-					if (t1.flags[idx] & T1Visit) != 0 {
+					// Run-length coding needs all four coefficients unseen and
+					// without a significant neighbour.
+					if flags[idx]&(T1Visit|T1Sig|T1SigNeighbors) != 0 {
 						canUseRL = false
 						break
 					}
-
-					// Check if coefficient or neighbors are already significant
-					if (t1.flags[idx]&T1Sig) != 0 || (t1.flags[idx]&T1SigNeighbors) != 0 {
-						canUseRL = false
-						break
-					}
+					idx += paddedWidth
 				}
 
 				if canUseRL {
-					// Decode run-length bit
-					rlBit := t1.mqc.Decode(CTXRL)
-
-					if rlBit == 0 {
+					// Decode the run-length bit.
+					if mqc.Decode(CTXRL) == 0 {
 						continue // Move to next column
 					}
 
-					// At least one is significant, decode uniformly which one
-					runlen := 0
-					bit1 := t1.mqc.Decode(CTXUNI)
-					runlen |= bit1 << 1
-					bit2 := t1.mqc.Decode(CTXUNI)
-					runlen |= bit2
+					// At least one is significant, decode which one.
+					runlen := mqc.Decode(CTXUNI) << 1
+					runlen |= mqc.Decode(CTXUNI)
 
-					// In RL path, the first sample at runlen is implicitly significant
+					// In the RL path the first sample at runlen is implicitly
+					// significant.
 					partial := true
+					idx := idx0 + runlen*paddedWidth
 					for dy := runlen; dy < 4; dy++ {
-						y := k + dy
-						idx := (y+1)*paddedWidth + (i + 1)
-						flags := t1.flags[idx]
-
-						if (flags&T1Visit) != 0 || (flags&T1Sig) != 0 {
-							t1.flags[idx] &^= T1Visit
+						f := flags[idx]
+						out := f &^ T1Visit
+						if f&(T1Visit|T1Sig) != 0 {
+							flags[idx] = out
+							idx += paddedWidth
 							continue
 						}
 
@@ -580,30 +578,25 @@ func (t1 *Decoder) decodeCleanupPass() {
 							isSig = 1
 							partial = false
 						} else {
-							ctx := getZeroCodingContext(flags, t1.orientation)
-							isSig = t1.mqc.Decode(int(ctx))
+							isSig = mqc.Decode(int(getZeroCodingContext(f, orientation)))
 						}
 
 						if isSig != 0 {
-							// Decode sign bit with prediction (same as OpenJPEG clnpass)
-							signCtx, signPred := getSignContexts(flags)
-							signBit := t1.mqc.Decode(int(signCtx))
-							sign := signBit ^ signPred
-
+							// Decode the sign bit with prediction (OpenJPEG clnpass).
+							signCtx, signPred := getSignContexts(f)
+							sign := mqc.Decode(int(signCtx)) ^ signPred
 							if sign != 0 {
-								t1.flags[idx] |= T1Sign
+								out |= T1Sign
 							}
-							t1.data[idx] = t1.reconstructSignificantValue(t1.bitplane, sign)
-
-							// Mark as significant. Cleanup pass does not keep PI/VISIT set.
-							t1.flags[idx] |= T1Sig
-
-							// Update neighbor flags
-							t1.updateNeighborFlags(i, y, idx)
+							data[idx] = t1.reconstructSignificantValue(bitplane, sign)
+							// Cleanup pass does not keep PI/VISIT set.
+							out |= T1Sig
+							flags[idx] = out
+							t1.updateNeighborFlags(i, k+dy, idx)
+						} else {
+							flags[idx] = out
 						}
-
-						// Match OpenJPEG PI behavior: cleanup pass clears PI/VISIT after handling a sample.
-						t1.flags[idx] &^= T1Visit
+						idx += paddedWidth
 					}
 
 					continue // RL decoding handled this column, move to next
@@ -611,44 +604,39 @@ func (t1 *Decoder) decodeCleanupPass() {
 			}
 
 			// Normal processing (not part of RL decoding, or partial row group)
-			for dy := 0; dy < 4 && k+dy < t1.height; dy++ {
-				y := k + dy
-				idx := (y+1)*paddedWidth + (i + 1)
-				flags := t1.flags[idx]
-
-				if (flags&T1Visit) != 0 || (flags&T1Sig) != 0 {
-					t1.flags[idx] &^= T1Visit
+			idx := idx0
+			for dy := 0; dy < rows; dy++ {
+				f := flags[idx]
+				// Match OpenJPEG PI behavior: the cleanup pass clears PI/VISIT
+				// after handling a sample.
+				out := f &^ T1Visit
+				if f&(T1Visit|T1Sig) != 0 {
+					flags[idx] = out
+					idx += paddedWidth
 					continue
 				}
 
 				// Decode significance bit
-				ctx := getZeroCodingContext(flags, t1.orientation)
-				bit := t1.mqc.Decode(int(ctx))
-
+				bit := mqc.Decode(int(getZeroCodingContext(f, orientation)))
 				if bit != 0 {
-					// Decode sign bit with prediction (same as OpenJPEG clnpass)
-					signCtx, signPred := getSignContexts(flags)
-					signBit := t1.mqc.Decode(int(signCtx))
-					sign := signBit ^ signPred
-
+					// Decode the sign bit with prediction (OpenJPEG clnpass).
+					signCtx, signPred := getSignContexts(f)
+					sign := mqc.Decode(int(signCtx)) ^ signPred
 					if sign != 0 {
-						t1.flags[idx] |= T1Sign
+						out |= T1Sign
 					}
-					t1.data[idx] = t1.reconstructSignificantValue(t1.bitplane, sign)
-
-					// Mark as significant. Cleanup pass does not keep PI/VISIT set.
-					t1.flags[idx] |= T1Sig
-
-					// Update neighbor flags
-					t1.updateNeighborFlags(i, y, idx)
+					data[idx] = t1.reconstructSignificantValue(bitplane, sign)
+					// Cleanup pass does not keep PI/VISIT set.
+					out |= T1Sig
+					flags[idx] = out
+					t1.updateNeighborFlags(i, k+dy, idx)
+				} else {
+					flags[idx] = out
 				}
-
-				// Match OpenJPEG PI behavior: cleanup pass clears PI/VISIT after handling a sample.
-				t1.flags[idx] &^= T1Visit
+				idx += paddedWidth
 			}
 		}
 	}
-
 }
 
 func reconstructSignificantValue(bitplane int, sign int) int32 {
