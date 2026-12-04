@@ -2027,9 +2027,17 @@ func (e *Encoder) applyWaveletTransform(tileData [][]int32, width, height, x0, y
 }
 
 func (e *Encoder) transformTile(x0, y0, width, height int) [][]int32 {
+	// A tile that covers the whole component needs no private copy: the tile
+	// transform runs in place and the component is not read again, so the copy
+	// only cost an allocation as large as the component.
+	inPlace := x0 == 0 && y0 == 0 && width == e.params.Width && height == e.params.Height
 	if e.irreversibleData != nil {
 		tileData := make([][]float32, e.params.Components)
 		for c := range tileData {
+			if inPlace {
+				tileData[c] = e.irreversibleData[c]
+				continue
+			}
 			tileData[c] = make([]float32, width*height)
 			for ty := 0; ty < height; ty++ {
 				srcIdx := (y0+ty)*e.params.Width + x0
@@ -2042,6 +2050,10 @@ func (e *Encoder) transformTile(x0, y0, width, height int) [][]int32 {
 
 	tileData := make([][]int32, e.params.Components)
 	for c := range tileData {
+		if inPlace {
+			tileData[c] = e.data[c]
+			continue
+		}
 		tileData[c] = make([]int32, width*height)
 		for ty := 0; ty < height; ty++ {
 			srcIdx := (y0+ty)*e.params.Width + x0
