@@ -41,52 +41,85 @@ func NewMQEncoder(numContexts int) *MQEncoder {
 	return mqe
 }
 
-// Encode encodes a single bit using the specified context
+// Encode encodes a single bit using the specified context.
+//
+// The probability interval, code register, and bit counter live in locals for
+// one decision and only go back to the struct when the encoder emits a byte, so
+// the hot path stays in registers instead of touching memory seven times.
 func (mqe *MQEncoder) Encode(bit int, contextID int) {
-	cx := &mqe.contexts[contextID]
-	state := *cx & 0x7F  // Lower 7 bits = state
-	mps := int(*cx >> 7) // Bit 7 = MPS (More Probable Symbol)
-
-	// Get Qe value for this state
-	qe := qeTable[state]
+	cx := mqe.contexts[contextID]
+	state := cx & 0x7F  // Lower 7 bits = state
+	mps := int(cx >> 7) // Bit 7 = MPS (More Probable Symbol)
+	entry := mqEncoderStates[state]
+	qe := uint32(entry) & 0xFFFF
+	a, c, ct := mqe.a, mqe.c, mqe.ct
 
 	if bit == mps {
 		// Encoding MPS (Most Probable Symbol)
-		mqe.a -= qe
-		if (mqe.a & 0x8000) == 0 {
-			// Renormalization needed
-			// Conditional exchange (from ISO/IEC 15444-1)
-			if mqe.a < qe {
-				mqe.a = qe
-			} else {
-				mqe.c += qe
-			}
-			// Update state (MPS path)
-			*cx = nmpsTable[state] | (uint8(mps) << 7)
-			mqe.renorme()
+		a -= qe
+		if a&0x8000 != 0 {
+			c += qe
 		} else {
-			// No renormalization
-			mqe.c += qe
+			// Conditional exchange (from ISO/IEC 15444-1), then renormalize.
+			if a < qe {
+				a = qe
+			} else {
+				c += qe
+			}
+			cx = uint8(entry>>16) | uint8(mps)<<7
+			for a < 0x8000 {
+				a <<= 1
+				c <<= 1
+				ct--
+				if ct == 0 {
+					mqe.a, mqe.c, mqe.ct = a, c, ct
+					mqe.byteout()
+					a, c, ct = mqe.a, mqe.c, mqe.ct
+				}
+			}
 		}
 	} else {
 		// Encoding LPS (Least Probable Symbol)
-		mqe.a -= qe
-		if mqe.a < qe {
-			mqe.c += qe
+		a -= qe
+		if a < qe {
+			c += qe
 		} else {
-			mqe.a = qe
+			a = qe
 		}
-		// Update state (LPS path)
-		newState := nlpsTable[state]
-		newMPS := mps
-		if switchTable[state] == 1 {
-			newMPS = 1 - mps
+		if entry&(1<<32) != 0 {
+			mps = 1 - mps
 		}
-		*cx = newState | (uint8(newMPS) << 7)
-		mqe.renorme()
+		cx = uint8(entry>>24) | uint8(mps)<<7
+		for a < 0x8000 {
+			a <<= 1
+			c <<= 1
+			ct--
+			if ct == 0 {
+				mqe.a, mqe.c, mqe.ct = a, c, ct
+				mqe.byteout()
+				a, c, ct = mqe.a, mqe.c, mqe.ct
+			}
+		}
 	}
+
+	mqe.contexts[contextID] = cx
+	mqe.a, mqe.c, mqe.ct = a, c, ct
 }
 
+// mqEncoderStates packs one state's Qe value, both transitions, and the MPS
+// switch into a single word: Qe in bits 0-15, the next MPS state in 16-23, the
+// next LPS state in 24-31, and the switch in bit 32.
+var mqEncoderStates [128]uint64
+
+func init() {
+	for b := 0; b < len(qeTable); b++ {
+		entry := uint64(qeTable[b]) | uint64(nmpsTable[b])<<16 | uint64(nlpsTable[b])<<24
+		if switchTable[b] == 1 {
+			entry |= 1 << 32
+		}
+		mqEncoderStates[b] = entry
+	}
+}
 // renorme renormalizes the encoder (probability interval doubling)
 func (mqe *MQEncoder) renorme() {
 	for mqe.a < 0x8000 {
