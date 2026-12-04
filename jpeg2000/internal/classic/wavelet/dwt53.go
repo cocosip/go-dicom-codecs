@@ -25,6 +25,12 @@ func Forward53_1D(data []int32) {
 // This is a direct translation of OpenJPEG's opj_dwt_encode_and_deinterleave_h_one_row()
 // to ensure 100% compatibility.
 func Forward53_1DWithParity(data []int32, even bool) {
+	forward53_1D(data, make([]int32, len(data)), even)
+}
+
+// forward53_1D is the forward transform with caller-provided scratch space, so
+// a 2D pass reuses one buffer for every line instead of allocating per line.
+func forward53_1D(data, tmp []int32, even bool) {
 	width := len(data)
 
 	if even {
@@ -40,7 +46,6 @@ func Forward53_1DWithParity(data []int32, even bool) {
 		dn := int32(width - int(sn))
 
 		// Allocate temporary array
-		tmp := make([]int32, width)
 
 		// Predict step: high[i] -= (low[i] + low[i+1]) >> 1
 		var i int32
@@ -77,7 +82,6 @@ func Forward53_1DWithParity(data []int32, even bool) {
 		dn := int32(width - int(sn))
 
 		// Allocate temporary array
-		tmp := make([]int32, width)
 
 		// Predict step: high[i] -= (low[i-1] + low[i]) >> 1
 		tmp[sn+0] = data[0] - data[1]
@@ -121,6 +125,12 @@ func Inverse53_1D(data []int32) {
 //
 // This is a direct translation of OpenJPEG's opj_idwt53_h_cas0/cas1() to ensure 100% compatibility.
 func Inverse53_1DWithParity(data []int32, even bool) {
+	inverse53_1D(data, make([]int32, len(data)), even)
+}
+
+// inverse53_1D is the inverse transform with caller-provided scratch space, so
+// a 2D pass reuses one buffer for every line instead of allocating per line.
+func inverse53_1D(data, tmp []int32, even bool) {
 	width := len(data)
 
 	if even {
@@ -134,8 +144,6 @@ func Inverse53_1DWithParity(data []int32, even bool) {
 		sn := int32((width + 1) >> 1)
 
 		// in_even points to low-pass (first half), in_odd points to high-pass (second half)
-		// We'll work in-place using a temporary array
-		tmp := make([]int32, width)
 
 		var d1c, d1n, s1n, s0c, s0n int32
 
@@ -191,7 +199,6 @@ func Inverse53_1DWithParity(data []int32, even bool) {
 
 		// in_even points to low-pass (second half), in_odd points to high-pass (first half)
 		// Note: this is swapped compared to cas0!
-		tmp := make([]int32, width)
 
 		var s1, s2, dc, dnVar int32
 
@@ -261,41 +268,28 @@ func Forward53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 		return
 	}
 
+	// One scratch buffer serves every line of both passes, so a transform
+	// allocates twice instead of once per row and column.
+	scratch := make([]int32, max(width, height))
+
 	// Step 1: Transform columns (VERTICAL pass - OpenJPEG does this FIRST)
 	if height > 1 {
-		col := make([]int32, height)
+		line := make([]int32, height)
 		for x := 0; x < width; x++ {
-			// Extract column (use stride for row indexing)
 			for y := 0; y < height; y++ {
-				col[y] = data[y*stride+x]
+				line[y] = data[y*stride+x]
 			}
-
-			// Transform column with evenCol parity (from y0)
-			Forward53_1DWithParity(col, evenCol)
-
-			// Write back (use stride for row indexing)
+			forward53_1D(line, scratch, evenCol)
 			for y := 0; y < height; y++ {
-				data[y*stride+x] = col[y]
+				data[y*stride+x] = line[y]
 			}
 		}
 	}
 
 	// Step 2: Transform rows (HORIZONTAL pass - OpenJPEG does this SECOND)
 	if width > 1 {
-		row := make([]int32, width)
 		for y := 0; y < height; y++ {
-			// Extract row (use stride for indexing)
-			for x := 0; x < width; x++ {
-				row[x] = data[y*stride+x]
-			}
-
-			// Transform row with evenRow parity (from x0)
-			Forward53_1DWithParity(row, evenRow)
-
-			// Write back (use stride for indexing)
-			for x := 0; x < width; x++ {
-				data[y*stride+x] = row[x]
-			}
+			forward53_1D(data[y*stride:y*stride+width], scratch, evenRow)
 		}
 	}
 }
@@ -315,40 +309,27 @@ func Inverse53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 		return
 	}
 
+	// One scratch buffer serves every line of both passes, so a transform
+	// allocates twice instead of once per row and column.
+	scratch := make([]int32, max(width, height))
+
 	// Step 1: Inverse transform rows (HORIZONTAL pass - done FIRST in inverse)
 	if width > 1 {
-		row := make([]int32, width)
 		for y := 0; y < height; y++ {
-			// Extract row (use stride for indexing)
-			for x := 0; x < width; x++ {
-				row[x] = data[y*stride+x]
-			}
-
-			// Inverse transform row with evenRow parity
-			Inverse53_1DWithParity(row, evenRow)
-
-			// Write back (use stride for indexing)
-			for x := 0; x < width; x++ {
-				data[y*stride+x] = row[x]
-			}
+			inverse53_1D(data[y*stride:y*stride+width], scratch, evenRow)
 		}
 	}
 
 	// Step 2: Inverse transform columns (VERTICAL pass - done SECOND in inverse)
 	if height > 1 {
-		col := make([]int32, height)
+		line := make([]int32, height)
 		for x := 0; x < width; x++ {
-			// Extract column (use stride for row indexing)
 			for y := 0; y < height; y++ {
-				col[y] = data[y*stride+x]
+				line[y] = data[y*stride+x]
 			}
-
-			// Inverse transform column with evenCol parity
-			Inverse53_1DWithParity(col, evenCol)
-
-			// Write back (use stride for row indexing)
+			inverse53_1D(line, scratch, evenCol)
 			for y := 0; y < height; y++ {
-				data[y*stride+x] = col[y]
+				data[y*stride+x] = line[y]
 			}
 		}
 	}

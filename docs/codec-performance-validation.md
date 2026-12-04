@@ -172,14 +172,14 @@ per-pair ratios; absolute medians from different batches are not comparable.
 | --- | --- | ---: | ---: | ---: |
 | RLE | none | n/a | n/a | n/a |
 | JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
-| JPEG-LS | CharLS | 3.80 | 4.00 | 1.15 |
+| JPEG-LS | CharLS | 1.20 | 1.40 | 1.15 |
 | JPEG 2000 | OpenJPEG | 4.25 | 3.75 | 1.15 |
-| HTJ2K | OpenJPH | 7.25 | 60.0 | 2.00 enc / 3.00 dec |
+| HTJ2K | OpenJPH | 7.25 | 7.00 | 2.00 enc / 3.00 dec |
 
-The 2026-12-03 go-dicom v1.1.0 run is the current baseline. Worst measured
+The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS
-1.23/1.64, JPEG 2000 3.87/3.39, HTJ2K 6.60/52.2. The JPEG figure reflects
+JPEG-LS 1.18/1.35, JPEG 2000 3.95/2.85, HTJ2K 5.51/6.18. The JPEG figure
+reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
 loops, pooled sample buffers, bulk scan extraction, batched bit output, a
@@ -188,11 +188,13 @@ that no longer refetches all four neighbours per component per run pixel, a
 nine-range gradient table fill, a reciprocal multiply in place of the
 near-lossless divide, a branchless error unmap, a four-wide run fill, and a fast
 sample-interleaved (ILV 2) decode path that is 2.17x faster than the generic one.
-JPEG 2000 and HTJ2K are unchanged from the previous report. The interim ceilings keep at least 10% headroom over those values.
+JPEG 2000 keeps its 3-4x scalar gap and gains only the wavelet scratch reuse
+described below; HTJ2K decode moved from 52x to 5-6x once a per-code-block
+table build was deleted. The interim ceilings keep at least 10% headroom over
+those values.
 RLE has no native comparator, so it carries only the correctness and change
-gates. The HTJ2K decode ratio is noise-dominated because the native call is
-below a millisecond; its ceiling is regression-only, and the 37-52 range
-stays an open defect.
+gates. The HTJ2K ratio is still noisy because the native call is below a
+millisecond, but the Go side no longer dominates the host's run-to-run spread.
 
 Parity status: JPEG meets the `1.15` parity target on every row of the pinned
 matrix with room to spare. The worst row is twelve-bit Extended encode at
@@ -229,6 +231,24 @@ overlapping 64-bit store instead of a byte loop; together they moved the
 line-interleaved colour rows from `1.31-1.39` to `1.28-1.35` and the
 twelve-bit near-lossless row from `1.28` to `1.27`.
 
+JPEG 2000 remains the widest gap: decode is `2.85` and encode `3.2` to
+`3.95`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
+The profile is roughly a third MQ and T1 decode, a second T1 in both
+directions, and the rest wavelet and packet overhead. The only change in this
+report is that the 5/3 transform now allocates one scratch buffer per 2D pass
+instead of one per row and column and no longer copies rows through a staging
+array; lossy decode went from `3.17` to `2.84`, and the lossless rows stayed
+within noise. HTJ2K was the reverse case: a twelve-percent profile entry
+turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
+every `VLCDecoder` construction although nothing reads it. The tables were
+dead, and deleting them together with the log-only analysis test that
+exercised them took decode from `15.5` ms to `1.9` ms per frame, an eightfold
+drop that moved the ratio from `43-52` to `4.2-6.2`. Its decode ceiling is
+therefore tightened from `60.0` to `7.0`; a ceiling at the old defect no
+longer catches regressions. HTJ2K parity (`2.00` encode, `3.00` decode) needs
+the same work as JPEG 2000: scalar MagSgn, UVLC, and MEL loops plus a 5/3
+inverse kernel that can vectorise, measured against OpenJPH's SIMD decoder.
+
 Both families gained from masking shift counts: Go defines a shift by the full
 width as zero, so a shift whose count is not a constant compiles to a guarded
 sequence (`SHL`, `CMP $64`, `SBB`, `AND`) and the entropy loops carry five to
@@ -258,9 +278,9 @@ had to be adjusted per sample. What is left is the sample loop itself, which
 codes three components at the same per-sample cost as the mono rows, against a
 templated C++ decoder that the Go compiler does not match instruction for
 instruction. The host shows roughly 10% run-to-run spread on those rows;
-JPEG 2000 needs SIMD kernels to close its 3-4x scalar gap. Lower an interim
-ceiling after its family meets the parity target in three consecutive
-reports.
+JPEG 2000 needs SIMD kernels to close its 3-4x scalar gap and HTJ2K needs a
+vectorised MagSgn/UVLC path for the last 2x. Lower an interim ceiling after
+its family meets the parity target in three consecutive reports.
 
 Change budgets: against the previous accepted report for the same case,
 direction, corpus, and flags, a case may not regress by more than 20% (RLE,
