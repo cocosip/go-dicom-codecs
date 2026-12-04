@@ -323,13 +323,13 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 		if uq > mmsbp2 {
 			return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", uq, mmsbp2)
 		}
-		v0 := decodeOJPHSampleMS(ms, inf, uq, 0, p)
-		out[x] = v0.val
-		v1 := decodeOJPHSampleMS(ms, inf, uq, 1, p)
+		v0, _ := decodeOJPHSampleMS0(ms, inf, uq, p)
+		out[x] = v0
+		v1, v1vn := decodeOJPHSampleMS1(ms, inf, uq, p)
 		if height > 1 {
-			out[width+x] = v1.val
+			out[width+x] = v1
 		}
-		vnScratch[vp] = prevVN | v1.vn
+		vnScratch[vp] = prevVN | v1vn
 		prevVN = 0
 		x++
 		vp++
@@ -337,13 +337,13 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 			vp++
 			break
 		}
-		v2 := decodeOJPHSampleMS(ms, inf, uq, 2, p)
-		out[x] = v2.val
-		v3 := decodeOJPHSampleMS(ms, inf, uq, 3, p)
+		v2, _ := decodeOJPHSampleMS2(ms, inf, uq, p)
+		out[x] = v2
+		v3, v3vn := decodeOJPHSampleMS3(ms, inf, uq, p)
 		if height > 1 {
-			out[width+x] = v3.val
+			out[width+x] = v3
 		}
-		prevVN = v3.vn
+		prevVN = v3vn
 		x++
 	}
 	vnScratch[vp] = prevVN
@@ -366,13 +366,13 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 			if Uq > mmsbp2 {
 				return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", Uq, mmsbp2)
 			}
-			v0 := decodeOJPHSampleMS(ms, inf, Uq, 0, p)
-			out[y*width+x] = v0.val
-			v1 := decodeOJPHSampleMS(ms, inf, Uq, 1, p)
+			v0, _ := decodeOJPHSampleMS0(ms, inf, Uq, p)
+			out[y*width+x] = v0
+			v1, v1vn := decodeOJPHSampleMS1(ms, inf, Uq, p)
 			if y+1 < height {
-				out[(y+1)*width+x] = v1.val
+				out[(y+1)*width+x] = v1
 			}
-			vnScratch[vp] = prevVN | v1.vn
+			vnScratch[vp] = prevVN | v1vn
 			prevVN = 0
 			x++
 			vp++
@@ -380,13 +380,13 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, 
 				vp++
 				break
 			}
-			v2 := decodeOJPHSampleMS(ms, inf, Uq, 2, p)
-			out[y*width+x] = v2.val
-			v3 := decodeOJPHSampleMS(ms, inf, Uq, 3, p)
+			v2, _ := decodeOJPHSampleMS2(ms, inf, Uq, p)
+			out[y*width+x] = v2
+			v3, v3vn := decodeOJPHSampleMS3(ms, inf, Uq, p)
 			if y+1 < height {
-				out[(y+1)*width+x] = v3.val
+				out[(y+1)*width+x] = v3
 			}
-			prevVN = v3.vn
+			prevVN = v3vn
 			x++
 		}
 		vnScratch[vp] = prevVN
@@ -460,16 +460,45 @@ type ojphDecodedSample struct {
 	vn  uint32
 }
 
-func decodeOJPHSampleMS(ms *ojphMSReader, inf uint32, uq int, bit int, p uint) ojphDecodedSample {
-	if inf&(1<<uint(4+bit)) == 0 {
-		return ojphDecodedSample{}
+// The four sample positions are separate functions so the shift amounts stay
+// constant and each one inlines into the magnitude decode loop; the generic
+// function took the bit index as a parameter and never inlined.
+func decodeOJPHSampleMS0(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+	if inf&0x10 == 0 {
+		return 0, 0
 	}
-	mn := uq - int((inf>>uint(12+bit))&1)
+	mn := uq - int((inf>>12)&1)
 	msVal := ms.fetch(mn)
-	val := msVal << 31
-	vn := msVal & ((1 << uint(mn)) - 1)
-	vn |= ((inf >> uint(8+bit)) & 1) << uint(mn)
-	vn |= 1
-	val |= (vn + 2) << (p - 1)
-	return ojphDecodedSample{val: val, vn: vn}
+	vn := msVal&((1<<uint(mn))-1) | (((inf >> 8) & 1) << uint(mn)) | 1
+	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
+}
+
+func decodeOJPHSampleMS1(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+	if inf&0x20 == 0 {
+		return 0, 0
+	}
+	mn := uq - int((inf>>13)&1)
+	msVal := ms.fetch(mn)
+	vn := msVal&((1<<uint(mn))-1) | (((inf >> 9) & 1) << uint(mn)) | 1
+	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
+}
+
+func decodeOJPHSampleMS2(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+	if inf&0x40 == 0 {
+		return 0, 0
+	}
+	mn := uq - int((inf>>14)&1)
+	msVal := ms.fetch(mn)
+	vn := msVal&((1<<uint(mn))-1) | (((inf >> 10) & 1) << uint(mn)) | 1
+	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
+}
+
+func decodeOJPHSampleMS3(ms *ojphMSReader, inf uint32, uq int, p uint) (uint32, uint32) {
+	if inf&0x80 == 0 {
+		return 0, 0
+	}
+	mn := uq - int((inf>>15)&1)
+	msVal := ms.fetch(mn)
+	vn := msVal&((1<<uint(mn))-1) | (((inf >> 11) & 1) << uint(mn)) | 1
+	return (msVal << 31) | ((vn + 2) << (p - 1)), vn
 }

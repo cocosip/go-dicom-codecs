@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.18/1.35, JPEG 2000 3.25/2.68, HTJ2K 5.70/6.43. The JPEG figure
+JPEG-LS 1.18/1.35, JPEG 2000 3.25/2.68, HTJ2K 5.44/5.97. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -247,10 +247,13 @@ turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
 dead, and deleting them together with the log-only analysis test that
 exercised them took decode from `15.5` ms to `1.9` ms per frame, an eightfold
-drop that moved the ratio from `43-52` to `4.5-6.4`. Recycling the
+drop that moved the ratio from `43-52` to `4.1-6.0`. Recycling the
 per-code-block wavelet scratch, the magnitude array, and the 5/3 sample
 buffer, which is now transformed in place instead of copied, took another
-tenth of the frame. Its decode ceiling is therefore tightened from `60.0` to
+tenth of the frame, and the magnitude decode now runs four constant-shift
+kernels instead of one function that took the sample position as a parameter,
+which drops the struct return and the argument shuffle from every significant
+sample. Its decode ceiling is therefore tightened from `60.0` to
 `7.25`; a ceiling at the old defect no longer catches regressions. HTJ2K
 parity (`2.00` encode, `3.00` decode) needs
 the same work as JPEG 2000: scalar MagSgn, UVLC, and MEL loops plus a 5/3

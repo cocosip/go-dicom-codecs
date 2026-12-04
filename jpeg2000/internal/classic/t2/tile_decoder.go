@@ -835,16 +835,16 @@ func (td *TileDecoder) assembleSubbands(comp *ComponentDecoder) {
 		actualWidth := x1 - x0
 		actualHeight := y1 - y0
 
-		// Copy decoded coefficients from code-block to full array
+		// Copy decoded coefficients from code-block to full array. The block rows
+		// are contiguous in both slices, so a row-wise copy replaces the per-sample
+		// loop and its bounds checks.
 		for y := 0; y < actualHeight; y++ {
-			for x := 0; x < actualWidth; x++ {
-				srcIdx := y*actualWidth + x
-				dstIdx := (y0+y)*comp.width + (x0 + x)
-
-				if srcIdx < len(cb.coeffs) && dstIdx < len(comp.coefficients) {
-					comp.coefficients[dstIdx] = cb.coeffs[srcIdx]
-				}
+			src := y * actualWidth
+			dst := (y0 + y) * comp.width
+			if src+actualWidth > len(cb.coeffs) || dst+x0+actualWidth > len(comp.coefficients) {
+				continue
 			}
+			copy(comp.coefficients[dst+x0:dst+x0+actualWidth], cb.coeffs[src:src+actualWidth])
 		}
 	}
 }
