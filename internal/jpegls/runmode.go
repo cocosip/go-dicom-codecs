@@ -1,13 +1,45 @@
 package jpegls
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math/bits"
 
 	runmode "github.com/cocosip/go-dicom-codecs/internal/jpegls/runmode"
 )
 
 // J array (JPEG-LS A.2.1)
 var J = runmode.J
+
+// runStepSum[i] is the run length added by i consecutive one-bits of the run
+// length unary code when the run index starts at zero. It turns a whole group
+// of one-bits into one table lookup, as long as the group stays below the
+// J[31] cap and does not fill the line.
+var runStepSum = [32]int{
+	0, 1, 2, 3, 4, 6, 8, 10,
+	12, 16, 20, 24, 28, 36, 44, 52,
+	60, 76, 92, 124, 156, 220, 284, 412,
+	540, 796, 1308, 2332, 4380, 8476, 16668, 33036,
+}
+
+// fillRunBytes writes count copies of v to cur[start:]. Runs are long, so the
+// bulk goes out in 64-bit stores and one overlapping final store finishes the
+// tail. Callers keep eight bytes of padding past the line, which bounds the
+// final store; it can reach past the run but never past the row.
+func fillRunBytes(cur []byte, start, count int, v byte) {
+	if count <= 0 {
+		return
+	}
+	pattern := uint64(v) * 0x0101010101010101
+	end := start + count
+	i := start
+	for ; i+8 <= end; i += 8 {
+		binary.LittleEndian.PutUint64(cur[i:], pattern)
+	}
+	if i < end {
+		binary.LittleEndian.PutUint64(cur[i:], pattern)
+	}
+}
 
 // RunModeContext matches CharLS context_run_mode
 type RunModeContext struct {
@@ -162,6 +194,31 @@ func (r *RunModeScanner) DecodeRunLength(gr *GolombReader, remainingInLine int) 
 		if gr.validBits == 0 {
 			if err := gr.fillReadCache(); err != nil {
 				return runLength, err
+			}
+		}
+		// Run lengths on smooth scans are mostly one-bits: consume the whole
+		// group through the step table when it stays below the J[31] cap and
+		// cannot fill the line. Groups that fill are left to the per-bit path,
+		// which clips the final step.
+		ones := bits.LeadingZeros64(^gr.readCache)
+		if ones > int(gr.validBits) {
+			ones = int(gr.validBits)
+		}
+		if ones > 0 && r.RunIndex+ones <= 31 {
+			if added := runStepSum[r.RunIndex+ones] - runStepSum[r.RunIndex]; runLength+added < remainingInLine {
+				runLength += added
+				r.RunIndex += ones
+				gr.readCache <<= uint(ones) & 63
+				gr.validBits -= int32(ones)
+				gr.bitsRead += int64(ones)
+				if gr.validBits == 0 {
+					continue
+				}
+				// The zero that closes the unary code is the next bit.
+				gr.readCache <<= 1
+				gr.validBits--
+				gr.bitsRead++
+				break
 			}
 		}
 		bit := int(gr.readCache >> 63)

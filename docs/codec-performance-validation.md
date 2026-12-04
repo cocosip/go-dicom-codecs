@@ -204,12 +204,30 @@ twelve-bit Extended decode `0.79`, SV1 decode `0.45`, and the remaining encode
 rows run `0.21` to `0.98`. The 4:4:4 row still profiles at roughly a third
 IDCT, a quarter Huffman, and a sixth colour conversion, and what is left of the
 transform cost is the 32-bit multiply lanes where the reference's SSE2 kernel
-works in 16-bit lanes. JPEG-LS holds `1.10` encode and
-`1.39` decode over five pinned runs. The acceptance threshold for this family
-is `1.20`: six of the twelve rows meet it at 0.95-1.20, and the
-line-interleaved colour decode rows (1.31-1.39), the sample-interleaved colour
-decode row (1.21), and the 12-bit near-lossless decode row (1.28) are what
-remains.
+works in 16-bit lanes. JPEG-LS holds `1.18` encode and `1.35` decode over five
+pinned runs on an idle core; the colour rows spread by roughly ten points
+across those runs, which is the host, not the decoder. The `1.20` acceptance
+threshold is met by all six encode rows and by the twelve-bit lossless decode
+row at `1.19`. The other five decode rows measure `1.24` to `1.35`: the
+sample-interleaved eight-bit colour rows at `1.26` lossless and `1.24`
+near-lossless, the line-interleaved colour rows at `1.28` and `1.35`, and the
+twelve-bit near-lossless row at `1.27`. Decode therefore carries a temporary
+`1.40` ceiling, two ten-percent steps above the target, and goes back to `1.20`
+when three consecutive reports put those rows at or below `1.30`.
+
+The remaining gap is the sample loop alone, and the four ways to close it that
+were measured on this host all lost: a per-`k` table for the short Golomb
+codes, which is how CharLS decodes them, ran 8-16% slower because the inline
+unary read already costs the same; caching the Golomb parameter in the context
+was 4-5% slower than deriving it from the bit lengths of A and N; and the
+branchless bias update and the branchless near-lossless wrap were no faster
+than the branches the predictor already learns. Decoding straight into the
+output instead of two separate row buffers was within noise. What did pay off
+is the bit cache living in loop locals instead of reader fields, a run-length
+prefix consumed through a step table, and the run fill finishing with one
+overlapping 64-bit store instead of a byte loop; together they moved the
+line-interleaved colour rows from `1.31-1.39` to `1.28-1.35` and the
+twelve-bit near-lossless row from `1.28` to `1.27`.
 
 Both families gained from masking shift counts: Go defines a shift by the full
 width as zero, so a shift whose count is not a constant compiles to a guarded

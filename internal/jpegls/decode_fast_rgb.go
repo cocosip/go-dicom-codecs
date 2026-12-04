@@ -29,6 +29,9 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 	limit, qbpp := traits.Limit, traits.Qbpp
 	contexts := dec.contextTable.contexts
 	scanner := dec.runModeScanner
+	// The bit cache stays in locals across the scan: every component sample
+	// reads and writes it, and reader fields would be memory traffic.
+	cache, valid, bitCount := gr.readCache, gr.validBits, gr.bitsRead
 
 	gradOffset := maxVal
 	gradTable := acquireGradientTable(maxVal, near, traits.T1, traits.T2, traits.T3)
@@ -77,7 +80,9 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 
 			if qs[0] == 0 && qs[1] == 0 && qs[2] == 0 {
 				remaining := width - x
+				storeCache(gr, cache, valid, bitCount)
 				runLength, err := scanner.DecodeRunLength(gr, remaining)
+				cache, valid, bitCount = loadCache(gr)
 				if err != nil {
 					return err
 				}
@@ -122,7 +127,9 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 						left = line[jp-comps+c]
 					}
 					above := prevLine[jp+c]
+					storeCache(gr, cache, valid, bitCount)
 					errorValue, err := scanner.DecodeRunInterruption(gr, scanner.RunModeContexts[0])
+					cache, valid, bitCount = loadCache(gr)
 					if err != nil {
 						return err
 					}
@@ -163,40 +170,46 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 				predicted := min(max(ra[c]+rb[c]-rc[c], min(ra[c], rb[c])), max(ra[c], rb[c]))
 				predictedValue := max(0, min(maxVal, predicted+correction))
 
-				// Inline the common symbol read: the unary prefix ends inside the
-				// cache and the escape code is out of reach.
+				// Inline the common symbol read: the unary prefix ends inside
+				// the cache and the escape code is out of reach.
 				var mappedError int
 				var err error
 				escapeLimit := limit - (qbpp + 1)
-				if gr.validBits > 0 {
-					zeros := bits.LeadingZeros64(gr.readCache)
-					if zeros < int(gr.validBits) && zeros < escapeLimit {
+				if valid > 0 {
+					zeros := bits.LeadingZeros64(cache)
+					if zeros < int(valid) && zeros < escapeLimit {
 						shift := uint(zeros + 1)
-						gr.readCache <<= shift & 63
-						gr.validBits -= int32(shift)
-						gr.bitsRead += int64(shift)
+						cache <<= shift & 63
+						valid -= int32(shift)
+						bitCount += int64(shift)
 						if k == 0 {
 							mappedError = zeros
-						} else if gr.validBits >= int32(k) {
-							mappedError = zeros<<(uint(k)&63) | int(uint32(gr.readCache>>(uint(cacheTBitCount-k)&63)))
-							gr.readCache <<= uint(k) & 63
-							gr.validBits -= int32(k)
-							gr.bitsRead += int64(k)
+						} else if valid >= int32(k) {
+							mappedError = zeros<<(uint(k)&63) | int(uint32(cache>>(uint(cacheTBitCount-k)&63)))
+							cache <<= uint(k) & 63
+							valid -= int32(k)
+							bitCount += int64(k)
 						} else {
+							storeCache(gr, cache, valid, bitCount)
 							remainder, bitErr := gr.ReadBits(k)
+							cache, valid, bitCount = loadCache(gr)
 							if bitErr != nil {
-								return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, c, gr.bitsRead, bitErr)
+								return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, c, bitCount, bitErr)
 							}
 							mappedError = zeros<<(uint(k)&63) | int(remainder)
 						}
 					} else {
+						storeCache(gr, cache, valid, bitCount)
 						mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+						cache, valid, bitCount = loadCache(gr)
 					}
 				} else {
+					storeCache(gr, cache, valid, bitCount)
 					mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+					cache, valid, bitCount = loadCache(gr)
 				}
 				if err != nil {
-					return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, c, gr.bitsRead, err)
+					return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, c, bitCount, err)
 				}
 
 				// Branchless unmap: the low bit is the sign.
@@ -260,5 +273,6 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 		prevPrevFirst = prevFirstPrev
 		prevFirstPrev = [comps]int{prevLine[0], prevLine[1], prevLine[2]}
 	}
+	storeCache(gr, cache, valid, bitCount)
 	return nil
 }

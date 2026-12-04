@@ -1,7 +1,6 @@
 package jpegls
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math/bits"
 )
@@ -20,8 +19,10 @@ func (dec *Decoder) decodeComponentFast8(gr *GolombReader, out []byte) error {
 	gradTable := acquireGradientTable(dec.traits.MaxVal, dec.near, dec.traits.T1, dec.traits.T2, dec.traits.T3)
 	defer releaseGradientTable(gradTable)
 	grad := gradTable[:]
-	cur := make([]byte, width)
-	prev := make([]byte, width)
+	// The run fill stores whole 64-bit words, so the rows carry eight bytes of
+	// padding past the line; the decoder never reads them.
+	cur := make([]byte, width+8)
+	prev := make([]byte, width+8)
 	prevNeg1 := 0
 	for y := 0; y < height; y++ {
 		if err := dec.decodeRowFast8(gr, cur, prev, prevNeg1, y, 0, grad); err != nil {
@@ -48,8 +49,8 @@ func (dec *Decoder) decodeLineInterleavedFast8(gr *GolombReader, out []byte) err
 	grad := gradTable[:]
 	var curRows, prevRows [3][]byte
 	for c := 0; c < comps; c++ {
-		curRows[c] = make([]byte, width)
-		prevRows[c] = make([]byte, width)
+		curRows[c] = make([]byte, width+8)
+		prevRows[c] = make([]byte, width+8)
 	}
 	var prevNeg1 [3]int
 	var runIndex [3]int
@@ -64,7 +65,7 @@ func (dec *Decoder) decodeLineInterleavedFast8(gr *GolombReader, out []byte) err
 			curRows[comp], prevRows[comp] = prevRows[comp], curRows[comp]
 		}
 		rowStart := y * width * comps
-		interleave3Rows(out[rowStart:rowStart+width*3], prevRows[0], prevRows[1], prevRows[2])
+		interleave3Rows(out[rowStart:rowStart+width*3], prevRows[0][:width], prevRows[1][:width], prevRows[2][:width])
 	}
 	return nil
 }
@@ -78,7 +79,7 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 	width := dec.width
 	// Re-slicing to the row length and the table size lets the bounds prover
 	// keep the neighbour loads, the gradient lookups and the store check-free.
-	cur = cur[:width]
+	cur = cur[:width+8]
 	prev = prev[:width]
 	grad = grad[:gradientTableSize]
 	near := dec.near
@@ -88,6 +89,10 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 	limit, qbpp := dec.traits.Limit, dec.traits.Qbpp
 	contexts := dec.contextTable.contexts
 	gradOffset := maxVal
+	escapeLimit := limit - (qbpp + 1)
+	// The bit cache lives in locals while the row runs: every sample reads and
+	// writes it, and reader fields would make that memory traffic.
+	cache, valid, bitCount := gr.readCache, gr.validBits, gr.bitsRead
 
 	dec.runModeScanner.ResetLine()
 
@@ -122,10 +127,12 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 		qs := (q1*9+q2)*9 + q3
 
 		if qs == 0 {
+			storeCache(gr, cache, valid, bitCount)
 			processed, err := dec.decodeRunFast8(gr, cur, prev, x, ra)
 			if err != nil {
 				return err
 			}
+			cache, valid, bitCount = loadCache(gr)
 			x += processed
 			continue
 		}
@@ -156,36 +163,41 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 		// cache and the escape code is out of reach.
 		var mappedError int
 		var err error
-		escapeLimit := limit - (qbpp + 1)
-		if gr.validBits > 0 {
-			zeros := bits.LeadingZeros64(gr.readCache)
-			if zeros < int(gr.validBits) && zeros < escapeLimit {
+		if valid > 0 {
+			zeros := bits.LeadingZeros64(cache)
+			if zeros < int(valid) && zeros < escapeLimit {
 				shift := uint(zeros + 1)
-				gr.readCache <<= shift & 63
-				gr.validBits -= int32(shift)
-				gr.bitsRead += int64(shift)
+				cache <<= shift & 63
+				valid -= int32(shift)
+				bitCount += int64(shift)
 				if k == 0 {
 					mappedError = zeros
-				} else if gr.validBits >= int32(k) {
-					mappedError = zeros<<(uint(k)&63) | int(uint32(gr.readCache>>(uint(cacheTBitCount-k)&63)))
-					gr.readCache <<= uint(k) & 63
-					gr.validBits -= int32(k)
-					gr.bitsRead += int64(k)
+				} else if valid >= int32(k) {
+					mappedError = zeros<<(uint(k)&63) | int(cache>>(uint(cacheTBitCount-k)&63))
+					cache <<= uint(k) & 63
+					valid -= int32(k)
+					bitCount += int64(k)
 				} else {
+					storeCache(gr, cache, valid, bitCount)
 					remainder, bitErr := gr.ReadBits(k)
+					cache, valid, bitCount = loadCache(gr)
 					if bitErr != nil {
-						return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, bitErr)
+						return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, bitCount, bitErr)
 					}
 					mappedError = zeros<<(uint(k)&63) | int(remainder)
 				}
 			} else {
+				storeCache(gr, cache, valid, bitCount)
 				mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+				cache, valid, bitCount = loadCache(gr)
 			}
 		} else {
+			storeCache(gr, cache, valid, bitCount)
 			mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+			cache, valid, bitCount = loadCache(gr)
 		}
 		if err != nil {
-			return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
+			return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, bitCount, err)
 		}
 
 		// Branchless unmap: the low bit is the sign, and on noisy data this
@@ -238,6 +250,7 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 		cur[x] = byte(reconstructed)
 		x++
 	}
+	storeCache(gr, cache, valid, bitCount)
 	return nil
 }
 
@@ -249,6 +262,7 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 	remaining := dec.width - x
 	scanner := dec.runModeScanner
 	traits := dec.traits
+	cache, valid, bitCount := gr.readCache, gr.validBits, gr.bitsRead
 
 	// Run length (JPEG-LS A.7.1.2): a unary code where each one bit adds one
 	// step of J[RunIndex] to the run length. The one bits at the head of the
@@ -256,17 +270,29 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 	// per-bit cache shift and counter updates leave the loop.
 	runLength := 0
 	for {
-		if gr.validBits == 0 {
-			if err := gr.fillReadCache(); err != nil {
+		if valid == 0 {
+			var err error
+			cache, valid, bitCount, err = fillCache(gr, cache, valid, bitCount)
+			if err != nil {
 				return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
 			}
 		}
-		ones := bits.LeadingZeros64(^gr.readCache)
-		if ones > int(gr.validBits) {
-			ones = int(gr.validBits)
+		ones := bits.LeadingZeros64(^cache)
+		if ones > int(valid) {
+			ones = int(valid)
 		}
 		consumed := 0
 		filled := false
+		if r := scanner.RunIndex; ones > 0 && r+ones <= 31 {
+			// Every one-bit is a full step, so a group below the J[31] cap is
+			// one table lookup. Groups that would fill the line stay on the
+			// scalar path below, which clips the final step.
+			if added := runStepSum[r+ones] - runStepSum[r]; runLength+added < remaining {
+				runLength += added
+				scanner.RunIndex = r + ones
+				consumed = ones
+			}
+		}
 		for consumed < ones {
 			step := 1 << (uint(J[scanner.RunIndex]) & 63)
 			count := min(step, remaining-runLength)
@@ -282,31 +308,41 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 		}
 		// The zero bit that closes the unary code is consumed when the run did
 		// not fill the line; otherwise the ones up to that point are all of it.
-		if !filled && consumed == ones && ones < int(gr.validBits) {
+		if !filled && consumed == ones && ones < int(valid) {
 			consumed++
 		}
-		gr.readCache <<= uint(consumed) & 63
-		gr.validBits -= int32(consumed)
-		gr.bitsRead += int64(consumed)
-		if filled || consumed > ones || ones < int(gr.validBits) {
+		cache <<= uint(consumed) & 63
+		valid -= int32(consumed)
+		bitCount += int64(consumed)
+		if filled || consumed > ones || ones < int(valid) {
 			if runLength >= remaining {
-				for i := x; i < x+runLength; i++ {
-					cur[i] = byte(ra)
-				}
+				fillRunBytes(cur, x, runLength, byte(ra))
+				storeCache(gr, cache, valid, bitCount)
 				return runLength, nil
 			}
 			break
 		}
 	}
 	if j := J[scanner.RunIndex]; j > 0 {
-		val, err := gr.ReadBits(j)
-		if err != nil {
-			return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
+		if valid >= int32(j) {
+			val := uint32(cache >> (uint(cacheTBitCount-j) & 63))
+			cache <<= uint(j) & 63
+			valid -= int32(j)
+			bitCount += int64(j)
+			runLength += int(val)
+		} else {
+			storeCache(gr, cache, valid, bitCount)
+			val, err := gr.ReadBits(j)
+			cache, valid, bitCount = loadCache(gr)
+			if err != nil {
+				return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
+			}
+			runLength += int(val)
 		}
-		runLength += int(val)
 	}
 	if runLength > remaining {
 		// A malformed stream must not write past the line.
+		storeCache(gr, cache, valid, bitCount)
 		return 0, fmt.Errorf("run length %d exceeds the %d samples left in the line", runLength, remaining)
 	}
 
@@ -320,17 +356,7 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 			filled += m
 		}
 	} else {
-		// Eight samples per store: the row is bytes, so one 64-bit store fills
-		// eight of them and the fill stops being store-bound.
-		pattern := uint64(byte(ra)) * 0x0101010101010101
-		i := x
-		end := x + runLength
-		for ; i+8 <= end; i += 8 {
-			binary.LittleEndian.PutUint64(cur[i:], pattern)
-		}
-		for ; i < end; i++ {
-			cur[i] = byte(ra)
-		}
+		fillRunBytes(cur, x, runLength, byte(ra))
 	}
 
 	// Run interruption sample (JPEG-LS A.7.2): context 1 when the neighbours
@@ -362,10 +388,59 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 		}
 	}
 	limitMinusJ := traits.Limit - J[scanner.RunIndex] - 1
-	mapped, err := gr.decodeValueFast(k, limitMinusJ, traits.Qbpp)
-	if err != nil {
-		return 0, fmt.Errorf("run interruption (bits=%d): %w", gr.bitsRead, err)
+
+	// The interruption value comes through the same local cache: one unary
+	// prefix and, usually, a remainder that is still in the cache.
+	highBits := 0
+	for {
+		if valid > 0 {
+			zeros := bits.LeadingZeros64(cache)
+			if zeros < int(valid) {
+				shift := uint(zeros + 1)
+				cache <<= shift & 63
+				valid -= int32(shift)
+				bitCount += int64(shift)
+				highBits += zeros
+				break
+			}
+			highBits += int(valid)
+			bitCount += int64(valid)
+			valid = 0
+			cache = 0
+		}
+		var err error
+		cache, valid, bitCount, err = fillCache(gr, cache, valid, bitCount)
+		if err != nil {
+			return 0, fmt.Errorf("run interruption (bits=%d): %w", gr.bitsRead, err)
+		}
 	}
+	var mapped int
+	if highBits >= limitMinusJ-(traits.Qbpp+1) {
+		storeCache(gr, cache, valid, bitCount)
+		val, err := gr.ReadBits(traits.Qbpp)
+		cache, valid, bitCount = loadCache(gr)
+		if err != nil {
+			return 0, fmt.Errorf("run interruption (bits=%d): %w", gr.bitsRead, err)
+		}
+		mapped = int(val) + 1
+	} else if k == 0 {
+		mapped = highBits
+	} else if valid >= int32(k) {
+		remainder := uint32(cache >> (uint(cacheTBitCount-k) & 63))
+		cache <<= uint(k) & 63
+		valid -= int32(k)
+		bitCount += int64(k)
+		mapped = (highBits << uint(k)) + int(remainder)
+	} else {
+		storeCache(gr, cache, valid, bitCount)
+		remainder, err := gr.ReadBits(k)
+		cache, valid, bitCount = loadCache(gr)
+		if err != nil {
+			return 0, fmt.Errorf("run interruption (bits=%d): %w", gr.bitsRead, err)
+		}
+		mapped = (highBits << uint(k)) + int(remainder)
+	}
+
 	interruptType := ctx.runInterruptionType
 	mappedTemp := mapped + interruptType
 	mapBit := mappedTemp & 1
@@ -407,6 +482,7 @@ func (dec *Decoder) decodeRunFast8(gr *GolombReader, cur, prev []byte, x, ra int
 		reconstructed = max(0, min(traits.MaxVal, reconstructed))
 	}
 	cur[interrupt] = byte(reconstructed)
+	storeCache(gr, cache, valid, bitCount)
 	scanner.DecRunIndex()
 	return runLength + 1, nil
 }

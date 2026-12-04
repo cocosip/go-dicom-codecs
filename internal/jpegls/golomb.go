@@ -542,6 +542,23 @@ func (gr *GolombReader) fillReadCache() error {
 	return nil
 }
 
+// The fast scan loops carry the bit cache in local variables so a sample costs
+// no reader-field traffic. These helpers move that state across a call that
+// still works on the reader itself.
+func storeCache(gr *GolombReader, cache uint64, valid int32, bits int64) {
+	gr.readCache, gr.validBits, gr.bitsRead = cache, valid, bits
+}
+
+func loadCache(gr *GolombReader) (uint64, int32, int64) {
+	return gr.readCache, gr.validBits, gr.bitsRead
+}
+
+func fillCache(gr *GolombReader, cache uint64, valid int32, bits int64) (uint64, int32, int64, error) {
+	gr.readCache, gr.validBits, gr.bitsRead = cache, valid, bits
+	err := gr.fillReadCache()
+	return gr.readCache, gr.validBits, gr.bitsRead, err
+}
+
 // BitsRead returns the total number of bits read from the stream
 func (gr *GolombReader) BitsRead() int64 {
 	return gr.bitsRead
