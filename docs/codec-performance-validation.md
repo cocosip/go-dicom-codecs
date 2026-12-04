@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.13/1.29, JPEG 2000 2.73/2.04, HTJ2K 4.54/4.88. The JPEG figure
+JPEG-LS 1.13/1.29, JPEG 2000 2.73/2.04, HTJ2K 4.13/4.21. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
