@@ -786,77 +786,22 @@ func (d *Decoder) GetPixelData() []byte {
 // getGrayscalePixelData returns grayscale pixel data
 func (d *Decoder) getGrayscalePixelData() []byte {
 	numPixels := d.width * d.height
+	low, high, offset := d.sampleBounds()
+	plane := d.data[0]
 
 	if d.bitDepth <= 8 {
-		// 8-bit
 		result := make([]byte, numPixels)
 		for i := 0; i < numPixels; i++ {
-			val := d.data[0][i]
-
-			// For signed data, convert to 2's complement representation
-			if d.isSigned {
-				// Signed data: clamp to signed range
-				minVal := -(1 << (d.bitDepth - 1))
-				maxVal := (1 << (d.bitDepth - 1)) - 1
-				if val < int32(minVal) {
-					val = int32(minVal)
-				} else if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-				// Convert to unsigned representation for storage (2's complement)
-				if val < 0 {
-					val += (1 << d.bitDepth)
-				}
-			} else {
-				// Unsigned data: clamp to [0, 2^bitDepth-1]
-				if val < 0 {
-					val = 0
-				}
-				maxVal := (1 << d.bitDepth) - 1
-				if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-			}
-
-			result[i] = byte(val)
+			result[i] = byte(clampSample(plane[i], low, high) + offset)
 		}
 		return result
 	}
 
-	// 16-bit (or 12-bit stored as 16-bit)
 	result := make([]byte, numPixels*2)
 	for i := 0; i < numPixels; i++ {
-		val := d.data[0][i]
-
-		// For signed data, convert to 2's complement representation
-		// For unsigned data, clamp to valid range
-		if d.isSigned {
-			// Signed data: clamp to signed range
-			minVal := -(1 << (d.bitDepth - 1))
-			maxVal := (1 << (d.bitDepth - 1)) - 1
-			if val < int32(minVal) {
-				val = int32(minVal)
-			} else if val > int32(maxVal) {
-				val = int32(maxVal)
-			}
-			// Convert to unsigned representation for storage (2's complement)
-			if val < 0 {
-				val += (1 << d.bitDepth)
-			}
-		} else {
-			// Unsigned data: clamp to [0, maxVal]
-			if val < 0 {
-				val = 0
-			}
-			maxVal := (1 << d.bitDepth) - 1
-			if val > int32(maxVal) {
-				val = int32(maxVal)
-			}
-		}
-
-		// Little-endian
-		result[i*2] = byte(val)
-		result[i*2+1] = byte(val >> 8)
+		v := uint16(clampSample(plane[i], low, high) + offset)
+		result[i*2] = byte(v)
+		result[i*2+1] = byte(v >> 8)
 	}
 	return result
 }
