@@ -862,87 +862,67 @@ func (d *Decoder) getGrayscalePixelData() []byte {
 }
 
 // getInterleavedPixelData returns interleaved RGB/multi-component pixel data
+// sampleBounds returns the value range a component sample can hold and the
+// offset that turns a signed sample into the unsigned form the caller stores.
+func (d *Decoder) sampleBounds() (low, high, offset int32) {
+	if d.isSigned {
+		return -(1 << uint(d.bitDepth-1)), (1 << uint(d.bitDepth-1)) - 1, 1 << uint(d.bitDepth)
+	}
+	return 0, (1 << uint(d.bitDepth)) - 1, 0
+}
+
+func clampSample(value, low, high int32) int32 {
+	if value < low {
+		return low
+	}
+	if value > high {
+		return high
+	}
+	return value
+}
+
 func (d *Decoder) getInterleavedPixelData() []byte {
 	numPixels := d.width * d.height
+	low, high, offset := d.sampleBounds()
 
 	if d.bitDepth <= 8 {
-		// 8-bit per component
 		result := make([]byte, numPixels*d.components)
+		if d.components == 1 {
+			plane := d.data[0]
+			for i := 0; i < numPixels; i++ {
+				result[i] = byte(clampSample(plane[i], low, high) + offset)
+			}
+			return result
+		}
 		for i := 0; i < numPixels; i++ {
+			out := result[i*d.components:]
 			for c := 0; c < d.components; c++ {
-				val := d.data[c][i]
-
-				// For signed data, convert to 2's complement representation
-				if d.isSigned {
-					// Signed data: clamp to signed range
-					minVal := -(1 << (d.bitDepth - 1))
-					maxVal := (1 << (d.bitDepth - 1)) - 1
-					if val < int32(minVal) {
-						val = int32(minVal)
-					} else if val > int32(maxVal) {
-						val = int32(maxVal)
-					}
-					// Convert to unsigned representation for storage (2's complement)
-					if val < 0 {
-						val += (1 << d.bitDepth)
-					}
-				} else {
-					// Unsigned data: clamp to [0, 2^bitDepth-1]
-					if val < 0 {
-						val = 0
-					}
-					maxVal := (1 << d.bitDepth) - 1
-					if val > int32(maxVal) {
-						val = int32(maxVal)
-					}
-				}
-
-				result[i*d.components+c] = byte(val)
+				out[c] = byte(clampSample(d.data[c][i], low, high) + offset)
 			}
 		}
 		return result
 	}
 
-	// 16-bit per component
 	result := make([]byte, numPixels*d.components*2)
+	if d.components == 1 {
+		plane := d.data[0]
+		for i := 0; i < numPixels; i++ {
+			v := uint16(clampSample(plane[i], low, high) + offset)
+			result[i*2] = byte(v)
+			result[i*2+1] = byte(v >> 8)
+		}
+		return result
+	}
 	for i := 0; i < numPixels; i++ {
+		out := result[i*d.components*2:]
 		for c := 0; c < d.components; c++ {
-			val := d.data[c][i]
-
-			// For signed data, convert to 2's complement representation
-			// For unsigned data, clamp to valid range
-			if d.isSigned {
-				// Signed data: clamp to signed range
-				minVal := -(1 << (d.bitDepth - 1))
-				maxVal := (1 << (d.bitDepth - 1)) - 1
-				if val < int32(minVal) {
-					val = int32(minVal)
-				} else if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-				// Convert to unsigned representation for storage (2's complement)
-				if val < 0 {
-					val += (1 << d.bitDepth)
-				}
-			} else {
-				// Unsigned data: clamp to [0, maxVal]
-				if val < 0 {
-					val = 0
-				}
-				maxVal := (1 << d.bitDepth) - 1
-				if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-			}
-
-			idx := (i*d.components + c) * 2
-			result[idx] = byte(val)
-			result[idx+1] = byte(val >> 8)
+			v := uint16(clampSample(d.data[c][i], low, high) + offset)
+			out[c*2] = byte(v)
+			out[c*2+1] = byte(v >> 8)
 		}
 	}
 	return result
 }
-
 // applyInverseDCLevelShift applies inverse DC level shift for unsigned data
 // For unsigned data: add 2^(bitDepth-1) to convert back from signed range
 func (d *Decoder) applyInverseDCLevelShift() {
