@@ -352,7 +352,17 @@ pool of code-block coefficient buffers, and the component planes are reused
 across the frames of one call. Encoding the same 400 frames allocated 6.68 GB
 before and 4.20 GB after, the collector's background sweep and its lock traffic
 left the profile's top entries, and the paired runs measured 0.95/0.93/0.92 on
-the three encode rows.HTJ2K was the reverse case: a twelve-percent profile entry
+the three encode rows.
+
+HTJ2K decoding had the mirror-image cost: every tile allocated a sample plane
+per component, every decode allocated a full image plane per component, and both
+were dropped for the collector. They now come from a plane pool: a tile's
+samples return once the image has copied them, and the image planes return once
+the caller has taken the pixels out. Paired runs measured 0.90/0.93 on the
+lossless row, 0.93/0.85 on the RPCL row and 0.95/0.99 on the lossy row, with
+every interop comparison still exact.
+
+HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
 dead, and deleting them together with the log-only analysis test that
