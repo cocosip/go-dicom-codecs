@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.13/1.29, JPEG 2000 2.73/2.04, HTJ2K 4.13/4.21. The JPEG figure
+JPEG-LS 1.13/1.29, JPEG 2000 2.49/1.73, HTJ2K 4.13/4.21. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -190,8 +190,13 @@ near-lossless divide, a branchless error unmap, a four-wide run fill, and a fast
 sample-interleaved (ILV 2) decode path that is 2.17x faster than the generic one.
 The decode rows additionally keep a padded right neighbour and derive the
 `k = 0` error correction with a shift instead of a data-dependent branch.
-JPEG 2000 keeps its 3-4x scalar gap and gains only the wavelet scratch reuse
-described below; HTJ2K decode moved from 52x to 4.5-6.4x once a per-code-block
+JPEG 2000 moved from 2.73/2.04 to 2.49/1.73: both T1 directions now work on the
+same three-bits-per-row column words with one candidate mask per column instead
+of a per-coefficient flag field, the MQ encoder keeps its interval, code
+register, and state transitions in registers for one decision, and the pixel
+interleave computes the clamp range once per frame. The codestream stays
+byte-identical across those changes.
+HTJ2K decode moved from 52x to 4.5-6.4x once a per-code-block
 table build was deleted. The interim ceilings keep at least 10% headroom over
 those values.
 RLE has no native comparator, so it carries only the correctness and change
