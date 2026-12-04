@@ -1,5 +1,28 @@
 package mqc
 
+import (
+	"encoding/binary"
+	"math/bits"
+)
+
+// mqDecoderStates packs, for every byte-packed context state, the Qe interval
+// in bits 0..15, the MPS in bit 16, the next state for an MPS decision in bits
+// 17..24, and the next state for an LPS decision in bits 25..32.
+var mqDecoderStates [256]uint64
+
+func init() {
+	for b := 0; b < 256; b++ {
+		state := b & 0x7F
+		if state >= len(qeTable) {
+			continue
+		}
+		mps := uint8(b >> 7)
+		nextMPS := nmpsTable[state] | mps<<7
+		nextLPS := nlpsTable[state] | (mps^switchTable[state])<<7
+		mqDecoderStates[b] = uint64(qeTable[state]) | uint64(mps)<<16 | uint64(nextMPS)<<17 | uint64(nextLPS)<<25
+	}
+}
+
 // MQ Arithmetic Decoder for JPEG 2000
 // Reference: ISO/IEC 15444-1:2019 Annex C
 // Based on the MQ-coder (multiplication-free, table-driven arithmetic coder)
@@ -13,7 +36,7 @@ type MQDecoder struct {
 
 	// State variables
 	a   uint32 // Probability interval
-	c   uint32 // Code register
+	c   uint64 // Code register, with the fractional part at bit 48
 	ct  int    // Bit counter
 	eos int    // End of byte stream counter (OpenJPEG compatibility)
 
@@ -136,9 +159,9 @@ func (mqc *MQDecoder) GetContexts() []uint8 {
 func (mqc *MQDecoder) init() {
 	// Implements ISO 15444-1 C.3.5 Initialization of the decoder (INITDEC)
 	if mqc.dataLen == 0 {
-		mqc.c = 0xFF << 16
+		mqc.c = 0xFF << 48
 	} else {
-		mqc.c = uint32(mqc.data[0]) << 16
+		mqc.c = uint64(mqc.data[0]) << 48
 	}
 	mqc.bytein()
 	mqc.c <<= 7
@@ -172,104 +195,94 @@ func (mqc *MQDecoder) RawInit(data []byte) {
 // - Typical performance: ~10-20ns per bit on modern CPUs
 // - Optimization: inline candidate, branch prediction important
 func (mqc *MQDecoder) Decode(contextID int) int {
-	cx := &mqc.contexts[contextID]
-	state := *cx & 0x7F  // Lower 7 bits = state
-	mps := int(*cx >> 7) // Bit 7 = MPS (More Probable Symbol)
-
-	// Get Qe value for this state
-	qe := qeTable[state]
-
-	// Calculate sub-interval
-	mqc.a -= qe
-
-	var d int // Decoded bit
-
-	// Check if coded bit is LPS or MPS
-	if (mqc.c >> 16) < qe {
-		// LPS exchange (ISO/IEC 15444-1 C.3.2)
-		if mqc.a < qe {
-			// Exchange: MPS becomes the larger interval
-			mqc.a = qe
-			d = mps
-			*cx = nmpsTable[state] | (uint8(mps) << 7)
-		} else {
-			// No exchange: decode LPS
-			mqc.a = qe
-			d = 1 - mps
-			newState := nlpsTable[state]
-			newMPS := mps
-			if switchTable[state] == 1 {
-				newMPS = 1 - mps
-			}
-			*cx = newState | (uint8(newMPS) << 7)
+	// The packed state answers the four questions a decision needs with one
+	// load: the Qe interval, the MPS, and both next byte-states.
+	s := mqDecoderStates[mqc.contexts[contextID]]
+	qe := int(uint16(s))
+	mps := int(s>>16) & 1
+	interval := int(mqc.a) - qe
+	// c below Qe<<48 means the LPS sub-interval won this decision.
+	selectQe := mqc.c < uint64(qe)<<48
+	if !selectQe {
+		mqc.c -= uint64(qe) << 48
+		if interval >= 0x8000 {
+			// The MPS interval stays normalised, so the state does not move.
+			mqc.a = uint32(interval)
+			return mps
 		}
-		mqc.renormd()
+		mqc.a = uint32(interval)
 	} else {
-		// MPS path
-		mqc.c -= qe << 16
-
-		if (mqc.a & 0x8000) != 0 {
-			d = mps
-			return d
-		}
-
-		if mqc.a < qe {
-			d = 1 - mps
-			newState := nlpsTable[state]
-			newMPS := mps
-			if switchTable[state] == 1 {
-				newMPS = 1 - mps
-			}
-			*cx = newState | (uint8(newMPS) << 7)
-		} else {
-			d = mps
-			*cx = nmpsTable[state] | (uint8(mps) << 7)
-		}
+		mqc.a = uint32(qe)
+	}
+	lps := selectQe != (interval < qe)
+	if lps {
+		mqc.contexts[contextID] = uint8(s >> 25)
 		mqc.renormd()
+		return mps ^ 1
 	}
-
-	return d
+	mqc.contexts[contextID] = uint8(s >> 17)
+	mqc.renormd()
+	return mps
 }
-
-// renormd renormalizes the decoder (probability interval doubling)
+// renormd renormalises the code register, refilling it when the pending bits
+// run out.
 func (mqc *MQDecoder) renormd() {
-	for mqc.a < 0x8000 {
-		if mqc.ct == 0 {
-			mqc.bytein()
-		}
-		mqc.a <<= 1
-		mqc.c <<= 1
-		mqc.ct--
+	shift := bits.LeadingZeros32(mqc.a) - 16
+	mqc.a <<= shift
+	if available := mqc.ct - shift; available >= 0 {
+		mqc.c <<= shift
+		mqc.ct = available
+		return
+	} else {
+		mqc.refill(shift)
 	}
 }
 
-// bytein reads the next byte from input stream
+// refill shifts in the pending bits and pulls one more byte until the shift is
+// covered.
+func (mqc *MQDecoder) refill(shift int) int {
+	remaining := shift
+	for remaining > mqc.ct {
+		mqc.c <<= uint(mqc.ct)
+		remaining -= mqc.ct
+		mqc.bytein()
+	}
+	mqc.c <<= uint(remaining)
+	mqc.ct -= remaining
+	return remaining
+}
+
+// bytein pulls the next byte into the code register. Four ordinary bytes enter
+// at once when no 0xFF byte is pending, which keeps the common path to one
+// refill per four decisions.
 // Reference: OpenJPEG opj_mqc_bytein_macro
-// Note: Data has 0xFF 0xFF sentinel appended, so we're guaranteed to have data
-//
-// OpenJPEG semantics: bp points to last read byte, reads *(bp+1) as next value
-// Our semantics: pos points to next unread byte, lastByte holds last read byte
-// Mapping: OpenJPEG *bp corresponds to our lastByte, *(bp+1) to data[pos]
 func (mqc *MQDecoder) bytein() {
-	// OpenJPEG bytein macro
+	if mqc.data[mqc.bp] != 0xFF && mqc.bp+4 < len(mqc.data) {
+		word := binary.BigEndian.Uint32(mqc.data[mqc.bp+1 : mqc.bp+5])
+		if (^word)-0x01010101&word&0x80808080 == 0 {
+			mqc.c += uint64(word) << 16
+			mqc.bp += 4
+			mqc.ct = 32
+			return
+		}
+	}
 	next := mqc.data[mqc.bp+1]
 	if mqc.data[mqc.bp] == 0xFF {
 		if next > 0x8F {
-			mqc.c += 0xFF00
+			mqc.c += 0xFF << 40
 			mqc.ct = 8
 			mqc.eos++
-		} else {
-			mqc.bp++
-			mqc.c += uint32(next) << 9
-			mqc.ct = 7
+			return
 		}
-	} else {
 		mqc.bp++
-		mqc.c += uint32(next) << 8
-		mqc.ct = 8
+		mqc.c += uint64(next) << 41
+		mqc.ct = 7
+		return
 	}
+	mqc.bp++
+	mqc.c += uint64(next) << 40
+	mqc.ct = 8
 }
-
 // RawDecode decodes a single bit using RAW (bypass) decoding.
 func (mqc *MQDecoder) RawDecode() int {
 	if mqc.ct == 0 {
@@ -279,12 +292,12 @@ func (mqc *MQDecoder) RawDecode() int {
 				mqc.c = 0xFF
 				mqc.ct = 8
 			} else {
-				mqc.c = uint32(next)
+				mqc.c = uint64(next)
 				mqc.bp++
 				mqc.ct = 7
 			}
 		} else {
-			mqc.c = uint32(mqc.data[mqc.bp])
+			mqc.c = uint64(mqc.data[mqc.bp])
 			mqc.bp++
 			mqc.ct = 8
 		}
