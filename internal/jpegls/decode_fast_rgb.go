@@ -214,8 +214,8 @@ func (dec *Decoder) decodeSampleInterleavedFast(gr *GolombReader, out []byte, by
 
 				// Branchless unmap: the low bit is the sign.
 				errorValue := (mappedError >> 1) ^ -(mappedError & 1)
-				if k == 0 && near == 0 && 2*b+n-1 < 0 {
-					errorValue ^= -1
+				if k == 0 && near == 0 {
+					errorValue ^= (2*b + n - 1) >> 63
 				}
 
 				errSign := errorValue >> 63

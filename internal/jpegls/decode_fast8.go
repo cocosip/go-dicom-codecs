@@ -80,7 +80,10 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 	// Re-slicing to the row length and the table size lets the bounds prover
 	// keep the neighbour loads, the gradient lookups and the store check-free.
 	cur = cur[:width+8]
-	prev = prev[:width]
+	// The previous row carries one extra element so the last sample can read
+	// its right neighbour without a line-end branch.
+	prev = prev[:width+1]
+	prev[width] = prev[width-1]
 	grad = grad[:gradientTableSize]
 	near := dec.near
 	nearScale := 2*near + 1
@@ -103,11 +106,7 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 			ra = int(cur[x-1])
 			rb = int(prev[x])
 			rc = int(prev[x-1])
-			if x < width-1 {
-				rd = int(prev[x+1])
-			} else {
-				rd = rb
-			}
+			rd = int(prev[x+1])
 		} else {
 			ra = int(prev[0])
 			rb = ra
@@ -203,8 +202,8 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 		// Branchless unmap: the low bit is the sign, and on noisy data this
 		// branch mispredicts about half the time.
 		errorValue := (mappedError >> 1) ^ -(mappedError & 1)
-		if k == 0 && near == 0 && 2*b+n-1 < 0 {
-			errorValue ^= -1
+		if k == 0 && near == 0 {
+			errorValue ^= (2*b + n - 1) >> 63
 		}
 
 		errSign := errorValue >> 63

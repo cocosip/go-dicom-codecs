@@ -82,14 +82,14 @@ func (dec *Decoder) decodeComponentFast(gr *GolombReader, out []byte, bytesPerSa
 	gradTable := acquireGradientTable(dec.traits.MaxVal, dec.near, dec.traits.T1, dec.traits.T2, dec.traits.T3)
 	defer releaseGradientTable(gradTable)
 	grad := gradTable[:]
-	cur := make([]int, width)
-	prev := make([]int, width)
+	cur := make([]int, width+8)
+	prev := make([]int, width+8)
 	prevNeg1 := 0
 	for y := 0; y < height; y++ {
 		if err := dec.decodeRowFast(gr, cur, prev, prevNeg1, y, 0, grad); err != nil {
 			return err
 		}
-		writeRow(out, y*width*bytesPerSample, cur, bytesPerSample)
+		writeRow(out, y*width*bytesPerSample, cur[:width], bytesPerSample)
 		prevNeg1 = prev[0]
 		cur, prev = prev, cur
 	}
@@ -118,8 +118,8 @@ func (dec *Decoder) decodeLineInterleavedFast(gr *GolombReader, out []byte, byte
 	// between lines of the other components.
 	var curRows, prevRows [3][]int
 	for c := 0; c < comps; c++ {
-		curRows[c] = make([]int, width)
-		prevRows[c] = make([]int, width)
+		curRows[c] = make([]int, width+8)
+		prevRows[c] = make([]int, width+8)
 	}
 	var prevNeg1 [3]int
 	var runIndex [3]int
@@ -221,7 +221,10 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 	// Re-slicing to the row length and the table size lets the bounds prover
 	// keep the neighbour loads, the gradient lookups and the store check-free.
 	cur = cur[:width]
-	prev = prev[:width]
+	// The previous row carries one extra element so the last sample can read
+	// its right neighbour without a line-end branch.
+	prev = prev[:width+1]
+	prev[width] = prev[width-1]
 	grad = grad[:gradientTableSize]
 	near := dec.near
 	nearScale := 2*near + 1
@@ -240,11 +243,7 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 			ra = cur[x-1]
 			rb = prev[x]
 			rc = prev[x-1]
-			if x < width-1 {
-				rd = prev[x+1]
-			} else {
-				rd = rb
-			}
+			rd = prev[x+1]
 		} else {
 			ra = prev[0]
 			rb = ra

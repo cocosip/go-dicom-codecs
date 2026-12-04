@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.18/1.35, JPEG 2000 3.19/2.60, HTJ2K 4.82/5.40. The JPEG figure
+JPEG-LS 1.12/1.34, JPEG 2000 3.19/2.60, HTJ2K 4.82/5.40. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -188,6 +188,8 @@ that no longer refetches all four neighbours per component per run pixel, a
 nine-range gradient table fill, a reciprocal multiply in place of the
 near-lossless divide, a branchless error unmap, a four-wide run fill, and a fast
 sample-interleaved (ILV 2) decode path that is 2.17x faster than the generic one.
+The decode rows additionally keep a padded right neighbour and derive the
+`k = 0` error correction with a shift instead of a data-dependent branch.
 JPEG 2000 keeps its 3-4x scalar gap and gains only the wavelet scratch reuse
 described below; HTJ2K decode moved from 52x to 4.5-6.4x once a per-code-block
 table build was deleted. The interim ceilings keep at least 10% headroom over
