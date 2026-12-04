@@ -517,6 +517,10 @@ func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[in
 func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth, cbHeight int, cbDataMap map[string]cbInfo) []*CodeBlockDecoder {
 	codeBlocks := make([]*CodeBlockDecoder, 0)
 	globalCBIdx := 0
+	// One T1 decoder serves every block of the tile: its padded coefficient and
+	// flag buffers are reused, which keeps a 30 KB allocation and its garbage
+	// out of the per-block path.
+	var blockDecoder *t1.Decoder
 	for res := 0; res <= comp.numLevels; res++ {
 		_, _, _, _, bands := bandInfosForResolution(comp.width, comp.height, comp.x0, comp.y0, comp.numLevels, res)
 		for _, bandInfo := range bands {
@@ -567,6 +571,13 @@ func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth,
 							numPasses = 1
 						}
 					}
+					if blockDecoder == nil {
+						blockDecoder = t1.NewT1Decoder(actualWidth, actualHeight, int(td.cod.CodeBlockStyle))
+						blockDecoder.SetOpenJPEGReconstruction(true)
+					} else {
+						blockDecoder.Reset(actualWidth, actualHeight)
+					}
+					blockDecoder.SetOrientation(band)
 					cbd := &CodeBlockDecoder{
 						x0:        x0,
 						y0:        y0,
@@ -575,14 +586,7 @@ func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth,
 						band:      band,
 						data:      info.data,
 						numPasses: numPasses,
-						t1Decoder: func() BlockDecoder {
-							dec := t1.NewT1Decoder(actualWidth, actualHeight, int(td.cod.CodeBlockStyle))
-							dec.SetOpenJPEGReconstruction(true)
-							return dec
-						}(),
-					}
-					if orientSetter, ok := cbd.t1Decoder.(interface{ SetOrientation(int) }); ok {
-						orientSetter.SetOrientation(band)
+						t1Decoder: blockDecoder,
 					}
 					if td.shouldDecode(info) {
 						td.decodeCodeBlock(comp, cbd, info, actualWidth, actualHeight)

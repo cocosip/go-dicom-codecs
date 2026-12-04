@@ -67,6 +67,27 @@ func (t1 *Decoder) SetOrientation(orient int) {
 	t1.orientation = orient
 }
 
+// Reset prepares the decoder for another code block. The coefficient and flag
+// buffers only grow, so decoding a tile's blocks reuses one allocation instead
+// of a fresh padded block per code block.
+func (t1 *Decoder) Reset(width, height int) {
+	t1.width = width
+	t1.height = height
+	n := (width + 2) * (height + 2)
+	if cap(t1.data) >= n {
+		t1.data = t1.data[:n]
+		clear(t1.data)
+	} else {
+		t1.data = make([]int32, n)
+	}
+	if cap(t1.flags) >= n {
+		t1.flags = t1.flags[:n]
+		clear(t1.flags)
+	} else {
+		t1.flags = make([]uint32, n)
+	}
+}
+
 // SetOpenJPEGReconstruction switches decoded coefficient reconstruction to
 // OpenJPEG's one-plus-half / poshalf rules.
 func (t1 *Decoder) SetOpenJPEGReconstruction(enabled bool) {
@@ -376,11 +397,9 @@ func (t1 *Decoder) GetData() []int32 {
 	paddedWidth := t1.width + 2
 
 	for y := 0; y < t1.height; y++ {
-		for x := 0; x < t1.width; x++ {
-			// Skip padding (1 pixel border)
-			idx := (y+1)*paddedWidth + (x + 1)
-			result[y*t1.width+x] = t1.data[idx]
-		}
+		// Skip padding (1 pixel border)
+		start := (y+1)*paddedWidth + 1
+		copy(result[y*t1.width:(y+1)*t1.width], t1.data[start:start+t1.width])
 	}
 
 	return result
@@ -392,60 +411,62 @@ func (t1 *Decoder) GetData() []int32 {
 // - Have at least one significant neighbor
 func (t1 *Decoder) decodeSigPropPass(raw bool) {
 	paddedWidth := t1.width + 2
+	width, height := t1.width, t1.height
+	orientation := t1.orientation
+	bitplane := t1.bitplane
+	// The flag and data arrays stay in locals: the loop touches them for every
+	// coefficient and a field load would add two words of pointer chasing each
+	// time.
+	flags := t1.flags
+	data := t1.data
+	mqc := t1.mqc
 
 	// JPEG 2000 passes are stripe-coded: process 4-row groups, then columns, then rows in stripe.
-	for k := 0; k < t1.height; k += 4 {
-		for x := 0; x < t1.width; x++ {
-			for dy := 0; dy < 4 && k+dy < t1.height; dy++ {
-				y := k + dy
-				idx := (y+1)*paddedWidth + (x + 1)
-				flags := t1.flags[idx]
-
-				// Skip if already significant
-				if flags&T1Sig != 0 {
+	for k := 0; k < height; k += 4 {
+		rows := min(4, height-k)
+		base := (k+1)*paddedWidth + 1
+		for x := 0; x < width; x++ {
+			idx := base + x
+			for dy := 0; dy < rows; dy++ {
+				f := flags[idx]
+				// Skip already-significant coefficients and ones without a
+				// significant neighbour.
+				if f&T1Sig != 0 || f&T1SigNeighbors == 0 {
+					idx += paddedWidth
 					continue
 				}
 
-				// Check if has significant neighbor
-				if flags&T1SigNeighbors == 0 {
-					continue
-				}
-
-				// Decode significance bit
-				ctx := getZeroCodingContext(flags, t1.orientation)
-				bit := 0
+				var bit int
+				ctx := getZeroCodingContext(f, orientation)
 				if raw {
-					bit = t1.mqc.RawDecode()
+					bit = mqc.RawDecode()
 				} else {
-					bit = t1.mqc.Decode(int(ctx))
+					bit = mqc.Decode(int(ctx))
 				}
 
-				// Mark as visited in SPP regardless of significance result (OpenJPEG PI flag behavior).
-				t1.flags[idx] |= T1Visit
-
+				// Mark as visited in SPP regardless of significance result
+				// (OpenJPEG PI flag behavior).
+				out := f | T1Visit
 				if bit != 0 {
-					// Coefficient becomes significant
-					// Decode sign bit
-					sign := 0
+					// Coefficient becomes significant; decode the sign bit.
+					var sign int
 					if raw {
-						sign = t1.mqc.RawDecode()
+						sign = mqc.RawDecode()
 					} else {
-						signCtx, signPred := getSignContexts(flags)
-						signBit := t1.mqc.Decode(int(signCtx))
-						sign = signBit ^ signPred
+						signCtx, signPred := getSignContexts(f)
+						sign = mqc.Decode(int(signCtx)) ^ signPred
 					}
-
 					if sign != 0 {
-						t1.flags[idx] |= T1Sign
+						out |= T1Sign
 					}
-					t1.data[idx] = t1.reconstructSignificantValue(t1.bitplane, sign)
-
-					// Mark as significant (VISIT already set for this SPP sample).
-					t1.flags[idx] |= T1Sig
-
-					// Update neighbor flags
-					t1.updateNeighborFlags(x, y, idx)
+					data[idx] = t1.reconstructSignificantValue(bitplane, sign)
+					out |= T1Sig
+					flags[idx] = out
+					t1.updateNeighborFlags(x, k+dy, idx)
+				} else {
+					flags[idx] = out
 				}
+				idx += paddedWidth
 			}
 		}
 	}
@@ -456,33 +477,39 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 // This pass refines coefficients that are already significant
 func (t1 *Decoder) decodeMagRefPass(raw bool) {
 	paddedWidth := t1.width + 2
+	width, height := t1.width, t1.height
+	bitplane := t1.bitplane
+	flags := t1.flags
+	data := t1.data
+	mqc := t1.mqc
 
 	// JPEG 2000 passes are stripe-coded: process 4-row groups, then columns, then rows in stripe.
-	for k := 0; k < t1.height; k += 4 {
-		for x := 0; x < t1.width; x++ {
-			for dy := 0; dy < 4 && k+dy < t1.height; dy++ {
-				y := k + dy
-				idx := (y+1)*paddedWidth + (x + 1)
-				flags := t1.flags[idx]
-
-				// Only refine significant coefficients not visited in this bit-plane
-				if (flags&T1Sig) == 0 || (flags&T1Visit) != 0 {
+	for k := 0; k < height; k += 4 {
+		rows := min(4, height-k)
+		base := (k+1)*paddedWidth + 1
+		for x := 0; x < width; x++ {
+			idx := base + x
+			for dy := 0; dy < rows; dy++ {
+				f := flags[idx]
+				// Only refine significant coefficients not visited in this
+				// bit-plane.
+				if f&T1Sig == 0 || f&T1Visit != 0 {
+					idx += paddedWidth
 					continue
 				}
 
-				// Decode refinement bit
-				ctx := getMagRefinementContext(flags)
-				bit := 0
+				var bit int
+				ctx := getMagRefinementContext(f)
 				if raw {
-					bit = t1.mqc.RawDecode()
+					bit = mqc.RawDecode()
 				} else {
-					bit = t1.mqc.Decode(int(ctx))
+					bit = mqc.Decode(int(ctx))
 				}
 
-				t1.data[idx] = t1.refineReconstructedValue(t1.data[idx], t1.bitplane, bit)
-
+				data[idx] = t1.refineReconstructedValue(data[idx], bitplane, bit)
 				// Mark as refined (OpenJPEG MU flag behavior).
-				t1.flags[idx] |= T1Refine
+				flags[idx] = f | T1Refine
+				idx += paddedWidth
 			}
 		}
 	}
