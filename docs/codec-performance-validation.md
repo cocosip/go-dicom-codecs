@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.12/1.34, JPEG 2000 2.87/2.44, HTJ2K 4.82/5.40. The JPEG figure
+JPEG-LS 1.12/1.34, JPEG 2000 2.87/2.44, HTJ2K 5.24/5.02. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -303,6 +303,17 @@ from `60.0` to
 parity (`2.00` encode, `3.00` decode) needs
 the same work as JPEG 2000: scalar MagSgn, UVLC, and MEL loops plus a 5/3
 inverse kernel that can vectorise, measured against OpenJPH's SIMD decoder.
+The encode path then stopped paying for two full-component copies: a tile that
+covers the whole component is transformed where it already lies, because the
+5/3 forward runs in place and the component is never read again, and the quad
+preparation returns its significance mask and exponent maximum instead of
+writing through pointers, which lets the exponent and magnitude scratch arrays
+live outside the quad loop. Together they took `4-6%` off the encode rows
+(`3.94-5.24` from `3.96-5.41`) and left decode at `3.97-5.02`. The remaining
+encode cost is the EBCOT block coder at `53%` of the frame, `27%` of it in
+`mallocgc` for the per-code-block coefficient and word buffers, and the 5/3
+forward at `15%`; both need the manual unrolling the C implementation gets from
+its SIMD kernels.
 
 Both families gained from masking shift counts: Go defines a shift by the full
 width as zero, so a shift whose count is not a constant compiles to a guarded
