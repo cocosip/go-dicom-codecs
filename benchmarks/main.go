@@ -93,7 +93,7 @@ func main() {
 
 type options struct {
 	fixtures, filter, selected, streams, reference string
-	runs                                           int
+	runs, rounds                                   int
 }
 
 func run(ctx context.Context, args []string, output io.Writer) error {
@@ -130,8 +130,8 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		}
 		defer ref.abort()
 	}
-	fmt.Fprintf(os.Stderr, "%s %s/%s, GOMAXPROCS=%d, %d selections, %d runs\n",
-		runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), len(jobs), opts.runs)
+	fmt.Fprintf(os.Stderr, "%s %s/%s, GOMAXPROCS=%d, %d selections, %d runs, %d rounds\n",
+		runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), len(jobs), opts.runs, opts.rounds)
 	failures, err := runJobs(ctx, jobs, work, opts, ref, output)
 	if err != nil {
 		return err
@@ -154,13 +154,14 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar(&opts.filter, "codec", "", "codec family or profile name")
 	flags.StringVar(&opts.selected, "case", "", "fixture filename stem")
 	flags.IntVar(&opts.runs, "runs", 5, "timed samples per case and operation")
+	flags.IntVar(&opts.rounds, "rounds", 1, "rounds averaged per case; each round runs Go then native, alternating which side starts")
 	flags.StringVar(&opts.streams, "streams", "", "directory for freezing or reusing generated decode inputs")
 	flags.StringVar(&opts.reference, "reference", "", "path to the C/C++ reference executable")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
-	if flags.NArg() != 0 || opts.runs < 1 || opts.runs > 1000 {
-		return options{}, fmt.Errorf("expected flags only and -runs between 1 and 1000")
+	if flags.NArg() != 0 || opts.runs < 1 || opts.runs > 1000 || opts.rounds < 1 || opts.rounds > 1000 {
+		return options{}, fmt.Errorf("expected flags only, -runs between 1 and 1000, and -rounds between 1 and 1000")
 	}
 	return opts, nil
 }
@@ -238,7 +239,7 @@ func runJobs(ctx context.Context, jobs []job, work map[string]fixture, opts opti
 					continue
 				}
 			}
-			row, err := j.measure(ctx, input, kind, opts.runs, ref)
+			row, err := j.measure(ctx, input, kind, opts.runs, opts.rounds, ref)
 			failure := ""
 			if err != nil {
 				failure = err.Error()

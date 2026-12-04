@@ -13,7 +13,7 @@ and release jobs target the library and example packages.
 $env:CGO_ENABLED = '0'
 $env:GOCACHE = Join-Path $PWD '.cache/go-build'
 New-Item -ItemType Directory -Force .cache/benchmarks | Out-Null
-go build -o .cache/benchmarks/dicom-codec-bench.exe ./benchmarks
+go build -buildvcs=false -o .cache/benchmarks/dicom-codec-bench.exe ./benchmarks
 $bench = '.cache/benchmarks/dicom-codec-bench.exe'
 $streams = '.cache/benchmarks/streams'
 
@@ -21,6 +21,11 @@ $streams = '.cache/benchmarks/streams'
 & $bench -codec jpeg -streams $streams
 & $bench -codec j2k-lossless -case mono12-detail -runs 9 -streams $streams
 ```
+
+`-buildvcs=false` keeps the module version out of the build info. Without it a
+`go build` stamps a VCS pseudo-version, the JPEG 2000 and HTJ2K `COM` marker
+text changes, and the encoded hashes stop matching the pinned values in
+`benchmarks/interop_test.go`.
 
 `-fixtures` optionally selects a local directory with the same fixture names.
 `-codec` accepts a family
@@ -37,6 +42,24 @@ nanoseconds per call, the median, sample times, and SHA-256 for the input and
 output. File I/O, DICOM parsing, per-call input copies and output setup,
 hashing, and correctness checks happen outside the timers. Go calls the
 codec's frame API directly.
+
+`-rounds` runs the Go and native sides of each case several times and reports
+the median over every round's samples. The implementations alternate which side
+starts in each round, so both meet the same cache and background-load
+conditions. `-rounds 1` reproduces the single-pass behaviour.
+
+Pin the run to one logical CPU from outside the harness, the way
+[radicom-codecs](https://github.com/cocosip/radicom-codecs) records its runs:
+the child process inherits the mask, so the Go and native calls take turns on
+that single core. Set `GOMAXPROCS=1` as well, otherwise the Go runtime schedules
+several threads onto the pinned core and the samples become noisy.
+
+```powershell
+$env:GOMAXPROCS = '1'
+$start = "& '$bench' -runs 5 -rounds 5 -streams '$streams' -reference '$reference'"
+cmd /c "start /affinity 0x10 /wait pwsh -Command $start"
+```
+
 
 Frozen decode fixtures supply compressed input for both implementations. The
 JPEG-LS cases whose fixture is also encoded generate a codestream before

@@ -131,38 +131,59 @@ func digest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func (j job) measure(ctx context.Context, input frame, kind string, runs int, ref *referenceClient) ([]string, error) {
+func (j job) measure(ctx context.Context, input frame, kind string, runs, rounds int, ref *referenceClient) ([]string, error) {
 	operation := "decode"
 	if j.encode {
 		operation = "encode"
 	}
 	row := []string{operation, j.settings, kind, digest(input.data), "", "", "", "", "", "", "", "", ""}
-	goOutput, goTimes, err := j.measureGo(ctx, input, j.encode, runs)
-	if err != nil {
-		return row, err
-	}
-	row[4] = strconv.Itoa(len(goOutput.data))
-	row[5] = digest(goOutput.data)
-	row[6] = strconv.FormatInt(median(goTimes), 10)
-	row[7] = sampleList(goTimes)
-
-	var referenceOutput frame
 	wantReference := ref != nil
 	if j.family == familyRLE {
 		ref = nil
 	}
-	if ref != nil {
+	// Alternate which implementation starts each round and keep the two sides
+	// close together, so both meet the same cache and load conditions. One
+	// round reproduces the original single-pass behaviour.
+	var goTimes, refTimes []int64
+	var goOutput, referenceOutput frame
+	for round := range rounds {
+		referenceFirst := ref != nil && round%2 == 1
+		if referenceFirst {
+			out, refMedian, err := ref.measure(j.codec.TransferSyntax().UID().UID(), input, j.encode, runs)
+			if err != nil {
+				return row, err
+			}
+			referenceOutput = out
+			refTimes = append(refTimes, refMedian)
+		}
+		out, times, err := j.measureGo(ctx, input, j.encode, runs)
+		if err != nil {
+			return row, err
+		}
+		goOutput = out
+		goTimes = append(goTimes, times...)
+		if ref == nil || referenceFirst {
+			continue
+		}
 		out, refMedian, err := ref.measure(j.codec.TransferSyntax().UID().UID(), input, j.encode, runs)
 		if err != nil {
 			return row, err
 		}
 		referenceOutput = out
-		row[8] = strconv.Itoa(len(out.data))
-		row[9] = digest(out.data)
-		row[10] = strconv.FormatInt(refMedian, 10)
-		row[11] = fmt.Sprintf("%.3f", float64(median(goTimes))/float64(refMedian))
+		refTimes = append(refTimes, refMedian)
+	}
+	row[4] = strconv.Itoa(len(goOutput.data))
+	row[5] = digest(goOutput.data)
+	row[6] = strconv.FormatInt(median(goTimes), 10)
+	row[7] = sampleList(goTimes)
+	if len(refTimes) > 0 {
+		row[8] = strconv.Itoa(len(referenceOutput.data))
+		row[9] = digest(referenceOutput.data)
+		row[10] = strconv.FormatInt(median(refTimes), 10)
+		row[11] = fmt.Sprintf("%.3f", float64(median(goTimes))/float64(median(refTimes)))
 	}
 	var checks []string
+	var err error
 	if j.encode {
 		checks, err = j.checkEncoders(ctx, ref, input, goOutput, referenceOutput)
 	} else {

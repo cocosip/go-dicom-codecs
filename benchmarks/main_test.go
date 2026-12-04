@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/csv"
 	"math"
 	"strings"
 	"testing"
@@ -39,6 +40,41 @@ func TestEmbeddedBenchmarkFixture(t *testing.T) {
 	err := run(context.Background(), []string{"-codec", familyRLE, "-case", fixtureMono8Flat, "-runs", "1"}, &output)
 	if err != nil || !strings.Contains(output.String(), "mono8-flat,0,rle") {
 		t.Fatalf("embedded fixture run: %v\n%s", err, &output)
+	}
+}
+
+// TestRoundsRepeatSamples checks that every round contributes its samples, so a
+// median over rounds is not just the first round repeated.
+func TestRoundsRepeatSamples(t *testing.T) {
+	var output bytes.Buffer
+	err := run(context.Background(), []string{"-codec", "rle", "-case", "mono8-flat", "-runs", "2", "-rounds", "3"}, &output)
+	if err != nil {
+		t.Fatalf("rounds run: %v\n%s", err, &output)
+	}
+	records, err := csv.NewReader(strings.NewReader(output.String())).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected header and one row, got %d records", len(records))
+	}
+	header, row := records[0], records[1]
+	samples := 0
+	for i, name := range header {
+		if name == "go_samples_ns" {
+			samples = len(strings.Fields(row[i]))
+		}
+	}
+	if samples != 6 {
+		t.Fatalf("expected 6 samples (2 runs x 3 rounds), got %d", samples)
+	}
+}
+
+func TestRejectInvalidRoundCount(t *testing.T) {
+	var output bytes.Buffer
+	err := run(context.Background(), []string{"-codec", "rle", "-rounds", "0"}, &output)
+	if err == nil || !strings.Contains(err.Error(), "rounds") {
+		t.Fatalf("expected a rounds range error, got %v", err)
 	}
 }
 
