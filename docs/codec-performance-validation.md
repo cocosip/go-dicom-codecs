@@ -208,14 +208,14 @@ twelve-bit Extended decode `0.79`, SV1 decode `0.45`, and the remaining encode
 rows run `0.21` to `0.98`. The 4:4:4 row still profiles at roughly a third
 IDCT, a quarter Huffman, and a sixth colour conversion, and what is left of the
 transform cost is the 32-bit multiply lanes where the reference's SSE2 kernel
-works in 16-bit lanes. JPEG-LS holds `1.18` encode and `1.35` decode over five
+works in 16-bit lanes. JPEG-LS holds `1.12` encode and `1.34` decode over five
 pinned runs on an idle core; the colour rows spread by roughly ten points
 across those runs, which is the host, not the decoder. The `1.20` acceptance
 threshold is met by all six encode rows and by the twelve-bit lossless decode
-row at `1.19`. The other five decode rows measure `1.24` to `1.35`: the
-sample-interleaved eight-bit colour rows at `1.26` lossless and `1.24`
-near-lossless, the line-interleaved colour rows at `1.28` and `1.35`, and the
-twelve-bit near-lossless row at `1.27`. Decode therefore carries a temporary
+row at `1.19`. The other five decode rows measure `1.16` to `1.34`: the
+sample-interleaved eight-bit colour rows at `1.16` lossless and `1.17`
+near-lossless, the line-interleaved colour rows at `1.30` and `1.34`, and the
+twelve-bit near-lossless row at `1.34`. Decode therefore carries a temporary
 `1.40` ceiling, two ten-percent steps above the target, and goes back to `1.20`
 when three consecutive reports put those rows at or below `1.30`.
 
@@ -232,6 +232,17 @@ prefix consumed through a step table, and the run fill finishing with one
 overlapping 64-bit store instead of a byte loop; together they moved the
 line-interleaved colour rows from `1.31-1.39` to `1.28-1.35` and the
 twelve-bit near-lossless row from `1.28` to `1.27`.
+
+Two further CharLS designs were ported and measured on the same harness and also
+lost: decoding a short Golomb code from a one-byte peek through a generated
+table, which is what `golomb_lut` does in the reference decoder, ran `3-4%`
+slower because the 64-bit cache already consumes the whole unary prefix with one
+`LeadingZeros64`; and the reference's loop-shaped Golomb parameter search, which
+it prefers for the decoder on the grounds that the predictor speculates on `k`,
+ran `9%` slower than the pair of bit-length counts. What did pay off is giving
+the previous row one padded right neighbour so the last sample needs no line-end
+test, and deriving the `k = 0` error correction from a shift of `2B+N-1` instead
+of a data-dependent branch; the reference decode rows improved about two percent.
 
 JPEG 2000 remains the widest gap: decode is `2.60` and encode `2.09` to
 `3.19`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
