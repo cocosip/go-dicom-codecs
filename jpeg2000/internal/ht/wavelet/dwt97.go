@@ -208,15 +208,24 @@ func Inverse97_1DWithParity(data []float64, even bool) {
 
 // Inverse97_1DFloat32WithParity performs OpenJPH's scalar irreversible 9/7
 // synthesis with symmetric extension and float32 operation order.
+// Inverse97_1DFloat32WithParity applies the inverse 9/7 transform to one line.
 func Inverse97_1DFloat32WithParity(data []float32, even bool) {
+	tmp := make([]float32, len(data))
+	inverse97_1D(data, tmp, even)
+}
+
+// inverse97_1D applies the inverse 9/7 transform in place on data, using tmp
+// for the final interleave. Both halves stay in data, so no per-line copies
+// are made for the lifting steps or the output.
+func inverse97_1D(data, tmp []float32, even bool) {
 	width := len(data)
+	if width == 0 {
+		return
+	}
 	if width == 1 {
 		if !even {
 			data[0] *= 0.5
 		}
-		return
-	}
-	if width == 0 {
 		return
 	}
 
@@ -226,8 +235,8 @@ func Inverse97_1DFloat32WithParity(data []float32, even bool) {
 	} else {
 		lowCount = width >> 1
 	}
-	low := append([]float32(nil), data[:lowCount]...)
-	high := append([]float32(nil), data[lowCount:]...)
+	low := data[:lowCount]
+	high := data[lowCount:]
 
 	k := float32(K97)
 	kInv := float32(1) / k
@@ -256,26 +265,24 @@ func Inverse97_1DFloat32WithParity(data []float32, even bool) {
 	}
 
 	lowIndex, highIndex := 0, 0
-	output := make([]float32, width)
 	position := 0
 	if !even {
-		output[position] = high[highIndex]
+		tmp[position] = high[highIndex]
 		position++
 		highIndex++
 	}
 	for position+1 < width {
-		output[position] = low[lowIndex]
-		output[position+1] = high[highIndex]
+		tmp[position] = low[lowIndex]
+		tmp[position+1] = high[highIndex]
 		position += 2
 		lowIndex++
 		highIndex++
 	}
 	if position < width {
-		output[position] = low[lowIndex]
+		tmp[position] = low[lowIndex]
 	}
-	copy(data, output)
+	copy(data, tmp[:width])
 }
-
 func symmetric97(values []float32, index int) float32 {
 	if index < 0 {
 		return values[0]
@@ -322,17 +329,11 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 		}
 	}
 
-	// Transform rows (horizontal pass).
+	// Transform rows (horizontal pass); rows are contiguous, so they are
+	// transformed in place instead of through a gather/scatter copy.
 	if width > 1 {
-		row := make([]float32, width)
 		for y := 0; y < height; y++ {
-			for x := 0; x < width; x++ {
-				row[x] = data[y*stride+x]
-			}
-			Forward97_1DFloat32WithParity(row, evenRow)
-			for x := 0; x < width; x++ {
-				data[y*stride+x] = row[x]
-			}
+			Forward97_1DFloat32WithParity(data[y*stride:y*stride+width], evenRow)
 		}
 	}
 }
@@ -368,21 +369,22 @@ func ForwardMultilevel97WithParity(data []float64, width, height, levels int, x0
 
 // Inverse97_2DFloat32WithParity applies OpenJPH synthesis in horizontal then
 // vertical order.
+// Inverse97_2DFloat32WithParity runs the inverse 9/7 transform over the rows
+// and then the columns, allocating the line scratch once per pass.
 func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, evenRow, evenCol bool) {
 	if width <= 1 && height <= 1 {
 		return
 	}
 
+	scratch := width
+	if height > scratch {
+		scratch = height
+	}
+	tmp := make([]float32, scratch)
+
 	if width > 1 {
-		row := make([]float32, width)
 		for y := 0; y < height; y++ {
-			for x := 0; x < width; x++ {
-				row[x] = data[y*stride+x]
-			}
-			Inverse97_1DFloat32WithParity(row, evenRow)
-			for x := 0; x < width; x++ {
-				data[y*stride+x] = row[x]
-			}
+			inverse97_1D(data[y*stride:y*stride+width], tmp[:width], evenRow)
 		}
 	}
 
@@ -392,14 +394,13 @@ func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 			for y := 0; y < height; y++ {
 				col[y] = data[y*stride+x]
 			}
-			Inverse97_1DFloat32WithParity(col, evenCol)
+			inverse97_1D(col, tmp[:height], evenCol)
 			for y := 0; y < height; y++ {
 				data[y*stride+x] = col[y]
 			}
 		}
 	}
 }
-
 // ForwardMultilevel97Float32WithParity performs OpenJPH's multilevel 9/7 decomposition.
 func ForwardMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int) {
 	originalStride := width
