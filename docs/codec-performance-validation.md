@@ -173,12 +173,12 @@ per-pair ratios; absolute medians from different batches are not comparable.
 | RLE | none | n/a | n/a | n/a |
 | JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
 | JPEG-LS | CharLS | 1.20 | 1.30 | 1.15 |
-| JPEG 2000 | OpenJPEG | 3.10 | 2.60 | 1.15 |
+| JPEG 2000 | OpenJPEG | 3.05 | 2.30 | 1.15 |
 | HTJ2K | OpenJPH | 5.00 | 5.40 | 2.00 enc / 3.00 dec |
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.13/1.29, JPEG 2000 2.81/2.35, HTJ2K 4.54/4.88. The JPEG figure
+JPEG-LS 1.13/1.29, JPEG 2000 2.78/2.09, HTJ2K 4.54/4.88. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -320,6 +320,13 @@ reuses the two buffers, so `Encode` and `EncodeLayered` load the caller's
 coefficients into the stripe layout in place. That took `rgb8-odd` encode to
 `0.83-0.87` and `0.91` of its former time and left the lossless rows at
 `0.90-0.97`, with every frozen encoder-bytes comparison still matching.
+Block encoders are now recycled through a pool as well, so a tile's code blocks
+share a handful of coefficient and flag buffers instead of allocating about
+`26` KB per block; the paired runs put that at `0.99-1.02`, which is inside the
+noise of the host, and the frozen adapter-bytes comparison confirms a recycled
+encoder carries no state from the block before it. Together the two layout
+changes moved the family from `2.05-2.81`/`2.31-2.35` to `1.93-2.78`/`2.00-2.09`
+on a quiet host.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
@@ -368,7 +375,7 @@ per 2D pass instead of allocating a line buffer per transform, which is worth
 another `2-9%` on the lossy encode row. What is left of `ref-htj2k-lossy`
 decode is `inverse97_1D` at `17%` and the block decoder at `33%`.
 
-Ten rounds in, JPEG 2000 (`2.35-2.81`) and HTJ2K (`4.08-4.88`) are still far
+Ten rounds in, JPEG 2000 (`2.35-2.81`, now `1.93-2.78`/`2.00-2.09`) and HTJ2K (`4.08-4.88`) are still far
 from their parity targets (`1.15`, and `2.00`/`3.00`), and the work now points
 at the same three reference advantages rather than at anything left undone in
 this implementation. OpenJPEG and the Rust reference keep the entropy coder
@@ -388,7 +395,7 @@ and OpenJPEG's wavelet kernels are vectorised.
 
 Per the relaxation rule, the interim ceilings for these two families now track
 the measured worst row with about ten percent of headroom - JPEG 2000
-`3.10`/`2.60` and HTJ2K `5.00`/`5.40`, down from `4.25`/`3.75` and
+`3.05`/`2.30` and HTJ2K `5.00`/`5.40`, down from `4.25`/`3.75` and
 `7.25`/`7.25` - so a regression is still caught while parity stays the goal.
 
 Both families gained from masking shift counts: Go defines a shift by the full

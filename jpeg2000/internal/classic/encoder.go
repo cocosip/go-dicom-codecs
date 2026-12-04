@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/internal/version"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
@@ -18,6 +19,19 @@ import (
 
 type blockEncoder interface {
 	Encode(coeffs []int32, numPasses int, roiShift int) ([]byte, error)
+}
+
+// blockEncoderPool recycles tier-1 block encoders. Each one owns a coefficient
+// and a flag block that the encoder clears on reuse, so a tile's code blocks
+// share a handful of buffers instead of allocating a pair per block.
+var blockEncoderPool sync.Pool
+
+// releaseBlockEncoder returns a block encoder to the pool once its output has
+// been collected.
+func releaseBlockEncoder(enc blockEncoder) {
+	if te, ok := enc.(*t1.Encoder); ok {
+		blockEncoderPool.Put(te)
+	}
 }
 
 
@@ -2956,6 +2970,7 @@ func (e *Encoder) encodeCodeBlock(cb codeBlockInfo, _ int) *t2.PrecinctCodeBlock
 
 	// Create the OpenJPEG EBCOT Tier-1 block encoder.
 	blockEnc := e.newCodeBlockEncoder(actualWidth, actualHeight, cb.compIdx, cb.resLevel, cb.band, bandNumbps)
+	defer releaseBlockEncoder(blockEnc)
 
 	// ROI handling: determine style/shift/inside and apply scaling/roishift
 	_, roiShift, inside := e.roiContext(cb)
@@ -3020,7 +3035,12 @@ func (e *Encoder) codeBlockPassLayout(cblkNumbps, bandNumbps int) (numPasses, ze
 }
 
 func (e *Encoder) newCodeBlockEncoder(width, height, component, res, band, _ int) blockEncoder {
-	blockEnc := t1.NewT1Encoder(width, height, 0)
+	blockEnc, _ := blockEncoderPool.Get().(*t1.Encoder)
+	if blockEnc == nil {
+		blockEnc = t1.NewT1Encoder(width, height, 0)
+	} else {
+		blockEnc.Reset(width, height)
+	}
 	blockEnc.SetOrientation(band)
 	blockEnc.SetNMSEDecFractionalBits(t1NMSEDecFracBits)
 	if e.params.Lossless {

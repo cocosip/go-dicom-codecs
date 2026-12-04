@@ -85,14 +85,18 @@ func NewT1Encoder(width, height int, cblkstyle int) *Encoder {
 		distortionWeight: 1,
 	}
 
-	// Parse code-block style flags
-	// Reference: ISO/IEC 15444-1 Table A.18
-	t1.cblkstyle = cblkstyle
-	t1.resetctx = (cblkstyle & CblkStyleReset) != 0
-	t1.termall = (cblkstyle & CblkStyleTermAll) != 0
-	t1.segmentation = (cblkstyle & CblkStyleSegsym) != 0
+	t1.setCodeBlockStyle(cblkstyle)
 
 	return t1
+}
+
+// setCodeBlockStyle records the code-block style and the behaviour it selects.
+// Reference: ISO/IEC 15444-1 Table A.18
+func (t1 *Encoder) setCodeBlockStyle(style int) {
+	t1.cblkstyle = style
+	t1.resetctx = (style & CblkStyleReset) != 0
+	t1.termall = (style & CblkStyleTermAll) != 0
+	t1.segmentation = (style & CblkStyleSegsym) != 0
 }
 
 // SetOrientation sets the subband orientation for zero coding context lookup.
@@ -106,6 +110,19 @@ func (t1 *Encoder) SetOrientation(orient int) {
 func (t1 *Encoder) Reset(width, height int) {
 	t1.width = width
 	t1.height = height
+	t1.setCodeBlockStyle(0)
+	// Per-block coding parameters belong to the caller that is about to set
+	// them again; a recycled encoder must not carry the previous block's
+	// distortion model into the next one.
+	t1.orientation = 0
+	t1.roishift = 0
+	t1.nmseDecFracBits = 0
+	t1.distortionWeight = 1
+	t1.openJPEGDistortion.enabled = false
+	t1.openJPEGDistortion.mctNorm = 0
+	t1.openJPEGDistortion.dwtNorm = 0
+	t1.openJPEGDistortion.stepSize = 0
+	t1.openJPEGDistortion.log2Gain = 0
 	t1.loadCoefficients(nil)
 }
 
