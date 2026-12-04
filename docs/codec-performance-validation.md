@@ -304,6 +304,16 @@ the family with `GOGC=off` changes nothing either (decode `2.43-2.49`, encode
 `2.23-3.26`), so allocator traffic is not what separates it from OpenJPEG; the
 gap is a scalar pass loop measured against a coder the reference builds from its
 own vector kernels.
+The block layout then moved to what both references use. A column of four rows
+now shares one flag word, with each row's sixteen bits in their own field, and
+the coefficients of a stripe are stored contiguously instead of by padded row.
+The three decode passes test a column with one load and one branch instead of
+four, the flag array is a quarter of its former size so a `64x64` block's flags
+stay in cache while the passes walk them, and the cleanup pass answers the
+run-length question for all four rows with one masked word test. Paired
+alternating runs put lossless decode at `0.88-0.90` and `0.91-0.96` of its
+former time, and the decoder's output is unchanged bit for bit: the frozen
+codestream comparisons and the OpenJPEG reconstruction checks still pass.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
