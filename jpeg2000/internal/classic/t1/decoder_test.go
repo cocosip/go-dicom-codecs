@@ -39,14 +39,15 @@ func TestT1DecoderBasic(t *testing.T) {
 				t.Errorf("height = %d, want %d", decoder.height, tt.height)
 			}
 
-			// Check data and flags arrays are properly sized (with padding)
-			expectedSize := (tt.width + 2) * (tt.height + 2)
-			if len(decoder.data) != expectedSize {
-				t.Errorf("data size = %d, want %d", len(decoder.data), expectedSize)
+			// One stripe of padding rows above and below, and whole stripes even
+			// for a block whose height is not a multiple of four.
+			stripes := (tt.height + 3) >> 2
+			if want := stripes * tt.width * 4; len(decoder.data) != want {
+				t.Errorf("data size = %d, want %d", len(decoder.data), want)
 			}
 
-			if len(decoder.flags) != expectedSize {
-				t.Errorf("flags size = %d, want %d", len(decoder.flags), expectedSize)
+			if want := (tt.width + 2) * (stripes + 2); len(decoder.flags) != want {
+				t.Errorf("flags size = %d, want %d", len(decoder.flags), want)
 			}
 		})
 	}
@@ -165,12 +166,11 @@ func TestGetData(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			decoder := NewT1Decoder(tt.width, tt.height, 0)
 
-			// Set some test data
-			paddedWidth := tt.width + 2
+			// Set some test data through the stripe-major index.
+			rowSamples := tt.width << 2
 			for y := 0; y < tt.height; y++ {
 				for x := 0; x < tt.width; x++ {
-					idx := (y+1)*paddedWidth + (x + 1)
-					decoder.data[idx] = int32(y*tt.width + x)
+					decoder.data[(y>>2)*rowSamples+x<<2+(y&3)] = int32(y*tt.width + x)
 				}
 			}
 
@@ -192,77 +192,83 @@ func TestGetData(t *testing.T) {
 }
 
 // TestUpdateNeighborFlags tests neighbor flag updates
+// testFlagField reads one row's flag bits out of the packed column word.
+func testFlagField(t1 *Decoder, x, y int) uint32 {
+	idx := ((y>>2)+1)*(t1.width+2) + x + 1
+	return uint32(t1.flags[idx]>>uint(flagFieldBits*(y&3))) & flagFieldMask32
+}
+
+// testSetFlagField writes one row's flag bits into the packed column word.
+func testSetFlagField(t1 *Decoder, x, y int, f uint32) {
+	idx := ((y>>2)+1)*(t1.width+2) + x + 1
+	shift := uint(flagFieldBits * (y & 3))
+	t1.flags[idx] = (t1.flags[idx] &^ (flagFieldMask64 << shift)) | uint64(f)<<shift
+}
+
+// TestUpdateNeighborFlags checks the eight neighbour updates of a coefficient
+// that just became significant, including the stripe boundary rows.
 func TestUpdateNeighborFlags(t *testing.T) {
 	t.Run("Center position", func(t *testing.T) {
 		decoder := NewT1Decoder(8, 8, 0)
-		paddedWidth := 8 + 2
-
-		// Set a coefficient as significant at position (4, 4)
 		x, y := 4, 4
-		idx := (y+1)*paddedWidth + (x + 1)
-		decoder.flags[idx] = T1Sig | T1Sign
+		testSetFlagField(decoder, x, y, T1Sig|T1Sign)
+		decoder.updateNeighborFlags(x, y)
 
-		// Update neighbor flags
-		decoder.updateNeighborFlags(x, y, idx)
-
-		// Check north neighbor
-		nIdx := (y)*paddedWidth + (x + 1)
-		if decoder.flags[nIdx]&T1SigS == 0 {
-			t.Error("North neighbor should have T1SigS flag")
+		if f := testFlagField(decoder, x, y-1); f&T1SigS == 0 || f&T1SignS == 0 {
+			t.Errorf("north neighbour = 0x%X, want T1SigS|T1SignS", f)
 		}
-		if decoder.flags[nIdx]&T1SignS == 0 {
-			t.Error("North neighbor should have T1SignS flag")
+		if f := testFlagField(decoder, x, y+1); f&T1SigN == 0 || f&T1SignN == 0 {
+			t.Errorf("south neighbour = 0x%X, want T1SigN|T1SignN", f)
 		}
-
-		// Check south neighbor
-		sIdx := (y+2)*paddedWidth + (x + 1)
-		if decoder.flags[sIdx]&T1SigN == 0 {
-			t.Error("South neighbor should have T1SigN flag")
+		if f := testFlagField(decoder, x+1, y); f&T1SigW == 0 || f&T1SignW == 0 {
+			t.Errorf("east neighbour = 0x%X, want T1SigW|T1SignW", f)
 		}
-
-		// Check east neighbor
-		eIdx := (y+1)*paddedWidth + (x + 2)
-		if decoder.flags[eIdx]&T1SigW == 0 {
-			t.Error("East neighbor should have T1SigW flag")
+		if f := testFlagField(decoder, x-1, y); f&T1SigE == 0 || f&T1SignE == 0 {
+			t.Errorf("west neighbour = 0x%X, want T1SigE|T1SignE", f)
 		}
-
-		// Check west neighbor
-		wIdx := (y+1)*paddedWidth + x
-		if decoder.flags[wIdx]&T1SigE == 0 {
-			t.Error("West neighbor should have T1SigE flag")
+		if f := testFlagField(decoder, x+1, y-1); f&T1SigSW == 0 {
+			t.Errorf("northeast neighbour = 0x%X, want T1SigSW", f)
 		}
+		if f := testFlagField(decoder, x-1, y-1); f&T1SigSE == 0 {
+			t.Errorf("northwest neighbour = 0x%X, want T1SigSE", f)
+		}
+		if f := testFlagField(decoder, x-1, y+1); f&T1SigNE == 0 {
+			t.Errorf("southwest neighbour = 0x%X, want T1SigNE", f)
+		}
+		if f := testFlagField(decoder, x+1, y+1); f&T1SigNW == 0 {
+			t.Errorf("southeast neighbour = 0x%X, want T1SigNW", f)
+		}
+	})
 
-		// Check diagonal neighbors
-		neIdx := (y)*paddedWidth + (x + 2)
-		if decoder.flags[neIdx]&T1SigSW == 0 {
-			t.Error("Northeast neighbor should have T1SigSW flag")
+	t.Run("Stripe boundary rows", func(t *testing.T) {
+		decoder := NewT1Decoder(8, 8, 0)
+		for _, tc := range []struct{ x, y int }{{3, 3}, {3, 4}, {3, 0}, {3, 7}} {
+			decoder.Reset(8, 8)
+			testSetFlagField(decoder, tc.x, tc.y, T1Sig)
+			decoder.updateNeighborFlags(tc.x, tc.y)
+			if f := testFlagField(decoder, tc.x, tc.y-1); f&T1SigS == 0 {
+				t.Errorf("(%d,%d): north neighbour = 0x%X, want T1SigS", tc.x, tc.y, f)
+			}
+			if f := testFlagField(decoder, tc.x, tc.y+1); f&T1SigN == 0 {
+				t.Errorf("(%d,%d): south neighbour = 0x%X, want T1SigN", tc.x, tc.y, f)
+			}
 		}
 	})
 
 	t.Run("Corner position", func(t *testing.T) {
 		decoder := NewT1Decoder(8, 8, 0)
-
-		// Top-left corner
 		x, y := 0, 0
-		paddedWidth := 8 + 2
-		idx := (y+1)*paddedWidth + (x + 1)
-		decoder.flags[idx] = T1Sig
+		testSetFlagField(decoder, x, y, T1Sig)
+		decoder.updateNeighborFlags(x, y)
 
-		decoder.updateNeighborFlags(x, y, idx)
-
-		// Only south and east neighbors should be updated
-		sIdx := (y+2)*paddedWidth + (x + 1)
-		if decoder.flags[sIdx]&T1SigN == 0 {
+		if f := testFlagField(decoder, x, y+1); f&T1SigN == 0 {
 			t.Error("South neighbor should be updated at corner")
 		}
-
-		eIdx := (y+1)*paddedWidth + (x + 2)
-		if decoder.flags[eIdx]&T1SigW == 0 {
+		if f := testFlagField(decoder, x+1, y); f&T1SigW == 0 {
 			t.Error("East neighbor should be updated at corner")
 		}
 	})
 }
-
 // TestContextTables tests the initialization of context lookup tables
 func TestContextTables(t *testing.T) {
 	t.Run("Sign Context LUT", func(t *testing.T) {

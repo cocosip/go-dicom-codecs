@@ -58,27 +58,27 @@ const (
 	T1Visit = 0x0004
 
 	// Neighbor significance flags (8 directions)
-	T1SigN  = 0x0010 // North (above)
-	T1SigS  = 0x0020 // South (below)
-	T1SigW  = 0x0040 // West (left)
-	T1SigE  = 0x0080 // East (right)
-	T1SigNW = 0x0100 // Northwest
-	T1SigNE = 0x0200 // Northeast
-	T1SigSW = 0x0400 // Southwest
-	T1SigSE = 0x0800 // Southeast
+	T1SigN  = 0x0008 // North (above)
+	T1SigS  = 0x0010 // South (below)
+	T1SigW  = 0x0020 // West (left)
+	T1SigE  = 0x0040 // East (right)
+	T1SigNW = 0x0080 // Northwest
+	T1SigNE = 0x0100 // Northeast
+	T1SigSW = 0x0200 // Southwest
+	T1SigSE = 0x0400 // Southeast
 
 	// Mask for all neighbor significance flags
 	T1SigNeighbors = T1SigN | T1SigS | T1SigW | T1SigE |
 		T1SigNW | T1SigNE | T1SigSW | T1SigSE
 
 	// Sign flag - coefficient sign (0 = positive, 1 = negative)
-	T1Sign = 0x1000
+	T1Sign = 0x0800
 
 	// Neighbor sign flags
-	T1SignN = 0x2000
-	T1SignS = 0x4000
-	T1SignW = 0x8000
-	T1SignE = 0x10000
+	T1SignN = 0x1000
+	T1SignS = 0x2000
+	T1SignW = 0x4000
+	T1SignE = 0x8000
 )
 
 // Context lookup tables
@@ -251,7 +251,7 @@ func getSignContexts(flags uint32) (uint8, int) {
 // signIndex packs the four cardinal significance bits (N=1, S=2, W=4, E=8) and
 // their sign bits (N=16, S=32, W=64, E=128) into one table index.
 func signIndex(flags uint32) uint8 {
-	return uint8(flags>>4)&0x0F | uint8(flags>>9)&0xF0
+	return uint8(flags>>3)&0x0F | uint8(flags>>8)&0xF0
 }
 
 // lutSCIndex maps the cardinal significance and sign bits to the lookup index
@@ -298,7 +298,7 @@ func getZeroCodingContext(flags uint32, orient int) uint8 {
 	if orient < 0 || orient > 3 {
 		orient = 0
 	}
-	return lutCtxnoZc[uint16(orient)*512+lutZCIndex[(flags>>4)&0xFF]]
+	return lutCtxnoZc[uint16(orient)*512+lutZCIndex[(flags>>3)&0xFF]]
 }
 
 // getMagRefinementContext returns the magnitude refinement context.
