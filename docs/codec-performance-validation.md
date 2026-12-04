@@ -334,6 +334,16 @@ this bit-plane, is skipped with one compare instead of four field extractions
 and branches. Paired runs on a quiet host measured `0.97-0.99` on decode and
 `0.95-0.99` on the encode rows, and the frozen codestream and encoder-bytes
 comparisons are unchanged.
+The separable transform then stopped gathering one column at a time. A column
+walk touches one cache line per row and uses four bytes of each, so
+`jpeg2000/internal/waveletcol` gathers sixteen columns at once, transforms each
+line, and writes the block back; that keeps every line it fetches in use. The
+isolated column pass measured `22-40%` faster on `64x64` and `256x256` subbands
+with a `1024`-element stride, both directions and both kernels, and the paired
+decode runs measured `0.93-0.96` on the lossless and lossy rows. Encode is
+neutral in the paired runs even though its own column pass is the same speedup,
+because the transform is a small share of that path. HTJ2K shares the kernels
+and stays inside its own noise.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
