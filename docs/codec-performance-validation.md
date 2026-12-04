@@ -314,6 +314,12 @@ run-length question for all four rows with one masked word test. Paired
 alternating runs put lossless decode at `0.88-0.90` and `0.91-0.96` of its
 former time, and the decoder's output is unchanged bit for bit: the frozen
 codestream comparisons and the OpenJPEG reconstruction checks still pass.
+The encoder followed with the same layout in all three passes and no longer
+allocates its coefficient and flag block per code block: `Reset` clears and
+reuses the two buffers, so `Encode` and `EncodeLayered` load the caller's
+coefficients into the stripe layout in place. That took `rgb8-odd` encode to
+`0.83-0.87` and `0.91` of its former time and left the lossless rows at
+`0.90-0.97`, with every frozen encoder-bytes comparison still matching.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
