@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.12/1.34, JPEG 2000 3.19/2.60, HTJ2K 4.82/5.40. The JPEG figure
+JPEG-LS 1.12/1.34, JPEG 2000 3.01/2.57, HTJ2K 4.82/5.40. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -244,8 +244,8 @@ the previous row one padded right neighbour so the last sample needs no line-end
 test, and deriving the `k = 0` error correction from a shift of `2B+N-1` instead
 of a data-dependent branch; the reference decode rows improved about two percent.
 
-JPEG 2000 remains the widest gap: decode is `2.60` and encode `2.09` to
-`3.19`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
+JPEG 2000 remains the widest gap: decode is `2.57` and encode `2.09` to
+`3.01`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
 The profile is roughly a third MQ and T1 decode, a second T1 in both
 directions, and the rest wavelet and packet overhead. Two changes are in this
 report: the 5/3 transform now allocates one scratch buffer per 2D pass instead
@@ -260,7 +260,14 @@ in place on the tile buffer instead of on a duplicate, and the subband
 descriptors now point into the transformed tile with its full row stride, so
 each band is read straight into its code blocks instead of being copied out
 first. That removed two full-tile allocations and copies per encode and took
-the rows to `2.09-3.19`.
+the rows to `2.09-3.19`. The packet path then stopped rebuilding its scratch
+per packet: one header bit writer lives for the whole tile and copies its bits
+out on flush, the code-block inclusion slice and the packet body are sized from
+their totals instead of growing, the tag-tree sort is skipped once a precinct is
+already ordered, and the band-ordered precinct list reuses one buffer. Lossy
+decode is `2.57` and the lossless encode rows fell to `2.63-3.01`, a `2-7%` gain
+that comes almost entirely out of the allocator, which was still taking fifteen
+percent of the encode profile.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
