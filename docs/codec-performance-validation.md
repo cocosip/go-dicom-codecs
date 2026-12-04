@@ -344,7 +344,15 @@ decode runs measured `0.93-0.96` on the lossless and lossy rows. Encode is
 neutral in the paired runs even though its own column pass is the same speedup,
 because the transform is a small share of that path. HTJ2K shares the kernels
 and stays inside its own noise.
-HTJ2K was the reverse case: a twelve-percent profile entry
+HTJ2K encoding carried the same problem in a worse form: a fresh block encoder
+was built per code block, so every block allocated its sign/magnitude word
+array, three codeword writers, two per-column context arrays and a coefficient
+copy. Those now come from a pooled block encoder that keeps its scratch, from a
+pool of code-block coefficient buffers, and the component planes are reused
+across the frames of one call. Encoding the same 400 frames allocated 6.68 GB
+before and 4.20 GB after, the collector's background sweep and its lock traffic
+left the profile's top entries, and the paired runs measured 0.95/0.93/0.92 on
+the three encode rows.HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
 dead, and deleting them together with the log-only analysis test that

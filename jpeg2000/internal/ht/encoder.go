@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/internal/version"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
@@ -257,9 +258,16 @@ func (e *Encoder) convertPixelData(pixelData []byte) error {
 		return fmt.Errorf("insufficient pixel data: got %d bytes, need %d", len(pixelData), expectedBytes)
 	}
 
-	// Initialize component arrays
-	e.data = make([][]int32, p.Components)
+	// Initialize component arrays. Every sample is rewritten below, so an
+	// encoder that encodes several frames keeps the planes it already has.
+	if len(e.data) != p.Components {
+		e.data = make([][]int32, p.Components)
+	}
 	for i := range e.data {
+		if cap(e.data[i]) >= numPixels {
+			e.data[i] = e.data[i][:numPixels]
+			continue
+		}
 		e.data[i] = make([]int32, numPixels)
 	}
 
@@ -2181,6 +2189,7 @@ func (e *Encoder) buildTilePacketEncoder(tileData [][]int32, width, height int) 
 				// Encode each code-block with T1
 				for _, cb := range codeBlocks {
 					encodedCB := e.encodeCodeBlock(cb, globalCBIdx)
+					releaseCodeBlockData(cb.data)
 
 					// Set the code-block index correctly
 					encodedCB.Index = globalCBIdx
@@ -2921,7 +2930,7 @@ func (e *Encoder) partitionIntoCodeBlocks(subband subbandInfo, compIdx int) []co
 
 			// Extract code-block data. Each row is contiguous in the subband, so a row
 			// copy replaces the per-sample loop.
-			cbData := make([]int32, actualWidth*actualHeight)
+			cbData := acquireCodeBlockData(actualWidth * actualHeight)
 			for y := 0; y < actualHeight; y++ {
 				src := (subband.y0+y0+y)*subband.stride + subband.x0 + x0
 				if src >= len(subband.data) {
@@ -2984,6 +2993,7 @@ func (e *Encoder) encodeCodeBlock(cb codeBlockInfo, _ int) *t2.PrecinctCodeBlock
 	numPasses, zeroBitPlanes := e.codeBlockPassLayout(cblkNumbps, bandNumbps)
 
 	blockEnc := e.newCodeBlockEncoder(actualWidth, actualHeight, bandNumbps)
+	defer releaseBlockEncoder(blockEnc)
 
 	// ROI handling: determine style/shift/inside and apply scaling/roishift
 	_, roiShift, inside := e.roiContext(cb)
@@ -3039,8 +3049,46 @@ func (e *Encoder) codeBlockPassLayout(cblkNumbps, bandNumbps int) (numPasses, ze
 	return numPasses, zeroBitPlanes
 }
 
+// codeBlockDataPool recycles the coefficient buffer that holds one code block
+// while it is partitioned out of its subband and encoded.
+var codeBlockDataPool sync.Pool
+
+// acquireCodeBlockData returns a zeroed buffer of n coefficients.
+func acquireCodeBlockData(n int) []int32 {
+	if buf, ok := codeBlockDataPool.Get().([]int32); ok && cap(buf) >= n {
+		buf = buf[:n]
+		clear(buf)
+		return buf
+	}
+	return make([]int32, n)
+}
+
+// releaseCodeBlockData hands a coefficient buffer back once its code block has
+// been encoded.
+func releaseCodeBlockData(buf []int32) {
+	if cap(buf) > 0 {
+		codeBlockDataPool.Put(buf[:0])
+	}
+}
+
+// blockEncoderPool recycles HTJ2K block encoders. Each one keeps the buffers a
+// cleanup pass needs, so a tile's code blocks share them instead of allocating
+// a word array and three codeword buffers per block.
+var blockEncoderPool sync.Pool
+
+// releaseBlockEncoder returns a block encoder to the pool once its codewords
+// have been copied into the packet.
+func releaseBlockEncoder(enc *block.Encoder) {
+	blockEncoderPool.Put(enc)
+}
+
 func (e *Encoder) newCodeBlockEncoder(width, height, bandNumbps int) *block.Encoder {
-	blockEnc := block.NewEncoder(width, height)
+	blockEnc, _ := blockEncoderPool.Get().(*block.Encoder)
+	if blockEnc == nil {
+		blockEnc = block.NewEncoder(width, height)
+	} else {
+		blockEnc.Reset(width, height)
+	}
 	blockEnc.SetKMax(bandNumbps)
 	blockEnc.SetIrreversible(!e.params.Lossless)
 	return blockEnc

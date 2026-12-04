@@ -27,6 +27,27 @@ type Encoder struct {
 	// Dimensions in quads
 	qw int // width in quads
 	qh int // height in quads
+
+	// Scratch owned by this encoder and reused by every block it codes.
+	words []uint32
+	mel   *ojphMELWriter
+	vlc   *ojphVLCWriter
+	ms    *ojphMSWriter
+	eVal  []uint8
+	cxVal []uint8
+}
+
+// Reset re-targets the encoder at a block of the given size and drops the
+// per-block coding parameters; the scratch buffers stay for the next block.
+func (h *Encoder) Reset(width, height int) {
+	h.width = width
+	h.height = height
+	h.qw = (width + 1) / 2
+	h.qh = (height + 1) / 2
+	h.data = nil
+	h.roishift = 0
+	h.kmax = 0
+	h.irreversible = false
 }
 
 // NewEncoder creates a new HT block encoder

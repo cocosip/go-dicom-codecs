@@ -15,11 +15,20 @@ type ojphMELWriter struct {
 }
 
 func newOJPHMELWriter() *ojphMELWriter {
-	return &ojphMELWriter{
-		buf:           make([]byte, 0, 192),
-		remainingBits: 8,
-		threshold:     1,
-	}
+	w := &ojphMELWriter{buf: make([]byte, 0, 192)}
+	w.reset()
+	return w
+}
+
+// reset returns the writer to the state a fresh one starts in, keeping the
+// buffer it already grew.
+func (m *ojphMELWriter) reset() {
+	m.buf = m.buf[:0]
+	m.tmp = 0
+	m.remainingBits = 8
+	m.run = 0
+	m.k = 0
+	m.threshold = 1
 }
 
 func (m *ojphMELWriter) encode(bit bool) {
@@ -70,12 +79,18 @@ type ojphVLCWriter struct {
 }
 
 func newOJPHVLCWriter() *ojphVLCWriter {
-	return &ojphVLCWriter{
-		buf:               []byte{0xFF},
-		usedBits:          4,
-		tmp:               0xF,
-		lastGreaterThan8F: true,
-	}
+	v := &ojphVLCWriter{}
+	v.reset()
+	return v
+}
+
+// reset returns the writer to the state a fresh one starts in, keeping the
+// buffer it already grew.
+func (v *ojphVLCWriter) reset() {
+	v.buf = append(v.buf[:0], 0xFF)
+	v.usedBits = 4
+	v.tmp = 0xF
+	v.lastGreaterThan8F = true
 }
 
 func (v *ojphVLCWriter) encode(cwd, cwdLen int) {
@@ -123,10 +138,18 @@ type ojphMSWriter struct {
 }
 
 func newOJPHMSWriter() *ojphMSWriter {
-	return &ojphMSWriter{
-		buf:     make([]byte, 0, 2048),
-		maxBits: 8,
-	}
+	m := &ojphMSWriter{buf: make([]byte, 0, 2048)}
+	m.reset()
+	return m
+}
+
+// reset returns the writer to the state a fresh one starts in, keeping the
+// buffer it already grew.
+func (m *ojphMSWriter) reset() {
+	m.buf = m.buf[:0]
+	m.maxBits = 8
+	m.usedBits = 0
+	m.tmp = 0
 }
 
 func (m *ojphMSWriter) encode(cwd uint32, cwdLen int) {
@@ -198,7 +221,15 @@ func (h *Encoder) encodeOpenJPHCleanup(data []int32) ([]byte, error) {
 		return nil, fmt.Errorf("invalid HTJ2K Kmax: %d", h.kmax)
 	}
 
-	cb, maxVal := openJPHCodeblockWords(data, h.kmax, h.irreversible)
+	// The sign/magnitude words, the three codeword writers and the per-column
+	// context arrays are the encoder's own scratch: a block encoder that codes
+	// many blocks reuses them instead of allocating a fresh set per block.
+	if cap(h.words) < len(data) {
+		h.words = make([]uint32, len(data))
+	}
+	cb := h.words[:len(data)]
+	maxVal := fillCodeblockWords(cb, data, h.kmax, h.irreversible)
+	h.words = cb
 	shift := uint(31 - h.kmax)
 	if maxVal < (uint32(1) << shift) {
 		return nil, nil
@@ -206,12 +237,26 @@ func (h *Encoder) encodeOpenJPHCleanup(data []int32) ([]byte, error) {
 
 	missingMSBs := h.kmax - 1
 	p := uint(30 - missingMSBs)
-	mel := newOJPHMELWriter()
-	vlc := newOJPHVLCWriter()
-	ms := newOJPHMSWriter()
+	if h.mel == nil {
+		h.mel = newOJPHMELWriter()
+		h.vlc = newOJPHVLCWriter()
+		h.ms = newOJPHMSWriter()
+	} else {
+		h.mel.reset()
+		h.vlc.reset()
+		h.ms.reset()
+	}
+	mel, vlc, ms := h.mel, h.vlc, h.ms
 
-	eVal := make([]uint8, (h.width+1)/2+2)
-	cxVal := make([]uint8, (h.width+1)/2+2)
+	cols := (h.width+1)/2 + 2
+	if cap(h.eVal) < cols {
+		h.eVal = make([]uint8, cols)
+		h.cxVal = make([]uint8, cols)
+	}
+	eVal := h.eVal[:cols]
+	cxVal := h.cxVal[:cols]
+	clear(eVal)
+	clear(cxVal)
 
 	h.encodeOJPHInitialRows(cb, p, mel, vlc, ms, eVal, cxVal)
 	h.encodeOJPHSubsequentRows(cb, p, mel, vlc, ms, eVal, cxVal)
@@ -232,6 +277,13 @@ func (h *Encoder) encodeOpenJPHCleanup(data []int32) ([]byte, error) {
 
 func openJPHCodeblockWords(data []int32, kmax int, irreversible bool) ([]uint32, uint32) {
 	cb := make([]uint32, len(data))
+	return cb, fillCodeblockWords(cb, data, kmax, irreversible)
+}
+
+// fillCodeblockWords writes the sign/magnitude words of one code block into dst
+// and returns the bitwise OR of their magnitudes.
+func fillCodeblockWords(dst []uint32, data []int32, kmax int, irreversible bool) uint32 {
+	cb := dst
 	shift := uint(31 - kmax)
 	var maxVal uint32
 	for i, v := range data {
@@ -248,7 +300,7 @@ func openJPHCodeblockWords(data []int32, kmax int, irreversible bool) ([]uint32,
 		cb[i] = sign | val
 		maxVal |= val
 	}
-	return cb, maxVal
+	return maxVal
 }
 
 func (h *Encoder) encodeOJPHInitialRows(cb []uint32, p uint, mel *ojphMELWriter, vlc *ojphVLCWriter, ms *ojphMSWriter, eVal, cxVal []uint8) {
