@@ -1908,17 +1908,12 @@ func (e *Encoder) applyWaveletTransform(tileData [][]int32, width, height, x0, y
 	}
 
 	if e.params.Lossless {
-		// Apply 5/3 reversible wavelet transform (lossless)
-		transformed := make([][]int32, len(tileData))
+		// Apply 5/3 reversible wavelet transform (lossless) in place: tileData is
+		// already a private copy of the tile, so a second copy is wasted work.
 		for c := 0; c < len(tileData); c++ {
-			// Copy component data
-			transformed[c] = make([]int32, len(tileData[c]))
-			copy(transformed[c], tileData[c])
-
-			// Apply forward multilevel DWT
-			wavelet.ForwardMultilevelWithParity(transformed[c], width, height, e.params.NumLevels, x0, y0)
+			wavelet.ForwardMultilevelWithParity(tileData[c], width, height, e.params.NumLevels, x0, y0)
 		}
-		return transformed
+		return tileData
 	}
 	floatData := make([][]float32, len(tileData))
 	for c := range tileData {
@@ -2759,7 +2754,8 @@ func (e *Encoder) finalizeBlock(cb *t2.PrecinctCodeBlock, numLayers int, alloc *
 
 // subbandInfo represents a wavelet subband
 type subbandInfo struct {
-	data   []int32 // Coefficient data
+	data   []int32 // Coefficient data (points into the coefficient array)
+	stride int     // Row stride of data in the coefficient array
 	x0, y0 int     // Subband origin
 	width  int     // Subband width
 	height int     // Subband height
@@ -2769,146 +2765,80 @@ type subbandInfo struct {
 }
 
 // getSubbandsForResolution extracts subbands for a specific resolution level
+// getSubbandsForResolution returns the subband descriptors of one resolution
+// level. The descriptors point into the coefficient array with its full row
+// stride, so a band is never copied out before it is partitioned.
 func (e *Encoder) getSubbandsForResolution(data []int32, width, height, resolution int) []subbandInfo {
-	// Resolution 0 contains only LL subband (approximation)
-	// Resolution r > 0 contains HL, LH, HH subbands from decomposition level r
-
-	var subbands []subbandInfo
-
+	// Resolution 0 contains only the LL subband (approximation).
+	// Resolution r > 0 contains the HL, LH and HH subbands of level r.
 	if resolution == 0 {
-		// LL subband (top-left quadrant after all decompositions)
-		// Use ceiling division to match JPEG2000 standard and OpenJPEG
+		// Use ceiling division to match the JPEG 2000 standard and OpenJPEG.
 		divisor := 1 << e.params.NumLevels
 		llWidth := (width + divisor - 1) / divisor   // Ceiling division
 		llHeight := (height + divisor - 1) / divisor // Ceiling division
-		scale := divisor
-
-		llData := make([]int32, llWidth*llHeight)
-		for y := 0; y < llHeight; y++ {
-			for x := 0; x < llWidth; x++ {
-				srcIdx := y*width + x
-				if srcIdx < len(data) && y < height && x < width {
-					llData[y*llWidth+x] = data[srcIdx]
-				}
-				// else: pad with zero (already initialized to 0)
-			}
-		}
-
-		sb := subbandInfo{
-			data:   llData,
+		return []subbandInfo{{
+			data:   data,
+			stride: width,
 			x0:     0,
 			y0:     0,
 			width:  llWidth,
 			height: llHeight,
 			band:   0, // LL
 			res:    0,
-			scale:  scale,
-		}
-		subbands = append(subbands, sb)
-	} else {
-		// For resolution r, extract HL, LH, HH subbands
-		// OpenJPEG uses: levelDiff = numResolutions - 1 - resno
-		// Since numResolutions = NumLevels + 1:
-		// levelDiff = (NumLevels + 1) - 1 - resolution = NumLevels - resolution
-		level := e.params.NumLevels - resolution
-		if level < 0 {
-			level = 0
-		}
+			scale:  divisor,
+		}}
+	}
 
-		// Helper function for ceiling division by power of 2 (matching OpenJPEG)
-		ceildivpow2 := func(a, b int) int {
-			return (a + (1 << b) - 1) >> b
-		}
-
-		scale := 1 << (level + 1)
-
-		// OpenJPEG band offset calculation (see tcd.c lines 1043-1056):
-		// bandno: 1=HL, 2=LH, 3=HH
-		// x0b = bandno & 1 (1 for HL and HH, 0 for LH)
-		// y0b = bandno >> 1 (1 for LH and HH, 0 for HL)
-		// width = ceildivpow2(image_width - (x0b << level), level+1)
-		// height = ceildivpow2(image_height - (y0b << level), level+1)
-
-		// LL subband dimensions (needed for offsets)
-		llWidth := ceildivpow2(width-(0<<level), level+1)
-		llHeight := ceildivpow2(height-(0<<level), level+1)
-
-		// HL (high-low): x0b=1, y0b=0
-		hlWidth := ceildivpow2(width-(1<<level), level+1)
-		hlHeight := ceildivpow2(height-(0<<level), level+1)
-		hlData := make([]int32, hlWidth*hlHeight)
-		for y := 0; y < hlHeight; y++ {
-			for x := 0; x < hlWidth; x++ {
-				srcIdx := y*width + (llWidth + x)
-				if srcIdx < len(data) && llWidth+x < width {
-					hlData[y*hlWidth+x] = data[srcIdx]
-				}
-				// else: pad with zero (already initialized to 0)
-			}
-		}
-		subbands = append(subbands, subbandInfo{
-			data:   hlData,
+	// OpenJPEG uses levelDiff = numResolutions - 1 - resno.
+	level := e.params.NumLevels - resolution
+	if level < 0 {
+		level = 0
+	}
+	// OpenJPEG band geometry (see tcd.c): bandno 1=HL, 2=LH, 3=HH, with
+	// x0b = bandno&1, y0b = bandno>>1 and
+	// width = ceildivpow2(image_width-(x0b<<level), level+1).
+	ceildivpow2 := func(a, b int) int {
+		return (a + (1 << b) - 1) >> b
+	}
+	scale := 1 << (level + 1)
+	llWidth := ceildivpow2(width-(0<<level), level+1)
+	llHeight := ceildivpow2(height-(0<<level), level+1)
+	return []subbandInfo{
+		{
+			data:   data,
+			stride: width,
 			x0:     llWidth,
 			y0:     0,
-			width:  hlWidth,
-			height: hlHeight,
+			width:  ceildivpow2(width-(1<<level), level+1),
+			height: ceildivpow2(height-(0<<level), level+1),
 			band:   1, // HL
 			res:    resolution,
 			scale:  scale,
-		})
-
-		// LH (low-high): x0b=0, y0b=1
-		lhWidth := ceildivpow2(width-(0<<level), level+1)
-		lhHeight := ceildivpow2(height-(1<<level), level+1)
-		lhData := make([]int32, lhWidth*lhHeight)
-		for y := 0; y < lhHeight; y++ {
-			for x := 0; x < lhWidth; x++ {
-				srcIdx := (llHeight+y)*width + x
-				if srcIdx < len(data) && llHeight+y < height {
-					lhData[y*lhWidth+x] = data[srcIdx]
-				}
-				// else: pad with zero (already initialized to 0)
-			}
-		}
-		subbands = append(subbands, subbandInfo{
-			data:   lhData,
+		},
+		{
+			data:   data,
+			stride: width,
 			x0:     0,
 			y0:     llHeight,
-			width:  lhWidth,
-			height: lhHeight,
+			width:  ceildivpow2(width-(0<<level), level+1),
+			height: ceildivpow2(height-(1<<level), level+1),
 			band:   2, // LH
 			res:    resolution,
 			scale:  scale,
-		})
-
-		// HH (high-high): x0b=1, y0b=1
-		hhWidth := ceildivpow2(width-(1<<level), level+1)
-		hhHeight := ceildivpow2(height-(1<<level), level+1)
-		hhData := make([]int32, hhWidth*hhHeight)
-		for y := 0; y < hhHeight; y++ {
-			for x := 0; x < hhWidth; x++ {
-				srcIdx := (llHeight+y)*width + (llWidth + x)
-				if srcIdx < len(data) && llHeight+y < height && llWidth+x < width {
-					hhData[y*hhWidth+x] = data[srcIdx]
-				}
-				// else: pad with zero (already initialized to 0)
-			}
-		}
-		subbands = append(subbands, subbandInfo{
-			data:   hhData,
+		},
+		{
+			data:   data,
+			stride: width,
 			x0:     llWidth,
 			y0:     llHeight,
-			width:  hhWidth,
-			height: hhHeight,
+			width:  ceildivpow2(width-(1<<level), level+1),
+			height: ceildivpow2(height-(1<<level), level+1),
 			band:   3, // HH
 			res:    resolution,
 			scale:  scale,
-		})
+		},
 	}
-
-	return subbands
 }
-
 type codeBlockInfo struct {
 	compIdx  int
 	data     []int32
@@ -2952,14 +2882,19 @@ func (e *Encoder) partitionIntoCodeBlocks(subband subbandInfo, compIdx int) []co
 			actualWidth := x1 - x0
 			actualHeight := y1 - y0
 
-			// Extract code-block data
+			// Extract code-block data. Each row is contiguous in the subband, so a row
+			// copy replaces the per-sample loop.
 			cbData := make([]int32, actualWidth*actualHeight)
 			for y := 0; y < actualHeight; y++ {
-				for x := 0; x < actualWidth; x++ {
-					srcIdx := (y0+y)*subband.width + (x0 + x)
-					dstIdx := y*actualWidth + x
-					cbData[dstIdx] = subband.data[srcIdx]
+				src := (subband.y0+y0+y)*subband.stride + subband.x0 + x0
+				if src >= len(subband.data) {
+					break
 				}
+				n := actualWidth
+				if src+n > len(subband.data) {
+					n = len(subband.data) - src
+				}
+				copy(cbData[y*actualWidth:y*actualWidth+n], subband.data[src:src+n])
 			}
 
 			// Store code-block with its dimensions and global position

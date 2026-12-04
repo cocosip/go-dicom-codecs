@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.18/1.35, JPEG 2000 3.25/2.68, HTJ2K 5.44/5.97. The JPEG figure
+JPEG-LS 1.18/1.35, JPEG 2000 3.19/2.60, HTJ2K 4.88/5.99. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -231,8 +231,8 @@ overlapping 64-bit store instead of a byte loop; together they moved the
 line-interleaved colour rows from `1.31-1.39` to `1.28-1.35` and the
 twelve-bit near-lossless row from `1.28` to `1.27`.
 
-JPEG 2000 remains the widest gap: decode is `2.68` and encode `2.14` to
-`3.25`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
+JPEG 2000 remains the widest gap: decode is `2.60` and encode `2.09` to
+`3.19`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
 The profile is roughly a third MQ and T1 decode, a second T1 in both
 directions, and the rest wavelet and packet overhead. Two changes are in this
 report: the 5/3 transform now allocates one scratch buffer per 2D pass instead
@@ -242,6 +242,12 @@ sign context derivation now goes through one 256-entry index table on the
 packed neighbourhood bits instead of eight branches per coefficient. The
 context change alone took `15-20%` off both directions: lossless encode
 `3.88` to `3.25`, decode `2.89` to `2.68`, lossy encode `2.59` to `2.14`.
+The encode pipeline then lost its whole-tile copies: the 5/3 transform runs
+in place on the tile buffer instead of on a duplicate, and the subband
+descriptors now point into the transformed tile with its full row stride, so
+each band is read straight into its code blocks instead of being copied out
+first. That removed two full-tile allocations and copies per encode and took
+the rows to `2.09-3.19`.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
@@ -253,7 +259,10 @@ buffer, which is now transformed in place instead of copied, took another
 tenth of the frame, and the magnitude decode now runs four constant-shift
 kernels instead of one function that took the sample position as a parameter,
 which drops the struct return and the argument shuffle from every significant
-sample. Its decode ceiling is therefore tightened from `60.0` to
+sample. The encoder shared the JPEG 2000 data-flow fix, and its per-quad
+sample preparation is now a single four-iteration loop instead of four calls
+through five parameters, which took its worst encode row from `5.44` to
+`4.88`. Its decode ceiling is therefore tightened from `60.0` to
 `7.25`; a ceiling at the old defect no longer catches regressions. HTJ2K
 parity (`2.00` encode, `3.00` decode) needs
 the same work as JPEG 2000: scalar MagSgn, UVLC, and MEL loops plus a 5/3

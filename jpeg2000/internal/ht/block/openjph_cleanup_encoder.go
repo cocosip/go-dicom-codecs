@@ -387,37 +387,35 @@ func (h *Encoder) encodeOJPHSubsequentRows(cb []uint32, p uint, mel *ojphMELWrit
 }
 
 func (h *Encoder) prepareOJPHInitialQuad(cb []uint32, p uint, x, offset int, rho, eQMax *int, eQ []int, s []uint32) {
-	h.prepareOJPHSample(cb, p, x, 0, offset, rho, eQMax, eQ, s)
-	h.prepareOJPHSample(cb, p, x, 1, offset+1, rho, eQMax, eQ, s)
-	h.prepareOJPHSample(cb, p, x+1, 0, offset+2, rho, eQMax, eQ, s)
-	h.prepareOJPHSample(cb, p, x+1, 1, offset+3, rho, eQMax, eQ, s)
+	h.prepareOJPHQuad(cb, p, x, 0, offset, rho, eQMax, eQ, s)
 }
 
+// prepareOJPHQuad prepares the four samples of one quad in a single loop. The
+// per-sample helper this replaces was called four times per quad and never
+// inlined, so the pointer exchanges dominated the work.
 func (h *Encoder) prepareOJPHQuad(cb []uint32, p uint, x, y, offset int, rho, eQMax *int, eQ []int, s []uint32) {
-	h.prepareOJPHSample(cb, p, x, y, offset, rho, eQMax, eQ, s)
-	h.prepareOJPHSample(cb, p, x, y+1, offset+1, rho, eQMax, eQ, s)
-	h.prepareOJPHSample(cb, p, x+1, y, offset+2, rho, eQMax, eQ, s)
-	h.prepareOJPHSample(cb, p, x+1, y+1, offset+3, rho, eQMax, eQ, s)
-}
-
-func (h *Encoder) prepareOJPHSample(cb []uint32, p uint, x, y, idx int, rho, eQMax *int, eQ []int, s []uint32) {
-	if x >= h.width || y >= h.height {
-		return
+	for i := 0; i < 4; i++ {
+		sx := x + (i >> 1)
+		sy := y + (i & 1)
+		if sx >= h.width || sy >= h.height {
+			continue
+		}
+		t := cb[sy*h.width+sx]
+		val := (t + t) >> p
+		val &= ^uint32(1)
+		if val == 0 {
+			continue
+		}
+		*rho += 1 << uint(i)
+		val--
+		e := bits.Len32(val)
+		eQ[offset+i] = e
+		if e > *eQMax {
+			*eQMax = e
+		}
+		val--
+		s[offset+i] = val + (t >> 31)
 	}
-	t := cb[y*h.width+x]
-	val := (t + t) >> p
-	val &= ^uint32(1)
-	if val == 0 {
-		return
-	}
-	*rho += 1 << uint(idx%4)
-	val--
-	eQ[idx] = bits.Len32(val)
-	if eQ[idx] > *eQMax {
-		*eQMax = eQ[idx]
-	}
-	val--
-	s[idx] = val + (t >> 31)
 }
 
 func ojphEPS(eQ []int, eQMax int, u int) int {
