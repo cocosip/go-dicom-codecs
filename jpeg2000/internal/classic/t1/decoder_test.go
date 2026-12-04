@@ -40,9 +40,10 @@ func TestT1DecoderBasic(t *testing.T) {
 			}
 
 			// One stripe of padding rows above and below, and whole stripes even
-			// for a block whose height is not a multiple of four.
+			// for a block whose height is not a multiple of four, plus a guard
+			// column on each side.
 			stripes := (tt.height + 3) >> 2
-			if want := stripes * tt.width * 4; len(decoder.data) != want {
+			if want := (stripes + 2) * (tt.width + 2) * 4; len(decoder.data) != want {
 				t.Errorf("data size = %d, want %d", len(decoder.data), want)
 			}
 
@@ -166,11 +167,10 @@ func TestGetData(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			decoder := NewT1Decoder(tt.width, tt.height, 0)
 
-			// Set some test data through the stripe-major index.
-			rowSamples := tt.width << 2
+			// Set some test data through the padded stripe index.
 			for y := 0; y < tt.height; y++ {
 				for x := 0; x < tt.width; x++ {
-					decoder.data[(y>>2)*rowSamples+x<<2+(y&3)] = int32(y*tt.width + x)
+					decoder.data[decColumnBase(tt.width, y>>2, x)+(y&3)] = int32(y*tt.width + x)
 				}
 			}
 

@@ -62,6 +62,10 @@ func flagFieldOf(word uint64, row int) uint32 {
 	return uint32(word>>uint(flagFieldBits*row)) & flagFieldMask32
 }
 
+// cleanupRunMask selects the flag bits that stop a column from using run-length
+// coding, replicated into all four row fields of a column word.
+const cleanupRunMask = uint64(T1Visit|T1Sig|T1SigNeighbors) * 0x0001000100010001
+
 // markSignificantNeighbours marks the eight neighbours of a coefficient that
 // just became significant. The cardinal neighbours also carry the sign, which
 // the sign context of a later coefficient reads.
