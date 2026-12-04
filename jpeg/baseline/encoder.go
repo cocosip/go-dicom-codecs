@@ -348,6 +348,7 @@ func (enc *Encoder) computeCoefficients(pixelData []byte) {
 	enc.lastNZ = enc.coefs[blockCount*64:]
 	index := 0
 	var dcPred [3]int
+	var lastLumaDC int32
 	yHeight := len(enc.ycbcr.Y) / yStride
 	cHeight := len(enc.ycbcr.Cb) / cStride
 	for mcuY := 0; mcuY < mcuRows; mcuY++ {
@@ -355,7 +356,17 @@ func (enc *Encoder) computeCoefficients(pixelData []byte) {
 			// 4:2:2 MCU: two full-resolution luma blocks and one Cb/Cr block.
 			for sub := 0; sub < 2; sub++ {
 				block := enc.coefs[index*64 : index*64+64]
-				enc.lastNZ[index] = enc.quantizeBlock(block, enc.ycbcr.Y, yHeight, 2*mcuX+sub, mcuY, yStride, 0)
+				if (2*mcuX+sub)*8 >= enc.width {
+					// No pixel feeds this block, which happens when the last MCU
+					// is narrower than two blocks. The reference emits a block
+					// whose DC difference and AC coefficients are all zero.
+					clear(block)
+					block[0] = lastLumaDC
+					enc.lastNZ[index] = 0
+				} else {
+					enc.lastNZ[index] = enc.quantizeBlock(block, enc.ycbcr.Y, yHeight, 2*mcuX+sub, mcuY, yStride, 0)
+					lastLumaDC = block[0]
+				}
 				enc.countBlock(block, 0, &dcPred[0])
 				index++
 			}

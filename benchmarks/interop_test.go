@@ -61,7 +61,7 @@ var frozenEncode = []frozenRecord{
 	{fixtureRGB8Odd, familyRLE, true, "c3d63d31700005939dcb86395d4afec5b5e5acd4a1084e18cec4325f6d116754"},
 	{"palette8", familyRLE, true, "8012bef147d24188287ac348dfb8a3b8dfae09ca6909eb713f62853c57c588dc"},
 	{fixtureMono8Flat, profileJPEGBaseline, true, "1cc86841787241d217101e2ee6c3ab960f7c1781921b5c689734a6f36f378df2"},
-	{fixtureRGB8Odd, profileJPEGBaseline, true, "fe6fc85e630c3d90313c0e18bc06f1158278c2fb77ea882e6098b41ff06d034d"},
+	{fixtureRGB8Odd, profileJPEGBaseline, true, "913cf92d203e34cac2060b97b9baf77229907e358deb4fd724ce7d066f4d0b62"},
 	{fixtureMono12Detail, profileJPEGExtended, true, "67bc60d79a6975a2808dc8c659ab51c35eee41809f5d96c298e636ce6fabe970"},
 	{fixtureMono12Smooth, profileJPEGExtended, true, "c5031db2e44daca04987110dab3fe00b7913a795da88c3357d20b2f621f22ba1"},
 	{"mono16-unsigned", profileJPEGLossless, true, "8e7ec935fc3dd95ecc6b08bc8d78b9f154f0739ea1e309e0cb2d826a558525cf"},
