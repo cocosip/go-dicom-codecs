@@ -149,11 +149,13 @@ func (pe *PacketEncoder) writeInclusionAndZBP(bw *bioWriter, precinct *Precinct,
 // params: precincts - list of precincts; layer - current layer
 // returns: header bytes, block inclusions and error
 func (pe *PacketEncoder) encodePacketHeaderWithTagTreeMulti(precincts []*Precinct, layer int) ([]byte, []CodeBlockIncl, error) {
-	bitBuf := newBioWriter()
-	cbIncls := make([]CodeBlockIncl, 0)
+	// One writer and one inclusion slice serve every packet of the tile: the
+	// bits are copied out on flush, so nothing keeps the scratch alive.
+	bitBuf := pe.headerWriter()
+	cbIncls := make([]CodeBlockIncl, 0, countPrecinctCodeBlocks(precincts))
 	if !hasCodeBlocks(precincts) {
 		bitBuf.writeBit(0)
-		return bitBuf.flush(), cbIncls, nil
+		return bitBuf.flushInto(nil), cbIncls, nil
 	}
 	bitBuf.writeBit(1)
 
@@ -175,7 +177,31 @@ func (pe *PacketEncoder) encodePacketHeaderWithTagTreeMulti(precincts []*Precinc
 		}
 	}
 
-	return bitBuf.flush(), cbIncls, nil
+	return bitBuf.flushInto(nil), cbIncls, nil
+}
+
+// countPrecinctCodeBlocks sizes the inclusion slice before it is appended to.
+func countPrecinctCodeBlocks(precincts []*Precinct) int {
+	n := 0
+	for _, precinct := range precincts {
+		if precinct != nil {
+			n += len(precinct.CodeBlocks)
+		}
+	}
+	return n
+}
+
+// codeBlocksSorted reports whether the precinct's blocks already sit in
+// tag-tree order; after the first packet they always do, and a linear check is
+// cheaper than sorting them again for every layer.
+func codeBlocksSorted(blocks []*PrecinctCodeBlock) bool {
+	for i := 1; i < len(blocks); i++ {
+		a, b := blocks[i-1], blocks[i]
+		if a.CBY > b.CBY || (a.CBY == b.CBY && a.CBX > b.CBX) {
+			return false
+		}
+	}
+	return true
 }
 
 func hasCodeBlocks(precincts []*Precinct) bool {
@@ -191,14 +217,16 @@ func (pe *PacketEncoder) preparePacketHeaderPrecinct(precinct *Precinct, layer i
 	if precinct == nil || len(precinct.CodeBlocks) == 0 {
 		return
 	}
-	sort.Slice(precinct.CodeBlocks, func(i, j int) bool {
-		ai := precinct.CodeBlocks[i]
-		aj := precinct.CodeBlocks[j]
-		if ai.CBY != aj.CBY {
-			return ai.CBY < aj.CBY
-		}
-		return ai.CBX < aj.CBX
-	})
+	if !codeBlocksSorted(precinct.CodeBlocks) {
+		sort.Slice(precinct.CodeBlocks, func(i, j int) bool {
+			ai := precinct.CodeBlocks[i]
+			aj := precinct.CodeBlocks[j]
+			if ai.CBY != aj.CBY {
+				return ai.CBY < aj.CBY
+			}
+			return ai.CBX < aj.CBX
+		})
+	}
 	if precinct.InclTree == nil || precinct.ZBPTree == nil ||
 		precinct.InclTree.Width() != precinct.NumCodeBlocksX ||
 		precinct.InclTree.Height() != precinct.NumCodeBlocksY {

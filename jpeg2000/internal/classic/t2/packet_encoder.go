@@ -29,6 +29,11 @@ type PacketEncoder struct {
 
 	// Output buffer
 	packets []Packet
+
+	// Per-packet scratch, reused across the whole tile: the header bit writer,
+	// the band-ordered precinct list and the pass-length buffer.
+	headerBuf     *bioWriter
+	orderScratch  []*Precinct
 }
 
 // NewPacketEncoder creates a new packet encoder
@@ -370,6 +375,15 @@ func (pe *PacketEncoder) getPrecincts(comp, res, precinctIdx int) []*Precinct {
 	return pe.precincts[comp][res][precinctIdx]
 }
 
+// headerWriter returns the packet header writer, cleared for the next packet.
+func (pe *PacketEncoder) headerWriter() *bioWriter {
+	if pe.headerBuf == nil {
+		pe.headerBuf = newBioWriter()
+		return pe.headerBuf
+	}
+	return pe.headerBuf.reset()
+}
+
 func (pe *PacketEncoder) componentSamplingFor(component int) (int, int) {
 	dx := 1
 	dy := 1
@@ -439,7 +453,7 @@ func (pe *PacketEncoder) encodePacket(layer, resolution, component, precinctIdx 
 		HeaderPresent:   false,
 	}
 
-	ordered := orderPrecinctsByBand(precincts, resolution)
+	ordered := pe.orderPrecinctsByBand(precincts, resolution)
 
 	// Encode packet header with tag-tree encoding (aligned with OpenJPEG)
 	// This properly handles PassLengths and TERMALL metadata for multi-layer encoding
@@ -451,33 +465,44 @@ func (pe *PacketEncoder) encodePacket(layer, resolution, component, precinctIdx 
 	packet.CodeBlockIncls = cbIncls
 	packet.HeaderPresent = len(header) > 0
 
-	// Encode packet body (code-block contributions for this layer)
-	body := &bytes.Buffer{}
+	// Encode packet body (code-block contributions for this layer). Sizing the
+	// buffer from the contributions keeps it to a single allocation.
+	bodyLen := 0
 	for i := range cbIncls {
-		cbIncl := &cbIncls[i]
-		if cbIncl.Included {
-			body.Write(cbIncl.Data)
+		if cbIncls[i].Included {
+			bodyLen += len(cbIncls[i].Data)
 		}
 	}
-	packet.Body = body.Bytes()
+	var body []byte
+	if bodyLen > 0 {
+		body = make([]byte, 0, bodyLen)
+		for i := range cbIncls {
+			if cbIncls[i].Included {
+				body = append(body, cbIncls[i].Data...)
+			}
+		}
+	}
+	packet.Body = body
 
 	return packet, nil
 }
 
-func orderPrecinctsByBand(precincts []*Precinct, resolution int) []*Precinct {
+// orderPrecinctsByBand lists the precincts of one resolution in band order,
+// reusing the encoder's scratch slice.
+func (pe *PacketEncoder) orderPrecinctsByBand(precincts []*Precinct, resolution int) []*Precinct {
 	if len(precincts) == 0 {
 		return nil
 	}
 
-	var bandOrder []int
-	if resolution == 0 {
-		bandOrder = []int{0}
-	} else {
-		bandOrder = []int{1, 2, 3}
+	ordered := pe.orderScratch[:0]
+	if cap(ordered) < len(precincts) {
+		ordered = make([]*Precinct, 0, len(precincts))
 	}
-
-	ordered := make([]*Precinct, 0, len(precincts))
-	for _, band := range bandOrder {
+	first, last := 1, 4
+	if resolution == 0 {
+		first, last = 0, 1
+	}
+	for band := first; band < last; band++ {
 		for _, precinct := range precincts {
 			if precinct != nil && precinct.SubbandIdx == band {
 				ordered = append(ordered, precinct)
@@ -485,6 +510,7 @@ func orderPrecinctsByBand(precincts []*Precinct, resolution int) []*Precinct {
 		}
 	}
 
+	pe.orderScratch = ordered
 	return ordered
 }
 

@@ -14,6 +14,14 @@ func newBioWriter() *bioWriter {
 	return &bioWriter{ct: 8}
 }
 
+// reset clears the writer so one instance can serve every packet of a tile.
+func (bw *bioWriter) reset() *bioWriter {
+	bw.buf.Reset()
+	bw.out = 0
+	bw.ct = 8
+	return bw
+}
+
 func (bw *bioWriter) writeBit(bit int) {
 	if bw.ct == 0 {
 		bw.byteOut()
@@ -42,6 +50,16 @@ func (bw *bioWriter) flush() []byte {
 		bw.byteOut()
 	}
 	return bw.buf.Bytes()
+}
+
+// flushInto completes the byte and appends the header to dst. It leaves the
+// writer's own buffer untouched, so the next packet can reuse it.
+func (bw *bioWriter) flushInto(dst []byte) []byte {
+	bw.byteOut()
+	if bw.ct == 7 {
+		bw.byteOut()
+	}
+	return append(dst, bw.buf.Bytes()...)
 }
 
 func (bw *bioWriter) byteOut() {
