@@ -178,7 +178,7 @@ per-pair ratios; absolute medians from different batches are not comparable.
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.12/1.34, JPEG 2000 3.01/2.57, HTJ2K 4.82/5.40. The JPEG figure
+JPEG-LS 1.12/1.34, JPEG 2000 2.87/2.44, HTJ2K 4.82/5.40. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -244,8 +244,8 @@ the previous row one padded right neighbour so the last sample needs no line-end
 test, and deriving the `k = 0` error correction from a shift of `2B+N-1` instead
 of a data-dependent branch; the reference decode rows improved about two percent.
 
-JPEG 2000 remains the widest gap: decode is `2.57` and encode `2.09` to
-`3.01`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
+JPEG 2000 remains the widest gap: decode is `2.35` to `2.44` and encode `2.23`
+to `2.87`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
 The profile is roughly a third MQ and T1 decode, a second T1 in both
 directions, and the rest wavelet and packet overhead. Two changes are in this
 report: the 5/3 transform now allocates one scratch buffer per 2D pass instead
@@ -268,6 +268,17 @@ already ordered, and the band-ordered precinct list reuses one buffer. Lossy
 decode is `2.57` and the lossless encode rows fell to `2.63-3.01`, a `2-7%` gain
 that comes almost entirely out of the allocator, which was still taking fifteen
 percent of the encode profile.
+Decode then lost its per-code-block T1 decoder: one padded coefficient and flag
+block serves every block of the tile and is cleared for the next one, which
+removed thirty-nine percent of the decoder's allocations and took the lossless
+decode row from `2.57` to `2.44`. The three EBCOT passes in both directions now
+keep the flag array, the coefficient array and the MQ coder in locals, walk each
+stripe with a running index instead of recomputing `y*paddedWidth`, bound the row
+loop with `min(4, height-k)`, and fold each sample's flag updates into one store;
+that took another `4-6%` off the lossless encode rows (`2.63-2.87`) and about one
+percent off decode. An inlined majority-interval MQ fast path at the pass call
+sites was measured and rejected: the extra branch cost `3-4%` more than the call
+it saved.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
