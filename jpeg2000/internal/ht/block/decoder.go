@@ -34,7 +34,6 @@ func NewDecoder(width, height int) *Decoder {
 		height: height,
 		qw:     qw,
 		qh:     qh,
-		data:   make([]int32, width*height),
 	}
 }
 
@@ -43,7 +42,7 @@ func NewDecoder(width, height int) *Decoder {
 // returns: decoded int32 coefficients and error
 func (h *Decoder) Decode(codeblock []byte, _ int) ([]int32, error) {
 	if len(codeblock) == 0 {
-		return h.data, nil
+		return make([]int32, h.width*h.height), nil
 	}
 
 	if h.bandNumbps <= 0 {

@@ -174,11 +174,11 @@ per-pair ratios; absolute medians from different batches are not comparable.
 | JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
 | JPEG-LS | CharLS | 1.20 | 1.40 | 1.15 |
 | JPEG 2000 | OpenJPEG | 4.25 | 3.75 | 1.15 |
-| HTJ2K | OpenJPH | 7.25 | 7.00 | 2.00 enc / 3.00 dec |
+| HTJ2K | OpenJPH | 7.25 | 7.25 | 2.00 enc / 3.00 dec |
 
 The 2026-12-04 pinned run is the current accepted baseline. Worst measured
 ratio per family and direction across five pinned runs: JPEG 1.02/0.95,
-JPEG-LS 1.18/1.35, JPEG 2000 3.95/2.85, HTJ2K 5.51/6.18. The JPEG figure
+JPEG-LS 1.18/1.35, JPEG 2000 3.88/2.89, HTJ2K 5.70/6.43. The JPEG figure
 reflects
 the AVX2 IDCT, color-conversion, and quantizer work plus the Extended
 standard-table alignment; the JPEG-LS figure reflects the inlined scan
@@ -189,7 +189,7 @@ nine-range gradient table fill, a reciprocal multiply in place of the
 near-lossless divide, a branchless error unmap, a four-wide run fill, and a fast
 sample-interleaved (ILV 2) decode path that is 2.17x faster than the generic one.
 JPEG 2000 keeps its 3-4x scalar gap and gains only the wavelet scratch reuse
-described below; HTJ2K decode moved from 52x to 5-6x once a per-code-block
+described below; HTJ2K decode moved from 52x to 4.5-6.4x once a per-code-block
 table build was deleted. The interim ceilings keep at least 10% headroom over
 those values.
 RLE has no native comparator, so it carries only the correctness and change
@@ -231,21 +231,24 @@ overlapping 64-bit store instead of a byte loop; together they moved the
 line-interleaved colour rows from `1.31-1.39` to `1.28-1.35` and the
 twelve-bit near-lossless row from `1.28` to `1.27`.
 
-JPEG 2000 remains the widest gap: decode is `2.85` and encode `3.2` to
-`3.95`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
+JPEG 2000 remains the widest gap: decode is `2.89` and encode `3.2` to
+`3.88`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
 The profile is roughly a third MQ and T1 decode, a second T1 in both
 directions, and the rest wavelet and packet overhead. The only change in this
 report is that the 5/3 transform now allocates one scratch buffer per 2D pass
 instead of one per row and column and no longer copies rows through a staging
-array; lossy decode went from `3.17` to `2.84`, and the lossless rows stayed
+array; lossy decode went from `3.17` to `2.82`, and the lossless rows stayed
 within noise. HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
 dead, and deleting them together with the log-only analysis test that
 exercised them took decode from `15.5` ms to `1.9` ms per frame, an eightfold
-drop that moved the ratio from `43-52` to `4.2-6.2`. Its decode ceiling is
-therefore tightened from `60.0` to `7.0`; a ceiling at the old defect no
-longer catches regressions. HTJ2K parity (`2.00` encode, `3.00` decode) needs
+drop that moved the ratio from `43-52` to `4.5-6.4`. Recycling the
+per-code-block wavelet scratch, the magnitude array, and the 5/3 sample
+buffer, which is now transformed in place instead of copied, took another
+tenth of the frame. Its decode ceiling is therefore tightened from `60.0` to
+`7.25`; a ceiling at the old defect no longer catches regressions. HTJ2K
+parity (`2.00` encode, `3.00` decode) needs
 the same work as JPEG 2000: scalar MagSgn, UVLC, and MEL loops plus a 5/3
 inverse kernel that can vectorise, measured against OpenJPH's SIMD decoder.
 

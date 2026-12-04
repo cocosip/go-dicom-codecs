@@ -3,6 +3,7 @@ package block
 import (
 	"fmt"
 	"math/bits"
+	"sync"
 )
 
 type ojphMELReader struct {
@@ -136,7 +137,21 @@ func decodeOpenJPHCleanupWithMode(codeblock []byte, width, height, kmax, missing
 
 	p := uint(30 - missingMSBs)
 	sstr := ((width + 2) + 7) &^ 7
-	scratch := make([]uint16, sstr*((height+1)/2+1)+8)
+
+	scratch := ojphScratchPool.Get().([]uint16)
+	if cap(scratch) < sstr*((height+1)/2+1)+8 {
+		scratch = make([]uint16, sstr*((height+1)/2+1)+8)
+	}
+	scratch = scratch[:sstr*((height+1)/2+1)+8]
+	clear(scratch)
+	defer ojphScratchPool.Put(scratch[:0])
+
+	cb := ojphMSOutPool.Get().([]uint32)
+	if cap(cb) < width*height {
+		cb = make([]uint32, width*height)
+	}
+	cb = cb[:width*height]
+	defer ojphMSOutPool.Put(cb[:0])
 
 	mel := newOJPHMELReader(cleanupData)
 	vlc := NewVLCDecoder(cleanupData)
@@ -151,8 +166,7 @@ func decodeOpenJPHCleanupWithMode(codeblock []byte, width, height, kmax, missing
 
 	decodeOpenJPHRemainingRows(scratch, width, height, sstr, &state)
 
-	cb, err := decodeOJPHScratchMagSgn(magsgnData, scratch, width, height, sstr, p, missingMSBs)
-	if err != nil {
+	if err := decodeOJPHScratchMagSgn(magsgnData, scratch, cb, width, height, sstr, p, missingMSBs); err != nil {
 		return nil, err
 	}
 
@@ -171,6 +185,13 @@ func decodeOpenJPHCleanupWithMode(codeblock []byte, width, height, kmax, missing
 	}
 	return out, nil
 }
+
+// The per-code-block scratch buffers are not retained past the decode, so a
+// pool keeps a stream of small blocks from churning the heap.
+var (
+	ojphScratchPool = sync.Pool{New: func() any { return make([]uint16, 0, 4096) }}
+	ojphMSOutPool   = sync.Pool{New: func() any { return make([]uint32, 0, 4096) }}
+)
 
 type ojphCleanupState struct {
 	mel *ojphMELReader
@@ -288,10 +309,9 @@ func decodeOJPHUVLC(initial bool, mode int, vlc *VLCDecoder) (int, int) {
 	return u0, u1
 }
 
-func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, width, height, sstr int, p uint, missingMSBs int) ([]uint32, error) {
+func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, width, height, sstr int, p uint, missingMSBs int) error {
 	mmsbp2 := missingMSBs + 2
 	ms := newOJPHMSReader(magsgnData)
-	out := make([]uint32, width*height)
 	vnScratch := make([]uint32, width+4)
 
 	prevVN := uint32(0)
@@ -301,7 +321,7 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, width, height,
 		inf := uint32(scratch[sp])
 		uq := int(scratch[sp+1])
 		if uq > mmsbp2 {
-			return nil, fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", uq, mmsbp2)
+			return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", uq, mmsbp2)
 		}
 		v0 := decodeOJPHSampleMS(ms, inf, uq, 0, p)
 		out[x] = v0.val
@@ -344,7 +364,7 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, width, height,
 			}
 			Uq := int(uq + kappa)
 			if Uq > mmsbp2 {
-				return nil, fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", Uq, mmsbp2)
+				return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", Uq, mmsbp2)
 			}
 			v0 := decodeOJPHSampleMS(ms, inf, Uq, 0, p)
 			out[y*width+x] = v0.val
@@ -372,7 +392,7 @@ func decodeOJPHScratchMagSgn(magsgnData []byte, scratch []uint16, width, height,
 		vnScratch[vp] = prevVN
 	}
 
-	return out, nil
+	return nil
 }
 
 type ojphCleanupTrace struct {

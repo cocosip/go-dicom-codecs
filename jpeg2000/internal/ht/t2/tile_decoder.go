@@ -868,9 +868,10 @@ func (td *TileDecoder) assembleSubbands(comp *ComponentDecoder) {
 func (td *TileDecoder) applyIDWT(comp *ComponentDecoder) error {
 	switch td.cod.Transformation {
 	case 1:
-		// 5/3 reversible wavelet (lossless)
-		comp.samples = make([]int32, len(comp.coefficients))
-		copy(comp.samples, comp.coefficients)
+		// 5/3 reversible wavelet (lossless). The transform runs in place, so the
+		// coefficient layout becomes the samples and no second frame is allocated.
+		comp.samples = comp.coefficients
+		comp.coefficients = nil
 		wavelet.InverseMultilevelWithParity(comp.samples, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
 	case 0:
 		// 9/7 irreversible wavelet (lossy)
