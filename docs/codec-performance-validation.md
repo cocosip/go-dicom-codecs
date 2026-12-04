@@ -289,6 +289,21 @@ that took another `4-6%` off the lossless encode rows (`2.63-2.87`) and about on
 percent off decode. An inlined majority-interval MQ fast path at the pass call
 sites was measured and rejected: the extra branch cost `3-4%` more than the call
 it saved.
+The MQ decoder itself is already at the reference's cost: the package benchmark
+measures `2.0` ns per decision in isolation, so what is left in the passes is the
+spec-mandated walk of every coefficient in three passes per bitplane, where the
+skip test alone takes `9.6%` of the frame. Three attempts to cut that were
+measured and rejected: keeping the interval registers in loop locals in `Decode`
+and `renormd` (neutral, `1.00-1.01`); hoisting the clamp bounds and the signed
+wrap out of the final pixel-interleave loops and adding a mono fast path
+(neutral, `0.99-1.00`), which says the sample stores rather than the bounds
+arithmetic dominate that conversion; and merging the leading UVLC codeword pairs
+of a quad into one writer call, which is not bit-exact against the reference
+wrapper because its bit-stuffing rule depends on where a write starts. Running
+the family with `GOGC=off` changes nothing either (decode `2.43-2.49`, encode
+`2.23-3.26`), so allocator traffic is not what separates it from OpenJPEG; the
+gap is a scalar pass loop measured against a coder the reference builds from its
+own vector kernels.
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by
 every `VLCDecoder` construction although nothing reads it. The tables were
