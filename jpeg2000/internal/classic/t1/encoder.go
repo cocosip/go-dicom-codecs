@@ -3,6 +3,7 @@ package t1
 import (
 	"fmt"
 	"math"
+	"math/bits"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/mqc"
 )
@@ -257,9 +258,6 @@ func (t1 *Encoder) Encode(data []int32, numPasses int, roishift int) ([]byte, er
 	for t1.bitplane = maxBitplane; t1.bitplane >= t1.nmseDecFracBits && passIdx < numPasses; {
 		startBitplane := passType == 0 || (passType == 2 && passIdx == 0)
 		if startBitplane {
-			// Clear VISIT flags at start of each bitplane.
-			clearVisitField(t1.flags)
-
 			// Check if this bit-plane needs encoding
 			if t1.roishift > 0 && t1.bitplane >= t1.roishift {
 				passType = 0
@@ -359,90 +357,77 @@ func (t1 *Encoder) findMaxBitplane() int {
 	return bitplane - 1
 }
 
-// encodeSigPropPass encodes the Significance Propagation Pass
-// This pass encodes coefficients that:
-// - Are not yet significant
-// - Have at least one significant neighbor
+// encodeSigPropPass encodes the Significance Propagation Pass.
+//
+// The pass codes the coefficients that are not yet significant and have a
+// significant neighbour, so the column word selects those rows as one bit mask
+// and the loop visits only the set bits.
 func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	flagStride := t1.width + 2
 	rowSamples := t1.dataStride()
 	width, height := t1.width, t1.height
 	stripes := t1.stripeCount()
-	orientation := t1.orientation
 	bitplane := uint(t1.bitplane)
 	flags := t1.flags
 	data := t1.data
 	mqe := t1.mqe
+	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
 
-	// JPEG 2000 passes are stripe-coded: process 4-row groups, then columns, then rows in stripe.
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
 		if rows > 4 {
 			rows = 4
 		}
+		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		dbase := s * rowSamples
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			if w := flags[fi]; w&flagSigNbrAll == 0 || w&flagSigAll == flagSigAll {
-				// No row of this column has a significant neighbour, or every row
-				// is already significant, so the pass has nothing to code here.
+			f := uint32(flags[fi])
+			eligible := valid &^ f
+			if f == 0 || eligible == 0 {
+				continue
+			}
+			// The sample itself, its two column neighbours, and the rows above
+			// and below them cover every neighbour a candidate can have.
+			adjacent := (f << 1) | (f >> 1)
+			triplet := f | adjacent
+			candidates := eligible & (adjacent | (triplet << 3) | (triplet >> 3))
+			if candidates == 0 {
 				continue
 			}
 			d := dbase + x<<2
-			for r := 0; r < rows; r++ {
-				f := flagFieldOf(flags[fi], r)
-				// Skip already-significant coefficients and ones without a
-				// significant neighbour.
-				if f&T1Sig != 0 || f&T1SigNeighbors == 0 {
-					continue
-				}
+			for candidates != 0 {
+				center := candidates & -candidates
+				shift := uint(bits.TrailingZeros32(center)) - 4
+				row := int(shift / 3)
+				candidates ^= center
 
-				// Check if coefficient is significant at this bit-plane
-				absVal := data[d+r]
+				value := data[d+row]
+				absVal := value
 				if absVal < 0 {
 					absVal = -absVal
 				}
-				isSig := (absVal >> bitplane) & 1
-
-				// Encode significance bit
-				ctx := getZeroCodingContext(f, orientation)
+				isSig := int((absVal >> bitplane) & 1)
+				ctx := zeroTable[uint32(flags[fi])>>shift&511]
 				if raw {
-					mqe.BypassEncode(int(isSig))
+					mqe.BypassEncode(isSig)
 				} else {
-					mqe.Encode(int(isSig), int(ctx))
+					mqe.Encode(isSig, int(ctx))
 				}
 
-				// Mark as visited in SPP regardless of significance result
-				// (OpenJPEG PI flag behavior).
-				out := f | T1Visit
-				if isSig != 0 {
-					nmsedec += t1.getNMSEDecSig(absVal)
-
-					// Coefficient becomes significant; encode the sign bit with
-					// prediction.
-					signBit := 0
-					if data[d+r] < 0 {
-						signBit = 1
-						out |= T1Sign
-					}
-
-					if raw {
-						mqe.BypassEncode(signBit)
-					} else {
-						signCtx, signPred := getSignContexts(f)
-						mqe.Encode(signBit^signPred, int(signCtx))
-					}
-
-					// Mark as significant (VISIT already set for this SPP sample).
-					out |= T1Sig
-					setFlagField(flags, fi, r, out)
-					markSignificantNeighbours(flags, width, x, s<<2+r)
-				} else {
-					setFlagField(flags, fi, r, out)
+				// A coefficient coded here counts as visited for the following
+				// passes whether or not it became significant.
+				flags[fi] |= uint64(center) << 14
+				if isSig == 0 {
+					continue
 				}
-				// Note: Do not clear VISIT here - it prevents MRP from re-processing
+				nmsedec += t1.getNMSEDecSig(absVal)
+				t1.encodeSignificant(fi, row, shift, value, raw)
+				// The row below becomes a candidate once this one counts as its
+				// significant neighbour.
+				candidates |= eligible & (center << 3)
 			}
 		}
 	}
@@ -450,8 +435,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	return nmsedec
 }
 
-// encodeMagRefPass encodes the Magnitude Refinement Pass
-// This pass refines coefficients that are already significant
+// encodeMagRefPass encodes the Magnitude Refinement Pass.
 func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	flagStride := t1.width + 2
 	rowSamples := t1.dataStride()
@@ -463,47 +447,51 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	mqe := t1.mqe
 	nmsedec := 0
 
-	// JPEG 2000 passes are stripe-coded: process 4-row groups, then columns, then rows in stripe.
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
 		if rows > 4 {
 			rows = 4
 		}
+		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		dbase := s * rowSamples
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			if w := flags[fi]; w&flagSigAll == 0 || w&flagVisitAll == flagVisitAll {
-				// Nothing significant, or every row already visited this bit-plane.
+			f := uint32(flags[fi])
+			// A coefficient is refined when it is significant and no earlier
+			// pass of this bit-plane handled it.
+			candidates := valid & f & colSig &^ (f >> 14)
+			if candidates == 0 {
 				continue
 			}
 			d := dbase + x<<2
-			for r := 0; r < rows; r++ {
-				f := flagFieldOf(flags[fi], r)
-				// Only refine significant coefficients not visited in this
-				// bit-plane.
-				if f&T1Sig == 0 || f&T1Visit != 0 {
-					continue
-				}
+			for candidates != 0 {
+				center := candidates & -candidates
+				shift := uint(bits.TrailingZeros32(center)) - 4
+				row := int(shift / 3)
+				candidates ^= center
 
-				// Get refinement bit at current bit-plane
-				absVal := data[d+r]
+				absVal := data[d+row]
 				if absVal < 0 {
 					absVal = -absVal
 				}
-				refBit := (absVal >> bitplane) & 1
-
-				// Encode refinement bit
-				ctx := getMagRefinementContext(f)
+				refBit := int((absVal >> bitplane) & 1)
+				ctx := ctxMagBase
+				if f&(center<<15) != 0 {
+					ctx = ctxMagBase + 2
+				} else if f>>shift&colNeighborMask != 0 {
+					ctx = ctxMagBase + 1
+				}
 				nmsedec += t1.getNMSEDecRef(absVal)
-				if raw {
-					mqe.BypassEncode(int(refBit))
+								if raw {
+					mqe.BypassEncode(refBit)
 				} else {
-					mqe.Encode(int(refBit), int(ctx))
+					mqe.Encode(refBit, ctx)
 				}
 
-				// Mark as refined (OpenJPEG MU flag behavior).
-				setFlagField(flags, fi, r, f|T1Refine)
+				// A refined coefficient keeps its magnitude state for every
+				// later bit-plane.
+				flags[fi] |= uint64(center) << 15
 			}
 		}
 	}
@@ -511,173 +499,124 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	return nmsedec
 }
 
-// encodeCleanupPass encodes the Cleanup Pass
-// This pass encodes all remaining coefficients not encoded in previous passes
-// IMPORTANT: Process in VERTICAL order (column-first) with 4-row groups for RL encoding
-// This matches OpenJPEG's opj_t1_enc_clnpass() implementation
+// encodeCleanupPass encodes the Cleanup Pass.
 func (t1 *Encoder) encodeCleanupPass() int {
 	flagStride := t1.width + 2
 	rowSamples := t1.dataStride()
 	width, height := t1.width, t1.height
 	stripes := t1.stripeCount()
-	orientation := t1.orientation
 	bitplane := uint(t1.bitplane)
 	flags := t1.flags
 	data := t1.data
+	mqe := t1.mqe
+	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
 
-	// Process in groups of 4 rows (vertical RL encoding)
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
 		if rows > 4 {
 			rows = 4
 		}
 		full := rows == 4
+		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		dbase := s * rowSamples
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			if w := flags[fi]; w&flagVisitOrSig == flagVisitOrSig {
-				// Every row is either already coded this bit-plane or already
-				// significant, so only run-length coding could have work left.
+			f := uint32(flags[fi])
+			// Every row still unseen in this bit-plane and not yet significant
+			// stays a candidate.
+			candidates := ^(f | (f >> 14)) & valid
+			if candidates == 0 {
+				flags[fi] &^= uint64(colVis)
 				continue
 			}
 			d := dbase + x<<2
-
-			// Run-length coding needs all four rows unseen and without a
-			// significant neighbour, which one masked test of the column word
-			// answers.
-			if full && flags[fi]&cleanupRunMask == 0 {
-				// Position (0-3) of the first significant coefficient of the run.
-				rlSigPos := -1
-				for r := 0; r < 4 && rlSigPos == -1; r++ {
+			if full && f == 0 {
+				// The whole column is empty, so run-length coding may apply.
+				firstSig := -1
+				for r := 0; r < 4 && firstSig == -1; r++ {
 					absVal := data[d+r]
 					if absVal < 0 {
 						absVal = -absVal
 					}
 					if (absVal>>bitplane)&1 != 0 {
-						rlSigPos = r
+						firstSig = r
 					}
 				}
-
-				// Encode run-length bit (0 = all insignificant, 1 = at least one significant)
-				rlBit := 0
-				if rlSigPos >= 0 {
-					rlBit = 1
+				runLength := 0
+				if firstSig >= 0 {
+					runLength = 1
 				}
-				t1.mqe.Encode(rlBit, CTXRL)
-
-				if rlBit == 0 {
-					continue // Move to next column
-				}
-
-				// Encode runlen index with uniform context
-				t1.mqe.Encode((rlSigPos>>1)&1, CTXUNI)
-				t1.mqe.Encode(rlSigPos&1, CTXUNI)
-
-				// In RL path, the first sample at runlen is implicitly significant
-				partial := true
-				for r := rlSigPos; r < 4; r++ {
-					f := flagFieldOf(flags[fi], r)
-
-					if f&(T1Visit|T1Sig) != 0 {
-						setFlagField(flags, fi, r, f&^T1Visit)
-						continue
-					}
-
-					isSig := 0
-					if partial {
-						isSig = 1
-						partial = false
-					} else {
-						absVal := data[d+r]
-						if absVal < 0 {
-							absVal = -absVal
-						}
-						isSig = int((absVal >> bitplane) & 1)
-
-						// Encode significance bit
-						ctx := getZeroCodingContext(f, orientation)
-						t1.mqe.Encode(isSig, int(ctx))
-					}
-
-					out := f &^ T1Visit
-					if isSig != 0 {
-						absVal := data[d+r]
-						if absVal < 0 {
-							absVal = -absVal
-						}
-						nmsedec += t1.getNMSEDecSig(absVal)
-
-						// Encode sign bit with prediction (same as OpenJPEG clnpass)
-						signBit := 0
-						if data[d+r] < 0 {
-							signBit = 1
-							out |= T1Sign
-						}
-						signCtx, signPred := getSignContexts(f)
-						t1.mqe.Encode(signBit^signPred, int(signCtx))
-
-						// Mark as significant. Cleanup pass does not keep PI/VISIT set.
-						out |= T1Sig
-						setFlagField(flags, fi, r, out)
-						markSignificantNeighbours(flags, width, x, s<<2+r)
-					} else {
-						setFlagField(flags, fi, r, out)
-					}
-				}
-
-				continue // RL encoding handled this column, move to next
-			}
-
-			// Normal processing (not part of RL encoding, or partial row group)
-			for r := 0; r < rows; r++ {
-				f := flagFieldOf(flags[fi], r)
-
-				if f&(T1Visit|T1Sig) != 0 {
-					setFlagField(flags, fi, r, f&^T1Visit)
+				mqe.Encode(runLength, CTXRL)
+				if runLength == 0 {
 					continue
 				}
+				mqe.Encode((firstSig>>1)&1, CTXUNI)
+				mqe.Encode(firstSig&1, CTXUNI)
 
-				// Check if coefficient is significant at this bit-plane
-				absVal := data[d+r]
+				// The first coefficient of the run is significant by
+				// construction and carries no significance bit.
+				value := data[d+firstSig]
+				absVal := value
+				if absVal < 0 {
+					absVal = -absVal
+				}
+				nmsedec += t1.getNMSEDecSig(absVal)
+				t1.encodeSignificant(fi, firstSig, uint(3*firstSig), value, false)
+				candidates &= valid << uint((firstSig+1)*3)
+			}
+			for candidates != 0 {
+				shift := uint(bits.TrailingZeros32(candidates)) - 4
+				row := int(shift / 3)
+				candidates &= candidates - 1
+
+				value := data[d+row]
+				absVal := value
 				if absVal < 0 {
 					absVal = -absVal
 				}
 				isSig := int((absVal >> bitplane) & 1)
-
-				// Encode significance bit
-				ctx := getZeroCodingContext(f, orientation)
-				t1.mqe.Encode(isSig, int(ctx))
-
-				out := f &^ T1Visit
-				if isSig != 0 {
-					nmsedec += t1.getNMSEDecSig(absVal)
-
-					// Encode sign bit with prediction (same as OpenJPEG clnpass)
-					signBit := 0
-					if data[d+r] < 0 {
-						signBit = 1
-						out |= T1Sign
-					}
-					signCtx, signPred := getSignContexts(f)
-					t1.mqe.Encode(signBit^signPred, int(signCtx))
-
-					// Mark as significant. Cleanup pass does not keep PI/VISIT set.
-					out |= T1Sig
-					setFlagField(flags, fi, r, out)
-					markSignificantNeighbours(flags, width, x, s<<2+r)
-				} else {
-					setFlagField(flags, fi, r, out)
+				ctx := zeroTable[uint32(flags[fi])>>shift&511]
+				mqe.Encode(isSig, int(ctx))
+				if isSig == 0 {
+					continue
 				}
+				nmsedec += t1.getNMSEDecSig(absVal)
+				t1.encodeSignificant(fi, row, shift, value, false)
 			}
+			// The cleanup pass leaves no visited bit behind.
+			flags[fi] &^= uint64(colVis)
 		}
 	}
 
 	return nmsedec
 }
 
-
+// encodeSignificant codes the sign of a coefficient that just became
+// significant and marks its neighbourhood.
+func (t1 *Encoder) encodeSignificant(fi, row int, shift uint, value int32, raw bool) {
+	flags := t1.flags
+	mask := uint64(1)
+	signBit := 0
+	if value < 0 {
+		signBit = 1
+		mask |= 1 << 32
+	}
+	if raw {
+		t1.mqe.BypassEncode(signBit)
+	} else {
+		word := flags[fi]
+		significance := stripeCardinal(uint32(word) >> shift)
+		signs := stripeCardinal(uint32(word >> (32 + shift)))
+		entry := stripeSignContexts[significance|signs<<4]
+		if entry.pred {
+			signBit ^= 1
+		}
+		t1.mqe.Encode(signBit, int(entry.ctx))
+	}
+	markStripeSignificant(flags, t1.width+2, fi, row, mask)
+}
 // ComputeDistortion computes the distortion for rate-distortion optimization
 // This is a simplified version - full implementation would use MSE reduction tables
 func (t1 *Encoder) ComputeDistortion() float64 {

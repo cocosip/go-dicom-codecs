@@ -401,14 +401,14 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 	flagStride := width + 2
 	flags := t1.flags
 	mqc := t1.mqc
-	zeroTable := &decZeroContexts[t1.orientation]
+	zeroTable := &stripeZeroContexts[t1.orientation]
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
 		if rows > 4 {
 			rows = 4
 		}
-		valid := decStripeSig & (uint32(1)<<uint(rows*3+2) - 1)
+		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		for x := 0; x < width; x++ {
 			fi := fbase + x
@@ -461,7 +461,7 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 		if rows > 4 {
 			rows = 4
 		}
-		valid := decStripeSig & (uint32(1)<<uint(rows*3+2) - 1)
+		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		dbase := decColumnBase(width, s, 0)
 		for x := 0; x < width; x++ {
@@ -469,7 +469,7 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 			f := uint32(flags[fi])
 			// A sample is refined when it is significant and no pass has handled
 			// it in this bit-plane yet.
-			candidates := valid & f & decStripeSig &^ (f >> 14)
+			candidates := valid & f & colSig &^ (f >> 14)
 			if candidates == 0 {
 				continue
 			}
@@ -479,11 +479,11 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 				shift := uint(bits.TrailingZeros32(center)) - 4
 				candidates ^= center
 				row := int(shift / 3)
-				ctx := decMagBase
+				ctx := ctxMagBase
 				if f&(uint32(center)<<15) != 0 {
-					ctx = decMagBase + 2
-				} else if f>>shift&decAnyNeighbor != 0 {
-					ctx = decMagBase + 1
+					ctx = ctxMagBase + 2
+				} else if f>>shift&colNeighborMask != 0 {
+					ctx = ctxMagBase + 1
 				}
 				var bit int
 				if raw {
@@ -505,7 +505,7 @@ func (t1 *Decoder) decodeCleanupPass() {
 	flagStride := width + 2
 	flags := t1.flags
 	mqc := t1.mqc
-	zeroTable := &decZeroContexts[t1.orientation]
+	zeroTable := &stripeZeroContexts[t1.orientation]
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -513,7 +513,7 @@ func (t1 *Decoder) decodeCleanupPass() {
 			rows = 4
 		}
 		full := rows == 4
-		valid := decStripeSig & (uint32(1)<<uint(rows*3+2) - 1)
+		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		for x := 0; x < width; x++ {
 			fi := fbase + x
@@ -537,7 +537,7 @@ func (t1 *Decoder) decodeCleanupPass() {
 					t1.setSignificant(fi, x, s, int(shift/3), false)
 				}
 			}
-			flags[fi] &^= uint64(decStripeVis)
+			flags[fi] &^= uint64(colVis)
 		}
 	}
 }

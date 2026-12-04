@@ -13,21 +13,21 @@ import "math/bits"
 // the cardinal signs of a neighbourhood come from the same shift.
 
 const (
-	// decStripeSig selects the sample bit of each of the four rows.
-	decStripeSig = uint32(0b10010010010000)
-	// decStripeVis selects the visited bit of each row, 14 bits higher.
-	decStripeVis = decStripeSig << 14
-	// decStripeRef selects the refined bit of each row, 15 bits higher.
-	decStripeRef = decStripeSig << 15
-	// decAnyNeighbor selects the eight neighbours inside a nine-bit window that
+	// colSig selects the sample bit of each of the four rows.
+	colSig = uint32(0b10010010010000)
+	// colVis selects the visited bit of each row, 14 bits higher.
+	colVis = colSig << 14
+	// colRef selects the refined bit of each row, 15 bits higher.
+	colRef = colSig << 15
+	// colNeighborMask selects the eight neighbours inside a nine-bit window that
 	// starts four bits below the sample.
-	decAnyNeighbor = uint32(0x1EF)
+	colNeighborMask = uint32(0x1EF)
 
-	// decZeroBase, decSignBase and decMagBase are the first MQ context of each
+	// ctxZeroBase, ctxSignBase and ctxMagBase are the first MQ context of each
 	// context group, matching ISO/IEC 15444-1 Table D.1.
-	decZeroBase = 0
-	decSignBase = 9
-	decMagBase  = 14
+	ctxZeroBase = 0
+	ctxSignBase = 9
+	ctxMagBase  = 14
 )
 
 // decDataStrideOf is the coefficient count of one padded stripe, with the guard
@@ -87,24 +87,24 @@ type signContextEntry struct {
 }
 
 var (
-	// decZeroContexts maps a nine-bit neighbourhood to its zero-coding context.
-	decZeroContexts [4][512]uint8
-	// decSignContexts maps a neighbourhood's significant cardinal directions and
+	// stripeZeroContexts maps a nine-bit neighbourhood to its zero-coding context.
+	stripeZeroContexts [4][512]uint8
+	// stripeSignContexts maps a neighbourhood's significant cardinal directions and
 	// their signs to a sign context and prediction.
-	decSignContexts [256]signContextEntry
+	stripeSignContexts [256]signContextEntry
 )
 
 func init() {
 	for orientation := 0; orientation < 4; orientation++ {
 		for pattern := 0; pattern < 512; pattern++ {
-			decZeroContexts[orientation][pattern] = zeroCodingContextOf(uint32(pattern), orientation)
+			stripeZeroContexts[orientation][pattern] = zeroCodingContextOf(uint32(pattern), orientation)
 		}
 	}
 	for index := 0; index < 256; index++ {
 		significance := uint32(index) & 0xF
 		signs := uint32(index) >> 4
 		ctx, pred := signCodingContextOf(significance, signs&significance)
-		decSignContexts[index] = signContextEntry{ctx: uint8(decSignBase) + ctx, pred: pred}
+		stripeSignContexts[index] = signContextEntry{ctx: uint8(ctxSignBase) + ctx, pred: pred}
 	}
 }
 
@@ -220,7 +220,7 @@ func (t1 *Decoder) setSignificant(fi, column, stripe, row int, raw bool) {
 		shift := uint(3 * row)
 		significance := stripeCardinal(uint32(word) >> shift)
 		signs := stripeCardinal(uint32(word >> (32 + shift)))
-		entry := decSignContexts[significance|signs<<4]
+		entry := stripeSignContexts[significance|signs<<4]
 		sign = mqc.Decode(int(entry.ctx))
 		if entry.pred {
 			sign ^= 1

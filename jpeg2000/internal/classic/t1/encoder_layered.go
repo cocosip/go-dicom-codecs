@@ -73,9 +73,6 @@ func (t1 *Encoder) EncodeLayered(data []int32, numPasses int, roishift int, _ []
 	for t1.bitplane = maxBitplane; t1.bitplane >= t1.nmseDecFracBits && passIdx < numPasses; {
 		startBitplane := passType == 0 || (passType == 2 && passIdx == 0)
 		if startBitplane {
-			// Clear VISIT flags at start of each bitplane
-			clearVisitField(t1.flags)
-
 			// Check if this bit-plane needs encoding
 			if t1.roishift > 0 && t1.bitplane >= t1.roishift {
 				passType = 0

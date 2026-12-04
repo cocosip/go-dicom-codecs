@@ -191,81 +191,64 @@ func TestGetData(t *testing.T) {
 	}
 }
 
-// TestUpdateNeighborFlags tests neighbor flag updates
-// testFlagField reads one row's flag bits out of the packed column word.
-func testFlagField(t1 *Decoder, x, y int) uint32 {
-	idx := ((y>>2)+1)*(t1.width+2) + x + 1
-	return uint32(t1.flags[idx]>>uint(flagFieldBits*(y&3))) & flagFieldMask32
-}
+// TestMarkStripeSignificant checks where a newly significant sample lands in the
+// column words of its neighbours: its own row takes the east and west bits, and
+// the rows outside the stripe take the virtual bits of the adjacent stripe.
+func TestMarkStripeSignificant(t *testing.T) {
+	const width, height = 8, 8
+	flagStride := width + 2
+	ownBit := func(row int) uint64 { return 1 << uint(4+3*row) }
+	westBit := func(row int) uint64 { return 1 << uint(5+3*row) }
+	eastBit := func(row int) uint64 { return 1 << uint(3+3*row) }
 
-// testSetFlagField writes one row's flag bits into the packed column word.
-func testSetFlagField(t1 *Decoder, x, y int, f uint32) {
-	idx := ((y>>2)+1)*(t1.width+2) + x + 1
-	shift := uint(flagFieldBits * (y & 3))
-	t1.flags[idx] = (t1.flags[idx] &^ (flagFieldMask64 << shift)) | uint64(f)<<shift
-}
-
-// TestUpdateNeighborFlags checks the eight neighbour updates of a coefficient
-// that just became significant, including the stripe boundary rows.
-func TestUpdateNeighborFlags(t *testing.T) {
-	t.Run("Center position", func(t *testing.T) {
-		decoder := NewT1Decoder(8, 8, 0)
-		x, y := 4, 4
-		testSetFlagField(decoder, x, y, T1Sig|T1Sign)
-		decoder.updateNeighborFlags(x, y)
-
-		if f := testFlagField(decoder, x, y-1); f&T1SigS == 0 || f&T1SignS == 0 {
-			t.Errorf("north neighbour = 0x%X, want T1SigS|T1SignS", f)
+	t.Run("interior row", func(t *testing.T) {
+		flags := make([]uint64, flagSizeOf(width, height))
+		fi := 2*flagStride + 4 // stripe 1, column 3
+		const row = 1
+		markStripeSignificant(flags, flagStride, fi, row, 1)
+		if flags[fi]&ownBit(row) == 0 {
+			t.Fatalf("own bit missing: 0x%X", flags[fi])
 		}
-		if f := testFlagField(decoder, x, y+1); f&T1SigN == 0 || f&T1SignN == 0 {
-			t.Errorf("south neighbour = 0x%X, want T1SigN|T1SignN", f)
+		if flags[fi-1]&westBit(row) == 0 {
+			t.Fatalf("west neighbour missing: 0x%X", flags[fi-1])
 		}
-		if f := testFlagField(decoder, x+1, y); f&T1SigW == 0 || f&T1SignW == 0 {
-			t.Errorf("east neighbour = 0x%X, want T1SigW|T1SignW", f)
+		if flags[fi+1]&eastBit(row) == 0 {
+			t.Fatalf("east neighbour missing: 0x%X", flags[fi+1])
 		}
-		if f := testFlagField(decoder, x-1, y); f&T1SigE == 0 || f&T1SignE == 0 {
-			t.Errorf("west neighbour = 0x%X, want T1SigE|T1SignE", f)
-		}
-		if f := testFlagField(decoder, x+1, y-1); f&T1SigSW == 0 {
-			t.Errorf("northeast neighbour = 0x%X, want T1SigSW", f)
-		}
-		if f := testFlagField(decoder, x-1, y-1); f&T1SigSE == 0 {
-			t.Errorf("northwest neighbour = 0x%X, want T1SigSE", f)
-		}
-		if f := testFlagField(decoder, x-1, y+1); f&T1SigNE == 0 {
-			t.Errorf("southwest neighbour = 0x%X, want T1SigNE", f)
-		}
-		if f := testFlagField(decoder, x+1, y+1); f&T1SigNW == 0 {
-			t.Errorf("southeast neighbour = 0x%X, want T1SigNW", f)
+		if flags[fi-flagStride] != 0 || flags[fi+flagStride] != 0 {
+			t.Fatalf("interior row touched a neighbouring stripe")
 		}
 	})
 
-	t.Run("Stripe boundary rows", func(t *testing.T) {
-		decoder := NewT1Decoder(8, 8, 0)
-		for _, tc := range []struct{ x, y int }{{3, 3}, {3, 4}, {3, 0}, {3, 7}} {
-			decoder.Reset(8, 8)
-			testSetFlagField(decoder, tc.x, tc.y, T1Sig)
-			decoder.updateNeighborFlags(tc.x, tc.y)
-			if f := testFlagField(decoder, tc.x, tc.y-1); f&T1SigS == 0 {
-				t.Errorf("(%d,%d): north neighbour = 0x%X, want T1SigS", tc.x, tc.y, f)
-			}
-			if f := testFlagField(decoder, tc.x, tc.y+1); f&T1SigN == 0 {
-				t.Errorf("(%d,%d): south neighbour = 0x%X, want T1SigN", tc.x, tc.y, f)
-			}
+	t.Run("top row links the stripe above", func(t *testing.T) {
+		flags := make([]uint64, flagSizeOf(width, height))
+		fi := 2*flagStride + 4
+		markStripeSignificant(flags, flagStride, fi, 0, 1|1<<32)
+		north := fi - flagStride
+		if flags[north]&(1<<16) == 0 || flags[north]&(1<<48) == 0 {
+			t.Fatalf("south neighbour of the stripe above missing: 0x%X", flags[north])
+		}
+		if flags[north-1]&(1<<17) == 0 {
+			t.Fatalf("south-east neighbour missing: 0x%X", flags[north-1])
+		}
+		if flags[north+1]&(1<<15) == 0 {
+			t.Fatalf("south-west neighbour missing: 0x%X", flags[north+1])
 		}
 	})
 
-	t.Run("Corner position", func(t *testing.T) {
-		decoder := NewT1Decoder(8, 8, 0)
-		x, y := 0, 0
-		testSetFlagField(decoder, x, y, T1Sig)
-		decoder.updateNeighborFlags(x, y)
-
-		if f := testFlagField(decoder, x, y+1); f&T1SigN == 0 {
-			t.Error("South neighbor should be updated at corner")
+	t.Run("bottom row links the stripe below", func(t *testing.T) {
+		flags := make([]uint64, flagSizeOf(width, height))
+		fi := 2*flagStride + 4
+		markStripeSignificant(flags, flagStride, fi, 3, 1|1<<32)
+		south := fi + flagStride
+		if flags[south]&(1<<1) == 0 || flags[south]&(1<<33) == 0 {
+			t.Fatalf("north neighbour of the stripe below missing: 0x%X", flags[south])
 		}
-		if f := testFlagField(decoder, x+1, y); f&T1SigW == 0 {
-			t.Error("East neighbor should be updated at corner")
+		if flags[south-1]&(1<<2) == 0 {
+			t.Fatalf("north-east neighbour missing: 0x%X", flags[south-1])
+		}
+		if flags[south+1]&1 == 0 {
+			t.Fatalf("north-west neighbour missing: 0x%X", flags[south+1])
 		}
 	})
 }

@@ -22,7 +22,7 @@ func TestDecodeZeroContextsMatchEncoder(t *testing.T) {
 		}
 		for orient := 0; orient < 4; orient++ {
 			want := getZeroCodingContext(encoderFlags, orient)
-			if got := decZeroContexts[orient][pattern]; got != want {
+			if got := stripeZeroContexts[orient][pattern]; got != want {
 				t.Fatalf("neighbors=%08b orient=%d: decoder=%d encoder=%d", neighbors, orient, got, want)
 			}
 		}
@@ -46,7 +46,7 @@ func TestDecodeSignContextsMatchEncoder(t *testing.T) {
 			}
 		}
 		wantCtx, wantPred := getSignContexts(encoderFlags)
-		entry := decSignContexts[significance|signs<<4]
+		entry := stripeSignContexts[significance|signs<<4]
 		if entry.ctx != wantCtx || entry.pred != (wantPred != 0) {
 			t.Fatalf("mask=%08b: decoder=(%d,%v) encoder=(%d,%d)", mask, entry.ctx, entry.pred, wantCtx, wantPred)
 		}
