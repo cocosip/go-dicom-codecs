@@ -27,6 +27,26 @@ func releasePixelInts(pixels []int) {
 	}
 }
 
+// scanBytePool reuses the unstuffed scan copy across decodes. It is as large as
+// the compressed frame, so a fresh allocation is a large-object allocation that
+// the runtime has to zero before handing out.
+var scanBytePool sync.Pool // stores *[]byte
+
+func acquireScanBytes(n int) []byte {
+	if pooled, ok := scanBytePool.Get().(*[]byte); ok && cap(*pooled) >= n {
+		return (*pooled)[:0]
+	}
+	return make([]byte, 0, n)
+}
+
+func releaseScanBytes(data []byte) {
+	if data == nil || cap(data) > 32<<20 {
+		return
+	}
+	full := data[:0]
+	scanBytePool.Put(&full)
+}
+
 // Encoder represents a JPEG-LS encoder. Near=0 is lossless; Near>0 is
 // near-lossless, with Near as the maximum permitted per-sample error.
 type Encoder struct {

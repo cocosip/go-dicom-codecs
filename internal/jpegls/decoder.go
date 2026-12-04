@@ -266,7 +266,8 @@ func (dec *Decoder) decodeScan(reader *jpegseg.Reader) ([]byte, error) {
 	// pairs, dropping markers. The decoder consumes everything that remains, so
 	// the whole tail can be scanned at once.
 	rest := reader.Remaining()
-	scanData := make([]byte, 0, len(rest))
+	scanData := acquireScanBytes(len(rest))
+	defer releaseScanBytes(scanData)
 	for i := 0; i < len(rest); {
 		j := bytes.IndexByte(rest[i:], 0xFF)
 		if j < 0 {
