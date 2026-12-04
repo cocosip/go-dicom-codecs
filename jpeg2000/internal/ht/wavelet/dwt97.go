@@ -182,21 +182,6 @@ func min32(a, b int32) int32 {
 	return b
 }
 
-// These helpers make each float32 operation observable before the next one.
-// Without the explicit bit round-trip, ARM64 compilers may fuse the lifting
-// multiply/add sequence into FMA and produce different OpenJPH code-blocks.
-func float32Add(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a + b))
-}
-
-func float32Sub(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a - b))
-}
-
-func float32Mul(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a * b))
-}
-
 // Inverse97_1D performs the inverse 9/7 wavelet transform on a 1D signal
 // Reconstructs the original signal from L and H subbands
 // Input: data with first half = L, second half = H (will be modified in-place)
