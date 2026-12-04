@@ -102,7 +102,7 @@ func TestQuantizationTablesMatchFoDicomQuality90(t *testing.T) {
 	}
 }
 
-func TestGrayscaleComponentIdentifierMatchesFoDicom(t *testing.T) {
+func TestGrayscaleComponentIdentifierMatchesLibjpeg(t *testing.T) {
 	jpegData, err := Encode(make([]byte, 8*8), 8, 8, 1, 90)
 	if err != nil {
 		t.Fatalf("Encode() error = %v", err)
@@ -112,16 +112,16 @@ func TestGrayscaleComponentIdentifierMatchesFoDicom(t *testing.T) {
 	if sofOffset < 0 || len(jpegData) <= sofOffset+10 {
 		t.Fatal("encoded JPEG is missing a complete SOF0 segment")
 	}
-	if got := jpegData[sofOffset+10]; got != 0 {
-		t.Errorf("SOF0 grayscale component identifier = %d, want 0", got)
+	if got := jpegData[sofOffset+10]; got != 1 {
+		t.Errorf("SOF0 grayscale component identifier = %d, want 1", got)
 	}
 
 	sosOffset := bytes.Index(jpegData, []byte{0xff, 0xda})
 	if sosOffset < 0 || len(jpegData) <= sosOffset+5 {
 		t.Fatal("encoded JPEG is missing a complete SOS segment")
 	}
-	if got := jpegData[sosOffset+5]; got != 0 {
-		t.Errorf("SOS grayscale component identifier = %d, want 0", got)
+	if got := jpegData[sosOffset+5]; got != 1 {
+		t.Errorf("SOS grayscale component identifier = %d, want 1", got)
 	}
 }
 

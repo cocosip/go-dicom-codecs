@@ -47,13 +47,14 @@ func TestEncodeWritesNativeJFIFAPP0(t *testing.T) {
 	}
 }
 
-func TestRGBEncodeStartsWithSOF3WithoutJFIF(t *testing.T) {
+func TestRGBEncodeCarriesAdobeAPP14(t *testing.T) {
 	encoded, err := Encode([]byte{250, 6, 19}, 1, 1, 3, 8, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(encoded, []byte{0xff, 0xd8, 0xff, 0xc3}) {
-		t.Fatalf("RGB header starts with %x, want SOI and SOF3", encoded[:4])
+	want := []byte{0xff, 0xd8, 0xff, 0xee, 0x00, 0x0e, 'A', 'd', 'o', 'b', 'e'}
+	if !bytes.HasPrefix(encoded, want) {
+		t.Fatalf("RGB header starts with %x, want SOI and Adobe APP14", encoded[:len(want)])
 	}
 }
 

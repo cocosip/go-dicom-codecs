@@ -140,6 +140,10 @@ func EncodeWithOptions(pixelData []byte, width, height, components, quality int,
 		return nil, err
 	}
 
+	if err := writer.WriteJFIFAPP0(); err != nil {
+		return nil, err
+	}
+
 	// Write DQT
 	if err := enc.writeDQT(writer); err != nil {
 		return nil, err
@@ -205,7 +209,7 @@ func (enc *Encoder) writeSOF0(writer *jpegseg.Writer) error {
 
 	if enc.components == 1 {
 		// Grayscale
-		data[6] = 0    // Component ID used by fo-dicom Native for grayscale
+		data[6] = 1    // Component ID, as jpeg_set_colorspace assigns it
 		data[7] = 0x11 // Sampling factors: 1x1
 		data[8] = 0    // Quantization table 0
 	} else {
@@ -286,7 +290,7 @@ func (enc *Encoder) writeSOS(writer *jpegseg.Writer, pixelData []byte) error {
 	data[0] = byte(enc.components)
 
 	if enc.components == 1 {
-		data[1] = 0    // Component ID used by fo-dicom Native for grayscale
+		data[1] = 1    // Component ID, as jpeg_set_colorspace assigns it
 		data[2] = 0x00 // DC table 0, AC table 0
 	} else {
 		data[1] = 1    // Y component ID
@@ -480,19 +484,22 @@ func (enc *Encoder) rgbToYCbCr(rgb []byte) *YCbCrData {
 			r1, g1, b1 := int(src[col*3+3]), int(src[col*3+4]), int(src[col*3+5])
 			yRow[col] = byte((19595*r0 + 38470*g0 + 7471*b0 + 32768) >> 16)
 			yRow[col+1] = byte((19595*r1 + 38470*g1 + 7471*b1 + 32768) >> 16)
-			cb0 := clampSample((-11056*r0 - 21712*g0 + 32768*b0 + 8421376) >> 16)
-			cr0 := clampSample((32768*r0 - 27440*g0 - 5328*b0 + 8421376) >> 16)
-			cb1 := clampSample((-11056*r1 - 21712*g1 + 32768*b1 + 8421376) >> 16)
-			cr1 := clampSample((32768*r1 - 27440*g1 - 5328*b1 + 8421376) >> 16)
+			cb0 := clampSample((-11059*r0 - 21709*g0 + 32768*b0 + 8421375) >> 16)
+			cr0 := clampSample((32768*r0 - 27439*g0 - 5329*b0 + 8421375) >> 16)
+			cb1 := clampSample((-11059*r1 - 21709*g1 + 32768*b1 + 8421375) >> 16)
+			cr1 := clampSample((32768*r1 - 27439*g1 - 5329*b1 + 8421375) >> 16)
 			half := col >> 1
-			cbRow[half] = byte((int(cb0) + int(cb1) + 1) >> 1)
-			crRow[half] = byte((int(cr0) + int(cr1) + 1) >> 1)
+			// jcsample.c rounds the 2:1 average with an alternating 0,1 bias so
+			// that a fractional half does not always round up.
+			bias := half & 1
+			cbRow[half] = byte((int(cb0) + int(cb1) + bias) >> 1)
+			crRow[half] = byte((int(cr0) + int(cr1) + bias) >> 1)
 		}
 		if col < enc.width {
 			r, g, b := int(src[col*3]), int(src[col*3+1]), int(src[col*3+2])
 			yRow[col] = byte((19595*r + 38470*g + 7471*b + 32768) >> 16)
-			cbRow[chromaWidth-1] = clampSample((-11056*r - 21712*g + 32768*b + 8421376) >> 16)
-			crRow[chromaWidth-1] = clampSample((32768*r - 27440*g - 5328*b + 8421376) >> 16)
+			cbRow[chromaWidth-1] = clampSample((-11059*r - 21709*g + 32768*b + 8421375) >> 16)
+			crRow[chromaWidth-1] = clampSample((32768*r - 27439*g - 5329*b + 8421375) >> 16)
 		}
 		// Replicate the right edge so the padded block has no stripes.
 		lastY := yRow[enc.width-1]

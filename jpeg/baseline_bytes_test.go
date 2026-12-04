@@ -33,7 +33,7 @@ func TestJPEGEncodedBytesFrozen(t *testing.T) {
 		{
 			name:       "baseline_rgb_u8",
 			fixture:    "baseline-rgb-u8.jpg",
-			wantSHA256: "12ad394bf6e80731bfd6bd9cc81de8f42cd0edf928310c9889ce3bfd12cc5329",
+			wantSHA256: "ca85083ca238a220b93e2b28dd610e81c7b75b8ceb4da70109f6abafa6b277c1",
 			encode:     encodeBaselineRGBU8,
 		},
 		{
@@ -45,7 +45,7 @@ func TestJPEGEncodedBytesFrozen(t *testing.T) {
 		{
 			name:       "lossless_rgb_u8",
 			fixture:    "lossless-rgb-u8.jpg",
-			wantSHA256: "10cb8a643421aef0edc2c70a8f1ac8b185aa86dfc2ad629c5c01abd9c0457315",
+			wantSHA256: "b5af1cd5e02e5bbca8c3300d51aa2270342fc754790c04e94f3b759ad2496086",
 			encode:     encodeLosslessRGBU8,
 		},
 		{

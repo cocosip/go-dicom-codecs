@@ -72,11 +72,14 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 	if err := writer.WriteMarker(jpegseg.MarkerSOI); err != nil {
 		return nil, err
 	}
-	// JFIF would identify a three-component lossless frame as YCbCr.
+	// JFIF would identify a three-component lossless frame as YCbCr, so the
+	// three-component case carries the Adobe marker that names the transform.
 	if components == 1 {
 		if err := writer.WriteJFIFAPP0(); err != nil {
 			return nil, err
 		}
+	} else if err := writer.WriteAdobeAPP14(); err != nil {
+		return nil, err
 	}
 
 	// Write SOF3 (Lossless)
@@ -102,6 +105,15 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 	return buf.Bytes(), nil
 }
 
+// componentID returns the component identifier libjpeg writes for the frame:
+// the ASCII colour letter for a three-component frame, otherwise one.
+func (enc *Encoder) componentID(index int) byte {
+	if enc.components == 1 {
+		return 1
+	}
+	return "RGB"[index]
+}
+
 // writeSOF3 writes Start of Frame (Lossless)
 func (enc *Encoder) writeSOF3(writer *jpegseg.Writer) error {
 	data := make([]byte, 6+enc.components*3)
@@ -122,7 +134,7 @@ func (enc *Encoder) writeSOF3(writer *jpegseg.Writer) error {
 		// YCbCr or RGB (no subsampling in lossless)
 		for i := 0; i < enc.components; i++ {
 			offset := 6 + i*3
-			data[offset] = byte(i + 1) // Component ID
+			data[offset] = enc.componentID(i)
 			data[offset+1] = 0x11      // Sampling factors: 1x1
 			data[offset+2] = 0         // Tq (not used)
 		}
@@ -168,7 +180,7 @@ func (enc *Encoder) writeSOS(writer *jpegseg.Writer, diffs []int16, frequencies 
 		data[2] = 0x00 // Table selector 0
 	} else {
 		for i := 0; i < enc.components; i++ {
-			data[1+i*2] = byte(i + 1) // Component ID
+			data[1+i*2] = enc.componentID(i)
 			data[2+i*2] = 0x00        // Native RGB uses the shared DC table 0.
 		}
 	}
