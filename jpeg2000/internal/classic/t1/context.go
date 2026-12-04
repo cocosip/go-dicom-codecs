@@ -234,84 +234,71 @@ var lutSpb = [256]int{
 //   Bit 0: West sign, Bit 1: North sig, Bit 2: East sign, Bit 3: West sig
 //   Bit 4: North sign, Bit 5: East sig, Bit 6: South sign, Bit 7: South sig
 func getSignCodingContext(flags uint32) uint8 {
-	idx := uint8(0)
-
-	// West neighbor: Bit 0 (sign), Bit 3 (significance)
-	if flags&T1SigW != 0 {
-		idx |= (1 << 3) // West is significant
-		if flags&T1SignW != 0 {
-			idx |= (1 << 0) // West sign (negative)
-		}
-	}
-
-	// North neighbor: Bit 4 (sign), Bit 1 (significance)
-	if flags&T1SigN != 0 {
-		idx |= (1 << 1) // North is significant
-		if flags&T1SignN != 0 {
-			idx |= (1 << 4) // North sign (negative)
-		}
-	}
-
-	// East neighbor: Bit 2 (sign), Bit 5 (significance)
-	if flags&T1SigE != 0 {
-		idx |= (1 << 5) // East is significant
-		if flags&T1SignE != 0 {
-			idx |= (1 << 2) // East sign (negative)
-		}
-	}
-
-	// South neighbor: Bit 6 (sign), Bit 7 (significance)
-	if flags&T1SigS != 0 {
-		idx |= (1 << 7) // South is significant
-		if flags&T1SignS != 0 {
-			idx |= (1 << 6) // South sign (negative)
-		}
-	}
-
-	return lutCtxnoSc[idx]
+	return lutCtxnoSc[lutSCIndex[signIndex(flags)]]
 }
 
-// getZeroCodingContext returns the zero coding context for a coefficient
-// based on its neighbor significance and subband orientation.
-// 9-bit neighbor significance index layout:
-//   Bit 0: NW, Bit 1: N, Bit 2: NE
-//   Bit 3: W,  Bit 4: (unused), Bit 5: E
-//   Bit 6: SW, Bit 7: S, Bit 8: SE
+func getSignPrediction(flags uint32) int {
+	return lutSpb[lutSCIndex[signIndex(flags)]]
+}
+
+// getSignContexts returns the sign context and the sign prediction for the same
+// neighbourhood, sharing one table lookup.
+func getSignContexts(flags uint32) (uint8, int) {
+	idx := lutSCIndex[signIndex(flags)]
+	return lutCtxnoSc[idx], lutSpb[idx]
+}
+
+// signIndex packs the four cardinal significance bits (N=1, S=2, W=4, E=8) and
+// their sign bits (N=16, S=32, W=64, E=128) into one table index.
+func signIndex(flags uint32) uint8 {
+	return uint8(flags>>4)&0x0F | uint8(flags>>9)&0xF0
+}
+
+// lutSCIndex maps the cardinal significance and sign bits to the lookup index
+// shared by lutCtxnoSc and lutSpb.
+var lutSCIndex = buildSCIndex()
+
+func buildSCIndex() [256]uint8 {
+	var t [256]uint8
+	for b := 0; b < 256; b++ {
+		var idx uint8
+		if b&0x04 != 0 { // W significant
+			idx |= 1 << 3
+			if b&0x40 != 0 {
+				idx |= 1 << 0
+			}
+		}
+		if b&0x01 != 0 { // N significant
+			idx |= 1 << 1
+			if b&0x10 != 0 {
+				idx |= 1 << 4
+			}
+		}
+		if b&0x08 != 0 { // E significant
+			idx |= 1 << 5
+			if b&0x80 != 0 {
+				idx |= 1 << 2
+			}
+		}
+		if b&0x02 != 0 { // S significant
+			idx |= 1 << 7
+			if b&0x20 != 0 {
+				idx |= 1 << 6
+			}
+		}
+		t[b] = idx
+	}
+	return t
+}
+
+// getZeroCodingContext returns the zero coding context for the neighbourhood
+// and subband orientation, using one table lookup on the packed signification
+// byte instead of eight branches.
 func getZeroCodingContext(flags uint32, orient int) uint8 {
-	// Build 9-bit index according to OpenJPEG layout
-	idx := uint16(0)
-
-	if flags&T1SigNW != 0 {
-		idx |= (1 << 0)
-	}
-	if flags&T1SigN != 0 {
-		idx |= (1 << 1)
-	}
-	if flags&T1SigNE != 0 {
-		idx |= (1 << 2)
-	}
-	if flags&T1SigW != 0 {
-		idx |= (1 << 3)
-	}
-	// Bit 4 is unused (current position)
-	if flags&T1SigE != 0 {
-		idx |= (1 << 5)
-	}
-	if flags&T1SigSW != 0 {
-		idx |= (1 << 6)
-	}
-	if flags&T1SigS != 0 {
-		idx |= (1 << 7)
-	}
-	if flags&T1SigSE != 0 {
-		idx |= (1 << 8)
-	}
-
 	if orient < 0 || orient > 3 {
 		orient = 0
 	}
-	offset := uint16(orient) * 512
-	return lutCtxnoZc[offset+idx]
+	return lutCtxnoZc[uint16(orient)*512+lutZCIndex[(flags>>4)&0xFF]]
 }
 
 // getMagRefinementContext returns the magnitude refinement context.
@@ -327,44 +314,41 @@ func getMagRefinementContext(flags uint32) uint8 {
 	return ctx
 }
 
-// getSignPrediction returns the predicted sign based on neighbor signs
-// Uses same OpenJPEG bit layout as getSignCodingContext
-func getSignPrediction(flags uint32) int {
-	idx := uint8(0)
+// lutZCIndex maps the packed neighbour signification byte (N=1, S=2, W=4, E=8,
+// NW=16, NE=32, SW=64, SE=128) to the lookup index of lutCtxnoZc.
+var lutZCIndex = buildZCIndex()
 
-	// West neighbor: Bit 0 (sign), Bit 3 (significance)
-	if flags&T1SigW != 0 {
-		idx |= (1 << 3) // West is significant
-		if flags&T1SignW != 0 {
-			idx |= (1 << 0) // West sign (negative)
+func buildZCIndex() [256]uint16 {
+	var t [256]uint16
+	for b := 0; b < 256; b++ {
+		var idx uint16
+		if b&0x10 != 0 {
+			idx |= 1 << 0 // NW
 		}
-	}
-
-	// North neighbor: Bit 4 (sign), Bit 1 (significance)
-	if flags&T1SigN != 0 {
-		idx |= (1 << 1) // North is significant
-		if flags&T1SignN != 0 {
-			idx |= (1 << 4) // North sign (negative)
+		if b&0x01 != 0 {
+			idx |= 1 << 1 // N
 		}
-	}
-
-	// East neighbor: Bit 2 (sign), Bit 5 (significance)
-	if flags&T1SigE != 0 {
-		idx |= (1 << 5) // East is significant
-		if flags&T1SignE != 0 {
-			idx |= (1 << 2) // East sign (negative)
+		if b&0x20 != 0 {
+			idx |= 1 << 2 // NE
 		}
-	}
-
-	// South neighbor: Bit 6 (sign), Bit 7 (significance)
-	if flags&T1SigS != 0 {
-		idx |= (1 << 7) // South is significant
-		if flags&T1SignS != 0 {
-			idx |= (1 << 6) // South sign (negative)
+		if b&0x04 != 0 {
+			idx |= 1 << 3 // W
 		}
+		if b&0x08 != 0 {
+			idx |= 1 << 5 // E
+		}
+		if b&0x40 != 0 {
+			idx |= 1 << 6 // SW
+		}
+		if b&0x02 != 0 {
+			idx |= 1 << 7 // S
+		}
+		if b&0x80 != 0 {
+			idx |= 1 << 8 // SE
+		}
+		t[b] = idx
 	}
-
-	return lutSpb[idx]
+	return t
 }
 
 // GetSignContextLUT returns the sign context lookup table for validation

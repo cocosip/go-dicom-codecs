@@ -430,9 +430,8 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 					if raw {
 						sign = t1.mqc.RawDecode()
 					} else {
-						signCtx := getSignCodingContext(flags)
+						signCtx, signPred := getSignContexts(flags)
 						signBit := t1.mqc.Decode(int(signCtx))
-						signPred := getSignPrediction(flags)
 						sign = signBit ^ signPred
 					}
 
@@ -560,9 +559,8 @@ func (t1 *Decoder) decodeCleanupPass() {
 
 						if isSig != 0 {
 							// Decode sign bit with prediction (same as OpenJPEG clnpass)
-							signCtx := getSignCodingContext(flags)
+							signCtx, signPred := getSignContexts(flags)
 							signBit := t1.mqc.Decode(int(signCtx))
-							signPred := getSignPrediction(flags)
 							sign := signBit ^ signPred
 
 							if sign != 0 {
@@ -602,9 +600,8 @@ func (t1 *Decoder) decodeCleanupPass() {
 
 				if bit != 0 {
 					// Decode sign bit with prediction (same as OpenJPEG clnpass)
-					signCtx := getSignCodingContext(flags)
+					signCtx, signPred := getSignContexts(flags)
 					signBit := t1.mqc.Decode(int(signCtx))
-					signPred := getSignPrediction(flags)
 					sign := signBit ^ signPred
 
 					if sign != 0 {

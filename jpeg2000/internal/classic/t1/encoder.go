@@ -367,8 +367,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 					if raw {
 						t1.mqe.BypassEncode(signBit)
 					} else {
-						signCtx := getSignCodingContext(flags)
-						signPred := getSignPrediction(flags)
+						signCtx, signPred := getSignContexts(flags)
 						encodedSign := signBit ^ signPred
 						t1.mqe.Encode(encodedSign, int(signCtx))
 					}
@@ -536,8 +535,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 								signBit = 1
 								t1.flags[idx] |= T1Sign
 							}
-							signCtx := getSignCodingContext(flags)
-							signPred := getSignPrediction(flags)
+							signCtx, signPred := getSignContexts(flags)
 							encodedSign := signBit ^ signPred
 							t1.mqe.Encode(encodedSign, int(signCtx))
 
@@ -587,8 +585,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 						signBit = 1
 						t1.flags[idx] |= T1Sign
 					}
-					signCtx := getSignCodingContext(flags)
-					signPred := getSignPrediction(flags)
+					signCtx, signPred := getSignContexts(flags)
 					encodedSign := signBit ^ signPred
 					t1.mqe.Encode(encodedSign, int(signCtx))
 
