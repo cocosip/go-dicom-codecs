@@ -8,6 +8,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
 // BlockDecoder is an interface for T1 block decoders (EBCOT or HTJ2K)
@@ -821,7 +822,7 @@ func (td *TileDecoder) precinctSizeForResolution(resolution int) (int, int) {
 // assembleSubbands assembles code-block coefficients into subband arrays
 func (td *TileDecoder) assembleSubbands(comp *ComponentDecoder) {
 	// Initialize the full coefficient array
-	comp.coefficients = make([]int32, comp.width*comp.height)
+	comp.coefficients = planepool.Acquire(comp.width * comp.height)
 
 	if len(comp.codeBlocks) == 0 {
 		// No code-blocks decoded - use zeros

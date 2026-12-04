@@ -8,6 +8,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
 // Decoder implements JPEG 2000 decoding
@@ -32,6 +33,9 @@ type Decoder struct {
 
 	// Decoded pixel data per component
 	data [][]int32
+
+	// assembler owns the planes behind data until Release returns them
+	assembler *TileAssembler
 
 	// Custom MCT inverse (experimental, parsed from COM)
 	mctInverse [][]float64
@@ -521,6 +525,7 @@ func (d *Decoder) decodeTiles() error {
 		return fmt.Errorf("no tiles found in codestream")
 	}
 	assembler := NewTileAssembler(d.cs.SIZ)
+	d.assembler = assembler
 	roiInfo := d.buildDecoderROIInfo()
 	if err := d.decodeAllTiles(assembler, roiInfo); err != nil {
 		return err
@@ -581,6 +586,11 @@ func (d *Decoder) decodeAllTiles(assembler *TileAssembler, roiInfo *t2.ROIInfo) 
 		err = assembler.AssembleTile(tileIdx, tileData)
 		if err != nil {
 			return fmt.Errorf("failed to assemble tile %d: %w", tileIdx, err)
+		}
+		// The image now holds everything the tile's sample planes held, so they
+		// go back for the next tile instead of waiting for the collector.
+		for _, plane := range tileData {
+			planepool.Release(plane)
 		}
 	}
 	return nil
@@ -717,6 +727,16 @@ func (d *Decoder) applyDecoderStandardInverseMCT() {
 // GetImageData returns the decoded image data for all components
 func (d *Decoder) GetImageData() [][]int32 {
 	return d.data
+}
+
+// Release returns the image planes to the pool once the caller has copied the
+// pixel data out. The decoder must not be asked for pixels afterwards.
+func (d *Decoder) Release() {
+	if d.assembler != nil {
+		d.assembler.Release()
+		d.assembler = nil
+	}
+	d.data = nil
 }
 
 // GetComponentData returns the decoded data for a specific component

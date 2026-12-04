@@ -347,6 +347,7 @@ func (c *Codec) Decode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		if err := newPixelData.AddFrame(ctx, decoder.GetPixelData()); err != nil {
 			return fmt.Errorf("failed to add decoded frame %d: %w", frameIndex, err)
 		}
+		decoder.Release()
 	}
 
 	return nil
