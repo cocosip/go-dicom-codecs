@@ -15,64 +15,74 @@ const (
 	flagFieldMask64 = uint64(0xFFFF)
 )
 
-// stripeCount is the number of four-row stripes the block covers, with the last
-// stripe padded out to four rows.
-func (t1 *Decoder) stripeCount() int {
-	return (t1.height + 3) >> 2
+// stripeCountOf is the number of four-row stripes a block of this height
+// covers, with the last stripe padded out to four rows.
+func stripeCountOf(height int) int {
+	return (height + 3) >> 2
 }
 
-// dataStride is the number of coefficients in one stripe of the block.
-func (t1 *Decoder) dataStride() int {
-	return t1.width << 2
+// dataStrideOf is the number of coefficients in one stripe of the block.
+func dataStrideOf(width int) int {
+	return width << 2
 }
 
-// dataSize is the coefficient count the padded stripe layout needs.
-func (t1 *Decoder) dataSize() int {
-	return t1.stripeCount() * t1.dataStride()
+// dataSizeOf is the coefficient count the padded stripe layout needs.
+func dataSizeOf(width, height int) int {
+	return stripeCountOf(height) * dataStrideOf(width)
 }
 
-// flagSize is the flag word count, which carries one stripe of padding above
+// flagSizeOf is the flag word count, which carries one stripe of padding above
 // and below the block so neighbour updates need no bounds checks.
-func (t1 *Decoder) flagSize() int {
-	return (t1.width + 2) * (t1.stripeCount() + 2)
+func flagSizeOf(width, height int) int {
+	return (width + 2) * (stripeCountOf(height) + 2)
 }
 
-// clearVisitFlags drops the visit bit of every row of every column word.
-func (t1 *Decoder) clearVisitFlags() {
+// clearVisitField drops the visit bit of every row of every column word.
+func clearVisitField(flags []uint64) {
 	mask := ^(uint64(T1Visit) * 0x0001000100010001)
-	for i := range t1.flags {
-		t1.flags[i] &= mask
+	for i := range flags {
+		flags[i] &= mask
 	}
 }
 
-// updateNeighborFlags marks the eight neighbours of a coefficient that just
-// became significant. The cardinal neighbours also carry the sign, which the
-// sign context of a later coefficient reads.
+// setFlagField writes one row's flag bits into a column word.
+func setFlagField(flags []uint64, index, row int, f uint32) {
+	shift := uint(flagFieldBits * row)
+	flags[index] = (flags[index] &^ (flagFieldMask64 << shift)) | uint64(f)<<shift
+}
+
+// flagFieldOf reads one row's flag bits out of a column word.
+func flagFieldOf(word uint64, row int) uint32 {
+	return uint32(word>>uint(flagFieldBits*row)) & flagFieldMask32
+}
+
+// markSignificantNeighbours marks the eight neighbours of a coefficient that
+// just became significant. The cardinal neighbours also carry the sign, which
+// the sign context of a later coefficient reads.
 //
 // Rows above and below a sample live in the same column word unless the sample
 // sits on a stripe boundary, where they move to the neighbouring stripe word,
 // so the padded stripe above and below the block covers the edge rows.
-func (t1 *Decoder) updateNeighborFlags(x, y int) {
-	flagStride := t1.width + 2
+func markSignificantNeighbours(flags []uint64, width, x, y int) {
+	flagStride := width + 2
 	s := y >> 2
 	r := y & 3
 	base := (s+1)*flagStride + x + 1
 	shift := uint(flagFieldBits * r)
-	sign := uint32(t1.flags[base]>>shift) & flagFieldMask32 & T1Sign
+	sign := flagFieldOf(flags[base], r) & T1Sign
 
 	// Word and field of the row above and below this one.
 	upBase, downBase := base, base
 	upShift, downShift := uint(flagFieldBits*3), uint(0)
 	if r != 0 {
 		upShift = uint(flagFieldBits * (r - 1))
+	} else {
+		upBase = base - flagStride
 	}
 	if r != 3 {
 		downShift = uint(flagFieldBits * (r + 1))
 	} else {
 		downBase = base + flagStride
-	}
-	if r == 0 {
-		upBase = base - flagStride
 	}
 
 	upSign, downSign, westSign, eastSign := uint64(0), uint64(0), uint64(0), uint64(0)
@@ -82,14 +92,30 @@ func (t1 *Decoder) updateNeighborFlags(x, y int) {
 	}
 
 	// Cardinal neighbours carry significance and sign.
-	t1.flags[upBase] |= (uint64(T1SigS) | upSign) << upShift
-	t1.flags[downBase] |= (uint64(T1SigN) | downSign) << downShift
-	t1.flags[base-1] |= (uint64(T1SigE) | westSign) << shift
-	t1.flags[base+1] |= (uint64(T1SigW) | eastSign) << shift
+	flags[upBase] |= (uint64(T1SigS) | upSign) << upShift
+	flags[downBase] |= (uint64(T1SigN) | downSign) << downShift
+	flags[base-1] |= (uint64(T1SigE) | westSign) << shift
+	flags[base+1] |= (uint64(T1SigW) | eastSign) << shift
 
 	// Diagonal neighbours carry significance only.
-	t1.flags[upBase-1] |= uint64(T1SigSE) << upShift
-	t1.flags[upBase+1] |= uint64(T1SigSW) << upShift
-	t1.flags[downBase-1] |= uint64(T1SigNE) << downShift
-	t1.flags[downBase+1] |= uint64(T1SigNW) << downShift
+	flags[upBase-1] |= uint64(T1SigSE) << upShift
+	flags[upBase+1] |= uint64(T1SigSW) << upShift
+	flags[downBase-1] |= uint64(T1SigNE) << downShift
+	flags[downBase+1] |= uint64(T1SigNW) << downShift
 }
+
+// updateNeighborFlags marks the neighbours of a coefficient of the decoder's
+// block that just became significant.
+func (t1 *Decoder) updateNeighborFlags(x, y int) {
+	markSignificantNeighbours(t1.flags, t1.width, x, y)
+}
+
+// clearVisitFlags drops the visit bit of the decoder's block.
+func (t1 *Decoder) clearVisitFlags() {
+	clearVisitField(t1.flags)
+}
+
+func (t1 *Decoder) stripeCount() int { return stripeCountOf(t1.height) }
+func (t1 *Decoder) dataStride() int  { return dataStrideOf(t1.width) }
+func (t1 *Decoder) dataSize() int    { return dataSizeOf(t1.width, t1.height) }
+func (t1 *Decoder) flagSize() int    { return flagSizeOf(t1.width, t1.height) }

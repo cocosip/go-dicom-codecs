@@ -43,15 +43,7 @@ func (t1 *Encoder) EncodeLayered(data []int32, numPasses int, roishift int, _ []
 	t1.cblkstyle = int(cblksty)
 	t1.roishift = roishift
 
-	// Copy data with padding
-	t1.data = make([]int32, (t1.width+2)*(t1.height+2))
-	paddedWidth := t1.width + 2
-	for y := 0; y < t1.height; y++ {
-		for x := 0; x < t1.width; x++ {
-			idx := (y+1)*paddedWidth + (x + 1)
-			t1.data[idx] = data[y*t1.width+x]
-		}
-	}
+	t1.loadCoefficients(data)
 
 	// Determine maximum bit-plane
 	maxBitplane := t1.findMaxBitplane()
@@ -82,11 +74,7 @@ func (t1 *Encoder) EncodeLayered(data []int32, numPasses int, roishift int, _ []
 		startBitplane := passType == 0 || (passType == 2 && passIdx == 0)
 		if startBitplane {
 			// Clear VISIT flags at start of each bitplane
-			paddedWidth := t1.width + 2
-			paddedHeight := t1.height + 2
-			for i := 0; i < paddedWidth*paddedHeight; i++ {
-				t1.flags[i] &^= T1Visit
-			}
+			clearVisitField(t1.flags)
 
 			// Check if this bit-plane needs encoding
 			if t1.roishift > 0 && t1.bitplane >= t1.roishift {
