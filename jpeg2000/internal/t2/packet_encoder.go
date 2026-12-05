@@ -16,8 +16,8 @@ type PacketEncoder struct {
 	progression    ProgressionOrder
 
 	// Precinct information
-	precincts map[int]map[int]map[int][]*Precinct // [component][resolution][precinct]
-	sortedKeys map[[2]int]sortedKeysEntry        // precinct index order per component and resolution
+	precincts  map[int]map[int]map[int][]*Precinct // [component][resolution][precinct]
+	sortedKeys map[[2]int]sortedKeysEntry          // precinct index order per component and resolution
 
 	// Geometry parameters (for position-based progression)
 	tileX0, tileY0  int
@@ -31,10 +31,18 @@ type PacketEncoder struct {
 	// Output buffer
 	packets []Packet
 
+	// header encodes each packet header. The classic tag-tree writer and the
+	// HTJ2K writer use different algorithms and are selected by the caller.
+	header packetHeaderWriter
+
+	// streamBody leaves Packet.Body nil: the code-block contributions stay in
+	// CodeBlockIncls and callers stream them from there.
+	streamBody bool
+
 	// Per-packet scratch, reused across the whole tile: the header bit writer,
 	// the band-ordered precinct list and the pass-length buffer.
-	headerBuf     *bioWriter
-	orderScratch  []*Precinct
+	headerBuf    *bioWriter
+	orderScratch []*Precinct
 }
 
 // NewPacketEncoder creates a new packet encoder
@@ -45,7 +53,20 @@ func NewPacketEncoder(numComponents, numLayers, numResolutions int, progression 
 		numResolutions: numResolutions,
 		progression:    progression,
 		precincts:      make(map[int]map[int]map[int][]*Precinct),
+		header:         classicPacketHeaderWriter{},
 	}
+}
+
+// UseHTJ2KPacketHeaders switches this encoder to the HTJ2K packet header
+// writer. The classic writer stays the default.
+func (pe *PacketEncoder) UseHTJ2KPacketHeaders() {
+	pe.header = htj2kPacketHeaderWriter{}
+}
+
+// SetStreamedPacketBody leaves encoded packets' Body nil, so callers read the
+// code-block contributions from CodeBlockIncls instead of a second copy.
+func (pe *PacketEncoder) SetStreamedPacketBody(stream bool) {
+	pe.streamBody = stream
 }
 
 // ResetState clears per-encode state (included flags, length counters, tag trees).
@@ -400,8 +421,8 @@ func (pe *PacketEncoder) getPrecincts(comp, res, precinctIdx int) []*Precinct {
 	return pe.precincts[comp][res][precinctIdx]
 }
 
-// headerWriter returns the packet header writer, cleared for the next packet.
-func (pe *PacketEncoder) headerWriter() *bioWriter {
+// headerBuffer returns the packet header writer, cleared for the next packet.
+func (pe *PacketEncoder) headerBuffer() *bioWriter {
 	if pe.headerBuf == nil {
 		pe.headerBuf = newBioWriter()
 		return pe.headerBuf
@@ -490,24 +511,26 @@ func (pe *PacketEncoder) encodePacket(layer, resolution, component, precinctIdx 
 	packet.CodeBlockIncls = cbIncls
 	packet.HeaderPresent = len(header) > 0
 
-	// Encode packet body (code-block contributions for this layer). Sizing the
-	// buffer from the contributions keeps it to a single allocation.
-	bodyLen := 0
-	for i := range cbIncls {
-		if cbIncls[i].Included {
-			bodyLen += len(cbIncls[i].Data)
-		}
-	}
-	var body []byte
-	if bodyLen > 0 {
-		body = make([]byte, 0, bodyLen)
+	if !pe.streamBody {
+		// Encode packet body (code-block contributions for this layer). Sizing
+		// the buffer from the contributions keeps it to a single allocation.
+		bodyLen := 0
 		for i := range cbIncls {
 			if cbIncls[i].Included {
-				body = append(body, cbIncls[i].Data...)
+				bodyLen += len(cbIncls[i].Data)
 			}
 		}
+		var body []byte
+		if bodyLen > 0 {
+			body = make([]byte, 0, bodyLen)
+			for i := range cbIncls {
+				if cbIncls[i].Included {
+					body = append(body, cbIncls[i].Data...)
+				}
+			}
+		}
+		packet.Body = body
 	}
-	packet.Body = body
 
 	return packet, nil
 }

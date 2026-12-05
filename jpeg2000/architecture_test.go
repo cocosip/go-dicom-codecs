@@ -42,7 +42,6 @@ func TestClassicConcreteEngineOwnsClassicImplementation(t *testing.T) {
 		"internal/classic/decoder.go",
 		"internal/classic/mqc",
 		"internal/classic/t1",
-		"internal/classic/t2",
 	} {
 		if _, err := os.Stat(filepath.FromSlash(path)); err != nil {
 			t.Errorf("classic engine path %s: %v", path, err)

@@ -12,7 +12,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/t2"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 )
@@ -2326,6 +2326,8 @@ func (e *Encoder) buildTilePacketEncoder(tileData [][]int32, width, height int) 
 		e.params.NumLevels+1,                           // numResolutions = numLevels + 1
 		t2.ProgressionOrder(e.params.ProgressionOrder), // Cast uint8 to ProgressionOrder
 	)
+	packetEnc.UseHTJ2KPacketHeaders()
+	packetEnc.SetStreamedPacketBody(true)
 	packetEnc.SetImageDimensions(width, height)
 	precinctWidths := make([]int, e.params.NumLevels+1)
 	precinctHeights := make([]int, e.params.NumLevels+1)

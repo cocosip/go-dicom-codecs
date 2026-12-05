@@ -7,7 +7,7 @@ import (
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t2"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 

@@ -6,7 +6,7 @@ import (
 	"math"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/t2"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
@@ -581,7 +581,7 @@ func (d *Decoder) buildDecoderROIInfo() *t2.ROIInfo {
 func (d *Decoder) decodeAllTiles(assembler *TileAssembler, roiInfo *t2.ROIInfo) error {
 	for tileIdx, tile := range d.cs.Tiles {
 		cod, qcd := d.resolveTileCODQCD(tile)
-		tileDecoder := t2.NewTileDecoder(tile, d.cs.SIZ, cod, qcd, roiInfo)
+		tileDecoder := t2.NewHTTileDecoder(tile, d.cs.SIZ, cod, qcd, roiInfo)
 		tileData, err := tileDecoder.Decode()
 		if err != nil {
 			return fmt.Errorf("failed to decode tile %d: %w", tileIdx, err)

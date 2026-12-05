@@ -40,7 +40,7 @@ func TestFinalizeIrreversibleSamplesRoundsOnceAfterICT(t *testing.T) {
 	cb := make([]float32, n)
 	cr := make([]float32, n)
 	for i := 0; i < n; i++ {
-		y[i] = float32(i)/4 - 3   // -3 .. -0.25
+		y[i] = float32(i)/4 - 3 // -3 .. -0.25
 		cb[i] = float32((i*5)%11) - 5.5
 		cr[i] = 2.75 - float32(i)/2
 	}
@@ -66,7 +66,7 @@ func TestFinalizeIrreversibleSamplesRoundsOnceAfterICT(t *testing.T) {
 		standardMCT: true,
 	}
 
-	got := td.finalizeIrreversibleSamples()
+	got := td.finalizeIrreversibleSamples(classicFloatSamples(td))
 	if !td.StandardMCTApplied() {
 		t.Fatal("the standard inverse ICT was not reported as applied")
 	}
@@ -106,7 +106,7 @@ func TestFinalizeIrreversibleSamplesLeavesCustomMCTAlone(t *testing.T) {
 		standardMCT: false,
 	}
 
-	got := td.finalizeIrreversibleSamples()
+	got := td.finalizeIrreversibleSamples(classicFloatSamples(td))
 	if td.StandardMCTApplied() {
 		t.Fatal("the standard inverse ICT must not run when a custom MCT is present")
 	}
@@ -118,4 +118,14 @@ func TestFinalizeIrreversibleSamplesLeavesCustomMCTAlone(t *testing.T) {
 				i, got[0][i], got[1][i], got[2][i])
 		}
 	}
+}
+
+// classicFloatSamples gathers the float planes the way Decode does before the
+// irreversible finalisation.
+func classicFloatSamples(td *TileDecoder) [][]float32 {
+	floats := make([][]float32, len(td.components))
+	for i, comp := range td.components {
+		floats[i] = comp.floatSamples
+	}
+	return floats
 }

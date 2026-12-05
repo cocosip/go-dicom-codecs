@@ -1,16 +1,9 @@
 package t2
 
-// PassData records cumulative cleanup-pass rate and distortion metadata.
-type PassData struct {
-	PassIndex   int
-	Bitplane    int
-	PassType    int
-	Rate        int
-	ActualBytes int
-	Len         int
-	Terminated  bool
-	Distortion  float64
-}
+import "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
+
+// PassData is the tier-1 per-pass rate/distortion record shared by both engines.
+type PassData = t1.PassData
 
 // Tier-2 Package Data Structures
 // Reference: ISO/IEC 15444-1:2019 Annex B
@@ -87,8 +80,8 @@ type PrecinctCodeBlock struct {
 	UseTERMALL bool // If true, each pass is terminated (TERMALL mode)
 
 	// Rate-distortion support
-	Passes       []PassData // Detailed per-pass data (rate/distortion)
-	CompleteData []byte     // Full MQ bitstream for all passes
+	Passes       []t1.PassData // Detailed per-pass data (rate/distortion)
+	CompleteData []byte        // Full MQ bitstream for all passes
 
 	// Packet header state (OpenJPEG: numlenbits)
 	NumLenBits int

@@ -10,7 +10,8 @@ import (
 
 func TestIrreversibleDecodeTransferMatchesTxFromCodeblock32(t *testing.T) {
 	decoder := &TileDecoder{
-		cod: &codestream.CODSegment{Transformation: 0},
+		htj2k: true,
+		cod:   &codestream.CODSegment{Transformation: 0},
 		qcd: &codestream.QCDSegment{
 			Sqcd: 1<<5 | 2,
 			SPqcd: []byte{
@@ -22,7 +23,7 @@ func TestIrreversibleDecodeTransferMatchesTxFromCodeblock32(t *testing.T) {
 		},
 	}
 
-	steps := decoder.decodeQuantizationSteps(1)
+	steps := decoder.decodeHTJ2KQuantizationSteps(1)
 	if len(steps) != 4 {
 		t.Fatalf("decoded step count = %d, want 4", len(steps))
 	}
@@ -37,6 +38,7 @@ func TestIrreversibleDecodeTransferMatchesTxFromCodeblock32(t *testing.T) {
 
 func TestIrreversibleICTRunsBeforeIntegerConversion(t *testing.T) {
 	decoder := &TileDecoder{
+		htj2k: true,
 		cod: &codestream.CODSegment{
 			Transformation:             0,
 			MultipleComponentTransform: 1,
@@ -60,7 +62,8 @@ func TestIrreversibleICTRunsBeforeIntegerConversion(t *testing.T) {
 
 func TestIrreversibleNoDecompositionRetainsFloatSamples(t *testing.T) {
 	decoder := &TileDecoder{
-		cod: &codestream.CODSegment{Transformation: 0},
+		htj2k: true,
+		cod:   &codestream.CODSegment{Transformation: 0},
 		siz: &codestream.SIZSegment{
 			Csiz:       1,
 			Components: []codestream.ComponentSize{{Ssiz: 7, XRsiz: 1, YRsiz: 1}},
