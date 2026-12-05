@@ -21,8 +21,8 @@ func TestMQEncoderCreation(t *testing.T) {
 	if mqe.ct != 12 {
 		t.Errorf("Initial ct = %d, want 12", mqe.ct)
 	}
-	if len(mqe.contexts) != 19 {
-		t.Errorf("Contexts length = %d, want 19", len(mqe.contexts))
+	if mqe.numContexts != 19 {
+		t.Errorf("Context count = %d, want 19", mqe.numContexts)
 	}
 }
 
@@ -220,7 +220,7 @@ func TestMQEncoderLargeData(t *testing.T) {
 	// Create pseudo-random pattern
 	for i := range bits {
 		bits[i] = (i * 7919) % 2 // Pseudo-random 0/1
-		contexts[i] = i % 19      // Cycle through contexts
+		contexts[i] = i % 19     // Cycle through contexts
 	}
 
 	// Encode

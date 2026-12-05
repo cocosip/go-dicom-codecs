@@ -27,6 +27,15 @@ func init() {
 // Reference: ISO/IEC 15444-1:2019 Annex C
 // Based on the MQ-coder (multiplication-free, table-driven arithmetic coder)
 
+// numContextSlots is the context storage of the MQ coders. JPEG 2000 uses 19
+// contexts, but the index is masked into this range so the per-decision context
+// access carries no bounds check: a mask gives the compiler a provable bound, a
+// slice length does not. Callers must not ask for more than numContextSlots.
+const (
+	numContextSlots = 256
+	contextSlotMask = numContextSlots - 1
+)
+
 // MQDecoder implements the MQ arithmetic decoder
 type MQDecoder struct {
 	// Input data
@@ -41,7 +50,8 @@ type MQDecoder struct {
 	eos int    // End of byte stream counter (OpenJPEG compatibility)
 
 	// Contexts
-	contexts []uint8 // Context states (one per context)
+	contexts    [numContextSlots]uint8 // Context states (one per context)
+	numContexts int
 }
 
 // NewMQDecoder creates a new MQ decoder
@@ -55,18 +65,13 @@ func NewMQDecoder(data []byte, numContexts int) *MQDecoder {
 	dataWithSentinel[len(data)+1] = 0xFF
 
 	mqc := &MQDecoder{
-		data:     dataWithSentinel,
-		bp:       0,
-		dataLen:  len(data),
-		a:        0x8000,
-		c:        0,
-		ct:       0,
-		contexts: make([]uint8, numContexts),
-	}
-
-	// Initialize all contexts to state 0
-	for i := range mqc.contexts {
-		mqc.contexts[i] = 0
+		data:        dataWithSentinel,
+		bp:          0,
+		dataLen:     len(data),
+		a:           0x8000,
+		c:           0,
+		ct:          0,
+		numContexts: numContexts,
 	}
 
 	// Initialize decoder
@@ -129,17 +134,17 @@ func NewMQDecoderWithContexts(data []byte, prevContexts []uint8) *MQDecoder {
 	dataWithSentinel[len(data)+1] = 0xFF
 
 	mqc := &MQDecoder{
-		data:     dataWithSentinel,
-		bp:       0,
-		dataLen:  len(data),
-		a:        0x8000,
-		c:        0,
-		ct:       0,
-		contexts: make([]uint8, len(prevContexts)),
+		data:        dataWithSentinel,
+		bp:          0,
+		dataLen:     len(data),
+		a:           0x8000,
+		c:           0,
+		ct:          0,
+		numContexts: len(prevContexts),
 	}
 
 	// Copy contexts from previous decoder
-	copy(mqc.contexts, prevContexts)
+	copy(mqc.contexts[:], prevContexts)
 
 	// Initialize decoder
 	mqc.init()
@@ -150,8 +155,8 @@ func NewMQDecoderWithContexts(data []byte, prevContexts []uint8) *MQDecoder {
 // GetContexts returns a copy of the current context states
 // Used to preserve contexts across TERMALL pass boundaries
 func (mqc *MQDecoder) GetContexts() []uint8 {
-	contexts := make([]uint8, len(mqc.contexts))
-	copy(contexts, mqc.contexts)
+	contexts := make([]uint8, mqc.numContexts)
+	copy(contexts, mqc.contexts[:])
 	return contexts
 }
 
@@ -194,7 +199,7 @@ func (mqc *MQDecoder) RawInit(data []byte) {
 // call site the caller can keep this common case in its own frame and only pay
 // a call on the renormalising minority.
 func (mqc *MQDecoder) TryDecode(contextID int) int {
-	s := mqDecoderStates[mqc.contexts[contextID]]
+	s := mqDecoderStates[mqc.contexts[contextID&contextSlotMask]]
 	qe := uint32(uint16(s))
 	c := mqc.c
 	if c < uint64(qe)<<48 {
@@ -225,7 +230,7 @@ const notHandled = -1
 func (mqc *MQDecoder) Decode(contextID int) int {
 	// The packed state answers the four questions a decision needs with one
 	// load: the Qe interval, the MPS, and both next byte-states.
-	context := &mqc.contexts[contextID]
+	context := &mqc.contexts[contextID&contextSlotMask]
 	s := mqDecoderStates[*context]
 	qe := uint32(uint16(s))
 	mps := int(s>>16) & 1
@@ -296,7 +301,12 @@ func (mqc *MQDecoder) refill(shift int) int {
 func (mqc *MQDecoder) bytein() {
 	if mqc.data[mqc.bp] != 0xFF && mqc.bp+4 < len(mqc.data) {
 		word := binary.BigEndian.Uint32(mqc.data[mqc.bp+1 : mqc.bp+5])
-		if (^word)-0x01010101&word&0x80808080 == 0 {
+		// A nonzero result means one of the four bytes is 0xFF, which only the
+		// slow path knows how to stuff. This is the standard SWAR test: the
+		// complement turns it into "some byte is zero", and the subtraction's
+		// borrows stay masked out by the bytes' own high bits. The parentheses
+		// matter, because & binds tighter than -.
+		if (^word-0x01010101)&word&0x80808080 == 0 {
 			mqc.c += uint64(word) << 16
 			mqc.bp += 4
 			mqc.ct = 32
@@ -346,14 +356,12 @@ func (mqc *MQDecoder) RawDecode() int {
 
 // ResetContext resets a context to initial state
 func (mqc *MQDecoder) ResetContext(contextID int) {
-	mqc.contexts[contextID] = 0
+	mqc.contexts[contextID&contextSlotMask] = 0
 }
 
 // ResetContexts resets all contexts to initial state
 func (mqc *MQDecoder) ResetContexts() {
-	for i := range mqc.contexts {
-		mqc.contexts[i] = 0
-	}
+	clear(mqc.contexts[:mqc.numContexts])
 }
 
 // ReinitAfterTermination reinitializes the decoder state after a terminated pass
@@ -371,12 +379,12 @@ func (mqc *MQDecoder) ReinitAfterTermination() {
 
 // GetContextState returns the current state of a context
 func (mqc *MQDecoder) GetContextState(contextID int) uint8 {
-	return mqc.contexts[contextID]
+	return mqc.contexts[contextID&contextSlotMask]
 }
 
 // SetContextState sets the state of a context
 func (mqc *MQDecoder) SetContextState(contextID int, state uint8) {
-	mqc.contexts[contextID] = state
+	mqc.contexts[contextID&contextSlotMask] = state
 }
 
 // MQ-coder state tables

@@ -14,7 +14,8 @@ type MQEncoder struct {
 	ct int    // Bit counter
 
 	// Contexts
-	contexts []uint8 // Context states (one per context)
+	contexts    [numContextSlots]uint8 // Context states (one per context)
+	numContexts int
 }
 
 // bypassCtInit marks the raw (bypass) bit counter as uninitialised. The value
@@ -24,18 +25,13 @@ const bypassCtInit = -0x21524111
 // NewMQEncoder creates a new MQ encoder
 func NewMQEncoder(numContexts int) *MQEncoder {
 	mqe := &MQEncoder{
-		buffer:   make([]byte, 1, 1024),
-		start:    1,
-		bp:       0,
-		a:        0x8000,
-		c:        0,
-		ct:       12,
-		contexts: make([]uint8, numContexts),
-	}
-
-	// Initialize all contexts to state 0
-	for i := range mqe.contexts {
-		mqe.contexts[i] = 0
+		buffer:      make([]byte, 1, 1024),
+		start:       1,
+		bp:          0,
+		a:           0x8000,
+		c:           0,
+		ct:          12,
+		numContexts: numContexts,
 	}
 
 	return mqe
@@ -49,7 +45,7 @@ func NewMQEncoder(numContexts int) *MQEncoder {
 // A false result leaves the encoder untouched, so the caller can hand the same
 // decision to Encode.
 func (mqe *MQEncoder) TryEncode(bit int, contextID int) bool {
-	cx := mqe.contexts[contextID]
+	cx := mqe.contexts[contextID&contextSlotMask]
 	if bit != int(cx>>7) {
 		return false
 	}
@@ -70,7 +66,7 @@ func (mqe *MQEncoder) TryEncode(bit int, contextID int) bool {
 // the hot path stays in registers instead of touching memory seven times.
 func (mqe *MQEncoder) Encode(bit int, contextID int) {
 	// One bounds check covers both the state read and the state write.
-	context := &mqe.contexts[contextID]
+	context := &mqe.contexts[contextID&contextSlotMask]
 	cx := *context
 	// The packed entry answers every question this decision asks: Qe, and the
 	// whole next context byte (state and MPS) for each outcome.
@@ -351,24 +347,22 @@ func (mqe *MQEncoder) SegmarkEnc() {
 
 // ResetContext resets a context to initial state
 func (mqe *MQEncoder) ResetContext(contextID int) {
-	mqe.contexts[contextID] = 0
+	mqe.contexts[contextID&contextSlotMask] = 0
 }
 
 // ResetContexts resets all contexts to initial state
 func (mqe *MQEncoder) ResetContexts() {
-	for i := range mqe.contexts {
-		mqe.contexts[i] = 0
-	}
+	clear(mqe.contexts[:mqe.numContexts])
 }
 
 // GetContextState returns the current state of a context
 func (mqe *MQEncoder) GetContextState(contextID int) uint8 {
-	return mqe.contexts[contextID]
+	return mqe.contexts[contextID&contextSlotMask]
 }
 
 // SetContextState sets the state of a context
 func (mqe *MQEncoder) SetContextState(contextID int, state uint8) {
-	mqe.contexts[contextID] = state
+	mqe.contexts[contextID&contextSlotMask] = state
 }
 
 // RestartInitEnc reinitializes MQC state after a terminated pass.
