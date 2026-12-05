@@ -74,7 +74,7 @@ func (m *melWriter) emitBit(v int) {
 type vlcWriter struct {
 	buf               []byte
 	usedBits          int
-	tmp               int
+	tmp               uint64
 	lastGreaterThan8F bool
 }
 
@@ -93,31 +93,49 @@ func (v *vlcWriter) reset() {
 	v.lastGreaterThan8F = true
 }
 
-func (v *vlcWriter) encode(cwd, cwdLen int) {
-	for cwdLen > 0 {
-		availBits := 8
-		if v.lastGreaterThan8F {
-			availBits--
-		}
-		availBits -= v.usedBits
+func (v *vlcWriter) encode(cwd uint32, cwdLen int) {
+	v.tmp |= uint64(cwd) << uint(v.usedBits)
+	v.usedBits += cwdLen
+	if v.usedBits < 32 {
+		return
+	}
+	// Bit stuffing needs the low seven bits of a byte to be all ones, so a
+	// span without such a byte can be copied out without inspecting the
+	// preceding byte at all.
+	word := uint32(v.tmp)
+	inverted := ^word & 0x7F7F7F7F
+	if (inverted-0x01010101)&^inverted&0x80808080 == 0 {
+		v.buf = append(v.buf, byte(word), byte(word>>8), byte(word>>16), byte(word>>24))
+		v.lastGreaterThan8F = word>>24 > 0x8F
+		v.tmp >>= 32
+		v.usedBits -= 32
+		return
+	}
+	v.flushBytes()
+}
 
-		t := minInt(availBits, cwdLen)
-		v.tmp |= (cwd & ((1 << t) - 1)) << v.usedBits
-		v.usedBits += t
-		availBits -= t
-		cwdLen -= t
-		cwd >>= t
-
-		if availBits == 0 {
-			if v.lastGreaterThan8F && v.tmp != 0x7F {
-				v.lastGreaterThan8F = false
-				continue
-			}
-			v.buf = append(v.buf, byte(v.tmp))
-			v.lastGreaterThan8F = v.tmp > 0x8F
-			v.tmp = 0
-			v.usedBits = 0
+// flushBytes emits every whole byte the accumulator holds, inserting the
+// stuffing bit when the previous byte exceeds 0x8F and the next seven bits are
+// all ones.
+func (v *vlcWriter) flushBytes() {
+	for v.usedBits >= 7 {
+		stuffed := v.lastGreaterThan8F && int(v.tmp&0x7F) == 0x7F
+		width := 8
+		if stuffed {
+			width = 7
 		}
+		if v.usedBits < width {
+			v.lastGreaterThan8F = false
+			break
+		}
+		b := byte(v.tmp)
+		if stuffed {
+			b &= 0x7F
+		}
+		v.buf = append(v.buf, b)
+		v.tmp >>= uint(width)
+		v.usedBits -= width
+		v.lastGreaterThan8F = b > 0x8F
 	}
 }
 
@@ -134,7 +152,7 @@ type msWriter struct {
 	buf      []byte
 	maxBits  int
 	usedBits int
-	tmp      uint32
+	tmp      uint64
 }
 
 func newMSWriter() *msWriter {
@@ -153,30 +171,47 @@ func (m *msWriter) reset() {
 }
 
 func (m *msWriter) encode(cwd uint32, cwdLen int) {
-	for cwdLen > 0 {
-		t := minInt(m.maxBits-m.usedBits, cwdLen)
-		m.tmp |= (cwd & ((1 << t) - 1)) << m.usedBits
-		m.usedBits += t
-		cwd >>= t
-		cwdLen -= t
-		if m.usedBits >= m.maxBits {
-			b := byte(m.tmp)
-			m.buf = append(m.buf, b)
-			if b == 0xFF {
-				m.maxBits = 7
-			} else {
-				m.maxBits = 8
-			}
-			m.tmp = 0
-			m.usedBits = 0
+	m.tmp |= uint64(cwd) << uint(m.usedBits)
+	m.usedBits += cwdLen
+	if m.usedBits < 32 {
+		return
+	}
+	// A 0xFF byte changes the capacity of the byte that follows it, so only a
+	// span without one can be copied out four bytes at a time.
+	word := uint32(m.tmp)
+	if m.maxBits == 8 && (^word-0x01010101)&word&0x80808080 == 0 {
+		m.buf = append(m.buf, byte(word), byte(word>>8), byte(word>>16), byte(word>>24))
+		m.tmp >>= 32
+		m.usedBits -= 32
+		return
+	}
+	m.flushBytes()
+}
+
+// flushBytes emits every whole byte the accumulator holds. A byte that follows
+// a 0xFF value carries seven bits instead of eight.
+func (m *msWriter) flushBytes() {
+	for m.usedBits >= m.maxBits {
+		b := byte(m.tmp)
+		if m.maxBits == 7 {
+			b &= 0x7F
+		}
+		m.buf = append(m.buf, b)
+		m.tmp >>= uint(m.maxBits)
+		m.usedBits -= m.maxBits
+		if b == 0xFF {
+			m.maxBits = 7
+		} else {
+			m.maxBits = 8
 		}
 	}
 }
 
 func (m *msWriter) terminate() {
+	m.flushBytes()
 	if m.usedBits != 0 {
 		t := m.maxBits - m.usedBits
-		m.tmp |= uint32((0xFF & ((1 << t) - 1)) << m.usedBits)
+		m.tmp |= uint64((0xFF & ((1 << t) - 1)) << m.usedBits)
 		m.usedBits += t
 		if byte(m.tmp) != 0xFF {
 			m.buf = append(m.buf, byte(m.tmp))
@@ -327,12 +362,13 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 		cxVal[lcxp] = uint8((rho0 & 8) >> 3)
 
 		tuple0 := encodeTuple(true, cq0, rho0, eps0)
-		vlc.encode(tuple0>>8, (tuple0>>4)&7)
 		if cq0 == 0 {
 			mel.encode(rho0 != 0)
 		}
 		encodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
 
+		codeword := uint32(tuple0 >> 8)
+		codewordLen := (tuple0 >> 4) & 7
 		u1 := 0
 		rho1, eQMax1 := 0, 0
 		if x+2 < h.width {
@@ -349,7 +385,8 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 			cxVal[lcxp] = uint8((rho1 & 8) >> 3)
 
 			tuple1 := encodeTuple(true, cq1, rho1, eps1)
-			vlc.encode(tuple1>>8, (tuple1>>4)&7)
+			codeword |= uint32(tuple1>>8) << uint(codewordLen)
+			codewordLen += (tuple1 >> 4) & 7
 			if cq1 == 0 {
 				mel.encode(rho1 != 0)
 			}
@@ -359,7 +396,8 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 		if u0 > 0 && u1 > 0 {
 			mel.encode(minInt(u0, u1) > 2)
 		}
-		encodeInitialUVLC(vlc, u0, u1)
+		uvlc, uvlcLen := uvlcPair(true, u0, u1)
+		vlc.encode(codeword|uvlc<<uint(codewordLen), codewordLen+uvlcLen)
 		cq0 = (rho1 >> 1) | (rho1 & 1)
 	}
 	eVal[lep+1] = 0
@@ -397,12 +435,13 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 			cxVal[lcxp] = uint8((rho0 & 8) >> 3)
 
 			tuple0 := encodeTuple(false, cq0, rho0, eps0)
-			vlc.encode(tuple0>>8, (tuple0>>4)&7)
 			if cq0 == 0 {
 				mel.encode(rho0 != 0)
 			}
 			encodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
 
+			codeword := uint32(tuple0 >> 8)
+			codewordLen := (tuple0 >> 4) & 7
 			u1 := 0
 			rho1, eQMax1 := 0, 0
 			if x+2 < h.width {
@@ -425,14 +464,16 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 				cxVal[lcxp] = uint8((rho1 & 8) >> 3)
 
 				tuple1 := encodeTuple(false, cq1, rho1, eps1)
-				vlc.encode(tuple1>>8, (tuple1>>4)&7)
+				codeword |= uint32(tuple1>>8) << uint(codewordLen)
+				codewordLen += (tuple1 >> 4) & 7
 				if cq1 == 0 {
 					mel.encode(rho1 != 0)
 				}
 				encodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
 			}
 
-			encodeNonInitialUVLC(vlc, u0, u1)
+			uvlc, uvlcLen := uvlcPair(false, u0, u1)
+			vlc.encode(codeword|uvlc<<uint(codewordLen), codewordLen+uvlcLen)
 			cq0 |= ((rho1 & 4) >> 1) | ((rho1 & 8) >> 2)
 		}
 	}
@@ -518,9 +559,65 @@ func encodeTuple(initial bool, cq, rho, eps int) int {
 var encoderVLCTable0 [2048]uint16
 var encoderVLCTable1 [2048]uint16
 
+// uvlcPairsInitial and uvlcPairsLater hold the UVLC bits of one row pair as
+// word | length<<16, indexed by u0 | u1<<5. Folding the two codes of a pair
+// into one word lets a row pair reach the VLC writer in a single call.
+var uvlcPairsInitial [1024]uint32
+var uvlcPairsLater [1024]uint32
+
 func init() {
 	initEncoderVLCTable(VLCTbl0, &encoderVLCTable0)
 	initEncoderVLCTable(VLCTbl1, &encoderVLCTable1)
+	initUVLCPairTables()
+}
+
+func initUVLCPairTables() {
+	for u0 := 0; u0 < 32; u0++ {
+		for u1 := 0; u1 < 32; u1++ {
+			uvlcPairsInitial[u0|u1<<5] = packUVLCPair(true, u0, u1)
+			uvlcPairsLater[u0|u1<<5] = packUVLCPair(false, u0, u1)
+		}
+	}
+}
+
+// uvlcPair returns the UVLC bits of a row pair and their count. Both offsets
+// stay below 32 for every code block the cleanup pass can produce, so the
+// table covers the paths that occur; the packing routine is the fallback.
+func uvlcPair(initial bool, u0, u1 int) (uint32, int) {
+	if uint(u0) < 32 && uint(u1) < 32 {
+		packed := uvlcPairsLater[u0|u1<<5]
+		if initial {
+			packed = uvlcPairsInitial[u0|u1<<5]
+		}
+		return packed & 0xFFFF, int(packed >> 16)
+	}
+	packed := packUVLCPair(initial, u0, u1)
+	return packed & 0xFFFF, int(packed >> 16)
+}
+
+func packUVLCPair(initial bool, u0, u1 int) uint32 {
+	var c0, c1 uvlcEntry
+	switch {
+	case initial && u0 > 2 && u1 > 2:
+		c0, c1 = uvlcCode(u0-2), uvlcCode(u1-2)
+	case initial && u0 > 2 && u1 > 0:
+		c0 = uvlcCode(u0)
+		l := c0.preLen
+		word := c0.pre | (u1-1)<<uint(l)
+		l++
+		word |= c0.suf << uint(l)
+		l += c0.sufLen
+		return uint32(word) | uint32(l)<<16
+	default:
+		c0, c1 = uvlcCode(u0), uvlcCode(u1)
+	}
+	l := c0.preLen + c1.preLen
+	word := c0.pre | c1.pre<<uint(c0.preLen)
+	word |= c0.suf << uint(l)
+	l += c0.sufLen
+	word |= c1.suf << uint(l)
+	l += c1.sufLen
+	return uint32(word) | uint32(l)<<16
 }
 
 func initEncoderVLCTable(src []VLCEntry, dst *[2048]uint16) {
@@ -574,58 +671,26 @@ func encodeMagSgn(ms *msWriter, rho, uq, tuple int, s []uint32) {
 	}
 }
 
-func encodeInitialUVLC(vlc *vlcWriter, u0, u1 int) {
-	if u0 > 2 && u1 > 2 {
-		c0 := uvlcCode(u0 - 2)
-		c1 := uvlcCode(u1 - 2)
-		vlc.encode(c0.pre, c0.preLen)
-		vlc.encode(c1.pre, c1.preLen)
-		vlc.encode(c0.suf, c0.sufLen)
-		vlc.encode(c1.suf, c1.sufLen)
-		return
-	}
-	if u0 > 2 && u1 > 0 {
-		c0 := uvlcCode(u0)
-		vlc.encode(c0.pre, c0.preLen)
-		vlc.encode(u1-1, 1)
-		vlc.encode(c0.suf, c0.sufLen)
-		return
-	}
-	c0 := uvlcCode(u0)
-	c1 := uvlcCode(u1)
-	vlc.encode(c0.pre, c0.preLen)
-	vlc.encode(c1.pre, c1.preLen)
-	vlc.encode(c0.suf, c0.sufLen)
-	vlc.encode(c1.suf, c1.sufLen)
-}
-
-func encodeNonInitialUVLC(vlc *vlcWriter, u0, u1 int) {
-	c0 := uvlcCode(u0)
-	c1 := uvlcCode(u1)
-	vlc.encode(c0.pre, c0.preLen)
-	vlc.encode(c1.pre, c1.preLen)
-	vlc.encode(c0.suf, c0.sufLen)
-	vlc.encode(c1.suf, c1.sufLen)
-}
-
 func terminateMELVLC(mel *melWriter, vlc *vlcWriter) ([]byte, []byte) {
+	vlc.flushBytes()
 	if mel.run > 0 {
 		mel.emitBit(1)
 	}
 	mel.tmp <<= mel.remainingBits
-	melMask := (0xFF << mel.remainingBits) & 0xFF
-	vlcMask := 0
+	melMask := uint64((0xFF << mel.remainingBits) & 0xFF)
+	vlcMask := uint64(0)
 	if vlc.usedBits > 0 {
-		vlcMask = 0xFF >> (8 - vlc.usedBits)
+		vlcMask = uint64(0xFF >> (8 - vlc.usedBits))
 	}
 	if (melMask | vlcMask) == 0 {
 		return mel.buf, vlc.bytes()
 	}
-	fuse := mel.tmp | vlc.tmp
-	if (((fuse^mel.tmp)&melMask)|((fuse^vlc.tmp)&vlcMask)) == 0 && fuse != 0xFF && len(vlc.buf) > 1 {
+	melTmp := uint64(mel.tmp)
+	fuse := melTmp | vlc.tmp
+	if (((fuse^melTmp)&melMask)|((fuse^vlc.tmp)&vlcMask)) == 0 && fuse != 0xFF && len(vlc.buf) > 1 {
 		mel.buf = append(mel.buf, byte(fuse))
 	} else {
-		mel.buf = append(mel.buf, byte(mel.tmp))
+		mel.buf = append(mel.buf, byte(melTmp))
 		vlc.buf = append(vlc.buf, byte(vlc.tmp))
 	}
 	return mel.buf, vlc.bytes()

@@ -351,6 +351,24 @@ func (e *Encoder) convertSamples(pixelData []byte, dcShift int32) error {
 				e.data[c][i] = normalizeInputSample(raw, p.BitDepth, p.IsSigned) - dcShift
 			}
 		}
+	} else if p.Components == 1 {
+		// A single component keeps the plane's own index, so the sample
+		// arrives as one unaligned 16-bit load and the normalization is a
+		// mask plus, for signed input, a sign-extending shift pair.
+		plane := e.data[0]
+		pix := pixelData[:len(plane)*2]
+		mask := int32(1)<<uint(p.BitDepth) - 1
+		if p.IsSigned {
+			shift := uint(32 - p.BitDepth)
+			for i := range plane {
+				raw := int32(binary.LittleEndian.Uint16(pix[i*2:])) & mask
+				plane[i] = (raw << shift >> shift) - dcShift
+			}
+		} else {
+			for i := range plane {
+				plane[i] = int32(binary.LittleEndian.Uint16(pix[i*2:]))&mask - dcShift
+			}
+		}
 	} else {
 		// Match the fo-dicom OpenJPH wrapper: each component restarts at
 		// the same row offset for greater-than-8-bit input.
