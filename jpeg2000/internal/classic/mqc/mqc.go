@@ -44,10 +44,9 @@ type MQDecoder struct {
 	dataLen int // Original data length (without sentinel)
 
 	// State variables
-	a   uint32 // Probability interval
-	c   uint64 // Code register, with the fractional part at bit 48
-	ct  int    // Bit counter
-	eos int    // End of byte stream counter (OpenJPEG compatibility)
+	a  uint32 // Probability interval
+	c  uint64 // Code register, with the fractional part at bit 48
+	ct int    // Bit counter
 
 	// Contexts
 	contexts    [numContextSlots]uint8 // Context states (one per context)
@@ -112,7 +111,6 @@ func (mqc *MQDecoder) SetData(data []byte) {
 	mqc.data = dataWithSentinel
 	mqc.bp = 0
 	mqc.dataLen = len(data)
-	mqc.eos = 0
 
 	// Reset decoder state registers but keep contexts
 	mqc.a = 0x8000
@@ -184,7 +182,6 @@ func (mqc *MQDecoder) RawInit(data []byte) {
 	mqc.data = dataWithSentinel
 	mqc.bp = 0
 	mqc.dataLen = len(data)
-	mqc.eos = 0
 	mqc.a = 0
 	mqc.c = 0
 	mqc.ct = 0
@@ -318,7 +315,6 @@ func (mqc *MQDecoder) bytein() {
 		if next > 0x8F {
 			mqc.c += 0xFF << 40
 			mqc.ct = 8
-			mqc.eos++
 			return
 		}
 		mqc.bp++

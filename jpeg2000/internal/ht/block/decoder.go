@@ -18,22 +18,13 @@ type Decoder struct {
 	bandNumbps    int
 	zeroBitplanes int
 	irreversible  bool
-
-	// Dimensions in quads
-	qw int
-	qh int
 }
 
 // NewDecoder creates a new HT decoder.
 func NewDecoder(width, height int) *Decoder {
-	qw := (width + 1) / 2
-	qh := (height + 1) / 2
-
 	return &Decoder{
 		width:  width,
 		height: height,
-		qw:     qw,
-		qh:     qh,
 	}
 }
 

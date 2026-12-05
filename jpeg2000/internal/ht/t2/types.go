@@ -32,9 +32,6 @@ type Packet struct {
 	ComponentIndex  int             // Component index
 	PrecinctIndex   int             // Precinct index
 	CodeBlockIncls  []CodeBlockIncl // Code-block inclusion information
-
-	// Error resilience
-	PartialBuffer bool // Insufficient data to complete packet
 }
 
 // CodeBlockIncl represents code-block inclusion and contribution information
@@ -47,9 +44,6 @@ type CodeBlockIncl struct {
 	ZeroBitplanes  int    // Number of missing MSB bit-planes (from tag tree)
 	PassLengths    []int  // Cumulative byte length of each pass (for TERMALL mode)
 	UseTERMALL     bool   // If true, passes are terminated (TERMALL mode)
-
-	// Error resilience
-	Corrupted bool // Codeblock data is corrupted or truncated
 }
 
 // Precinct represents a precinct in the codestream
@@ -103,8 +97,7 @@ type PrecinctCodeBlock struct {
 // Layer represents a quality layer
 // Layers provide progressive quality refinement
 type Layer struct {
-	Index   int      // Layer index (0 = lowest quality)
-	Packets []Packet // Packets in this layer
+	Index int // Layer index (0 = lowest quality)
 }
 
 // ProgressionOrder defines the order in which packets are encoded/decoded

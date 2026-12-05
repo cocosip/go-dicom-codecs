@@ -507,12 +507,8 @@ func decodeScratchMagSgnReader(magsgnData []byte, scratch []uint16, out []uint32
 }
 
 type cleanupTrace struct {
-	VLCVal   uint32
-	T0       VLCLookupEntry
-	T1       VLCLookupEntry
-	UVLCMode int
-	U0       int
-	U1       int
+	U0 int
+	U1 int
 }
 
 func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
@@ -554,12 +550,8 @@ func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
 	}
 	u0, u1 := decodeUVLC(uvlcMode, reverse, &word)
 	return cleanupTrace{
-		VLCVal:   vlcVal,
-		T0:       t0,
-		T1:       t1,
-		UVLCMode: uvlcMode,
-		U0:       u0,
-		U1:       u1,
+		U0: u0,
+		U1: u1,
 	}, nil
 }
 

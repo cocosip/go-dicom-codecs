@@ -24,10 +24,6 @@ type Encoder struct {
 	kmax         int
 	irreversible bool
 
-	// Dimensions in quads
-	qw int // width in quads
-	qh int // height in quads
-
 	// Scratch owned by this encoder and reused by every block it codes.
 	words []uint32
 	mel   *melWriter
@@ -42,8 +38,6 @@ type Encoder struct {
 func (h *Encoder) Reset(width, height int) {
 	h.width = width
 	h.height = height
-	h.qw = (width + 1) / 2
-	h.qh = (height + 1) / 2
 	h.data = nil
 	h.roishift = 0
 	h.kmax = 0
@@ -52,14 +46,9 @@ func (h *Encoder) Reset(width, height int) {
 
 // NewEncoder creates a new HT block encoder
 func NewEncoder(width, height int) *Encoder {
-	qw := (width + 1) / 2
-	qh := (height + 1) / 2
-
 	enc := &Encoder{
 		width:  width,
 		height: height,
-		qw:     qw,
-		qh:     qh,
 	}
 
 	return enc
@@ -92,20 +81,6 @@ func (h *Encoder) Encode(data []int32, _ int, roishift int) ([]byte, error) {
 		return nil, fmt.Errorf("HTJ2K OpenJPH cleanup encoding requires Kmax coding context")
 	}
 	return h.encodeCleanup(data)
-}
-
-// QuadInfo holds encoding information for a single quad
-// Reference: ITU-T T.814 Annex C
-type QuadInfo struct {
-	Qx, Qy      int      // Quad position
-	Samples     [4]int32 // Sample values [TL, BL, TR, BR]
-	Significant [4]bool  // Significance flags
-	Rho         uint8    // Significance pattern (0-15)
-	EQ          [4]int   // Exponent for each sample
-	MaxE        int      // Maximum exponent in quad
-	Eps         uint8    // Exponent mask (4 bits)
-	SigCount    int      // Number of significant samples
-	MelBit      int      // MEL bit (0=all zero, 1=has significant)
 }
 
 func writeScupLocator(block []byte, scup int) {

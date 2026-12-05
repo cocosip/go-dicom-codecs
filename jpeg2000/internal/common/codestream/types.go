@@ -171,7 +171,6 @@ type MCTElementType uint8
 
 // MCTArrayType values define transform array usage.
 const (
-	MCTArrayDependency  MCTArrayType = 0
 	MCTArrayDecorrelate MCTArrayType = 1
 	MCTArrayOffset      MCTArrayType = 2
 )
@@ -374,31 +373,24 @@ type SOTSegment struct {
 
 // TileComponent represents a single component within a tile
 type TileComponent struct {
-	Index       int           // Component index
-	Width       int           // Component width
-	Height      int           // Component height
-	Resolutions []*Resolution // Resolution levels (0 = LL subband, 1+ = HL/LH/HH)
+	Index  int // Component index
+	Width  int // Component width
+	Height int // Component height
 }
 
 // Resolution represents one resolution level
 type Resolution struct {
-	Level    int        // Resolution level (0 = lowest)
-	Width    int        // Width at this resolution
-	Height   int        // Height at this resolution
-	Subbands []*Subband // Subbands (LL, HL, LH, HH)
+	Width  int // Width at this resolution
+	Height int // Height at this resolution
 }
 
 // Subband represents one subband (LL, HL, LH, or HH)
 type Subband struct {
-	Type   SubbandType // LL, HL, LH, or HH
-	Width  int         // Subband width
-	Height int         // Subband height
+	Width  int // Subband width
+	Height int // Subband height
 
 	// Code-blocks within this subband
 	CodeBlocks []*CodeBlock
-
-	// Coefficients (filled during decode)
-	Coefficients []int32
 }
 
 // SubbandType identifies the subband orientation
@@ -434,9 +426,6 @@ type CodeBlock struct {
 	X1, Y1 int    // Bottom-right position in subband
 	Data   []byte // Compressed data
 	Passes int    // Number of coding passes
-
-	// Decoded coefficients (filled during decode)
-	Coefficients []int32
 }
 
 // Width returns the code-block width

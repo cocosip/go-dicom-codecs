@@ -173,3 +173,10 @@ func (r *reverseBitReader) ReadBitsLE(n int) (uint32, error) {
 	}
 	return val, nil
 }
+
+// NewVLCReverseDecoder creates a reverse VLC decoder for standard HTJ2K cleanup suffixes.
+func NewVLCReverseDecoder(data []byte) VLCQuadDecoder {
+	decoder := NewVLCDecoder(data)
+	decoder.reader = &reverseBitReader{data: data}
+	return decoder
+}

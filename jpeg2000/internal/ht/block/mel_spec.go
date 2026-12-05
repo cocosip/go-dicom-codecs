@@ -28,15 +28,7 @@ type MELDecoderSpec struct {
 
 // NewMELDecoderSpec creates a new spec-compliant MEL decoder
 func NewMELDecoderSpec(data []byte) *MELDecoderSpec {
-	mel := &MELDecoderSpec{decoder: NewMELDecoder(data)}
-	mel.initMELDecoder()
-	return mel
-}
-
-// initMELDecoder initializes the MEL decoder state
-// Procedure: initMELDecoder from ISO/IEC 15444-15:2019
-func (m *MELDecoderSpec) initMELDecoder() {
-	// State is initialized by NewMELDecoder.
+	return &MELDecoderSpec{decoder: NewMELDecoder(data)}
 }
 
 // DecodeMELSym decodes the next MEL symbol

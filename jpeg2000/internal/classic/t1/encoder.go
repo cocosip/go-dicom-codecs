@@ -33,14 +33,14 @@ type Encoder struct {
 	orientation int
 
 	// Encoding parameters
-	roishift           int  // ROI shift value
-	cblkstyle          int  // Code-block style flags
-	resetctx           bool // Reset context on each pass
-	termall            bool // Terminate all passes
-	segmentation       bool // Use segmentation symbols
-	nmseDecFracBits    int  // Number of T1_NMSEDEC_FRACBITS already present in data
-	distortionWeight   float64
-	distortionModel struct {
+	roishift         int  // ROI shift value
+	cblkstyle        int  // Code-block style flags
+	resetctx         bool // Reset context on each pass
+	termall          bool // Terminate all passes
+	segmentation     bool // Use segmentation symbols
+	nmseDecFracBits  int  // Number of T1_NMSEDEC_FRACBITS already present in data
+	distortionWeight float64
+	distortionModel  struct {
 		enabled  bool
 		mctNorm  float64
 		dwtNorm  float64
@@ -614,35 +614,6 @@ func (t1 *Encoder) encodeSignificant(fi, row int, shift uint, value int32, raw b
 		}
 	}
 	markStripeSignificant(flags, t1.width+2, fi, row, mask)
-}
-// ComputeDistortion computes the distortion for rate-distortion optimization
-// This is a simplified version - full implementation would use MSE reduction tables
-func (t1 *Encoder) ComputeDistortion() float64 {
-	distortion := 0.0
-
-	paddedWidth := t1.width + 2
-	for y := 0; y < t1.height; y++ {
-		for x := 0; x < t1.width; x++ {
-			idx := (y+1)*paddedWidth + (x + 1)
-
-			// Compute quantization error
-			// For now, use simple MSE calculation
-			// Full implementation would use pre-computed tables
-			val := float64(t1.data[idx])
-			distortion += val * val
-		}
-	}
-
-	return distortion
-}
-
-// GetRate returns the current encoding rate (in bytes)
-func (t1 *Encoder) GetRate() int {
-	if t1.mqe == nil {
-		return 0
-	}
-	// This is an approximation - actual rate would need to flush and measure
-	return 0 // Placeholder
 }
 
 // SetQuantization applies quantization to the coefficients

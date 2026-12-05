@@ -919,27 +919,3 @@ func InitVLCTables() {
 		}
 	}
 }
-
-// LookupVLC0 looks up VLC entry for initial row quad
-// Parameters:
-//
-//	context: 3-bit context (sigma) value (0-7)
-//	cwdPrefix: 7-bit codeword prefix from bitstream LSB (0-127)
-//
-// Returns: Packed VLC lookup entry with rho, u_off, e_1, e_k, and cwd_len
-func LookupVLC0(context uint8, cwdPrefix uint8) VLCLookupEntry {
-	index := (uint16(context) << 7) | uint16(cwdPrefix&0x7F)
-	return VLCLookupTable0[index]
-}
-
-// LookupVLC1 looks up VLC entry for non-initial row quad
-// Parameters:
-//
-//	context: 3-bit context (sigma) value (0-7)
-//	cwdPrefix: 7-bit codeword prefix from bitstream LSB (0-127)
-//
-// Returns: Packed VLC lookup entry with rho, u_off, e_1, e_k, and cwd_len
-func LookupVLC1(context uint8, cwdPrefix uint8) VLCLookupEntry {
-	index := (uint16(context) << 7) | uint16(cwdPrefix&0x7F)
-	return VLCLookupTable1[index]
-}

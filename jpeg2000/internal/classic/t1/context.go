@@ -40,7 +40,6 @@ const (
 	CblkStyleLazy    = 0x01
 	CblkStyleReset   = 0x02
 	CblkStyleTermAll = 0x04
-	CblkStyleVSC     = 0x08
 	CblkStylePterm   = 0x10
 	CblkStyleSegsym  = 0x20
 )

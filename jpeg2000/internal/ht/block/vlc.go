@@ -29,7 +29,6 @@ type VLCEncoder struct {
 type VLCEncodeEntry struct {
 	Codeword uint8 // VLC codeword bits
 	Length   uint8 // Codeword length in bits
-	Valid    bool  // Whether this entry is valid
 }
 
 // encodeKey creates a unique key for encoding table lookup
@@ -82,7 +81,6 @@ func (v *VLCEncoder) buildEncodeTables() {
 		v.encodeMap0[key] = VLCEncodeEntry{
 			Codeword: entry.Cwd,
 			Length:   entry.CwdLen,
-			Valid:    true,
 		}
 	}
 
@@ -98,7 +96,6 @@ func (v *VLCEncoder) buildEncodeTables() {
 		v.encodeMap1[key] = VLCEncodeEntry{
 			Codeword: entry.Cwd,
 			Length:   entry.CwdLen,
-			Valid:    true,
 		}
 	}
 }
@@ -183,7 +180,7 @@ func (v *VLCEncoder) EncodeCxtVLC(context, rho, uOff, ek, e1 uint8, isFirstRow b
 
 					if matchBits > maxBits {
 						maxBits = matchBits
-						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen, Valid: true}
+						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen}
 					}
 				}
 			}
@@ -203,7 +200,7 @@ func (v *VLCEncoder) EncodeCxtVLC(context, rho, uOff, ek, e1 uint8, isFirstRow b
 
 					if matchBits > maxBits {
 						maxBits = matchBits
-						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen, Valid: true}
+						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen}
 					}
 				}
 			}
@@ -247,7 +244,7 @@ func (v *VLCEncoder) EncodeCxtVLCWithLen(context, rho, uOff, ek, e1 uint8, isFir
 
 					if matchBits > maxBits {
 						maxBits = matchBits
-						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen, Valid: true}
+						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen}
 					}
 				}
 			}
@@ -267,7 +264,7 @@ func (v *VLCEncoder) EncodeCxtVLCWithLen(context, rho, uOff, ek, e1 uint8, isFir
 
 					if matchBits > maxBits {
 						maxBits = matchBits
-						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen, Valid: true}
+						best = VLCEncodeEntry{Codeword: tblEntry.Cwd, Length: tblEntry.CwdLen}
 					}
 				}
 			}
@@ -331,52 +328,4 @@ func (v *VLCEncoder) Reset() {
 // countBits counts the number of set bits in a uint8 value
 func countBits(val uint8) int {
 	return bits.OnesCount8(val)
-}
-
-// EncodeQuadVLCByEMB encodes a quad using OpenJPH-compatible EMB lookup
-// emb = eps0 = mask of which samples have exponent == max_exponent
-// Returns: (codeword_length, table_e_k, error)
-// The table_e_k is used by the caller for MagSgn encoding: mn = Uq - ekBit
-func (v *VLCEncoder) EncodeQuadVLCByEMB(context, rho, uOff, emb uint8, isFirstRow bool) (int, uint8, error) {
-	tbl := VLCTbl0
-	if !isFirstRow {
-		tbl = VLCTbl1
-	}
-
-	if uOff == 0 || emb == 0 {
-		// u_off = 0 or emb = 0: no EMB, find entry with u_off=0
-		for _, tblEntry := range tbl {
-			if tblEntry.CQ == context && tblEntry.Rho == rho && tblEntry.UOff == 0 {
-				if err := v.emitVLCBits(uint32(tblEntry.Cwd), int(tblEntry.CwdLen)); err != nil {
-					return 0, 0, err
-				}
-				return int(tblEntry.CwdLen), 0, nil
-			}
-		}
-	} else {
-		// u_off = 1: find best match using OpenJPH condition: (emb & entry.EK) == entry.E1
-		// Pick entry with highest popcount of EK
-		maxEK := -1
-		var bestEntry *VLCEntry
-		for i := range tbl {
-			tblEntry := &tbl[i]
-			if tblEntry.CQ == context && tblEntry.Rho == rho && tblEntry.UOff == 1 {
-				if (emb & tblEntry.EK) == tblEntry.E1 {
-					ekBits := countBits(tblEntry.EK)
-					if ekBits > maxEK {
-						maxEK = ekBits
-						bestEntry = tblEntry
-					}
-				}
-			}
-		}
-		if bestEntry != nil {
-			if err := v.emitVLCBits(uint32(bestEntry.Cwd), int(bestEntry.CwdLen)); err != nil {
-				return 0, 0, err
-			}
-			return int(bestEntry.CwdLen), bestEntry.EK, nil
-		}
-	}
-
-	return 0, 0, fmt.Errorf("no VLC entry for context=%d, rho=0x%X, uOff=%d, emb=0x%X", context, rho, uOff, emb)
 }

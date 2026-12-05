@@ -193,24 +193,6 @@ func validateTable(name string, source []VLCEntry, lookup [1024]VLCDecoderEntry)
 	return nil
 }
 
-// GetVLCTableStats returns statistics about the VLC tables
-func GetVLCTableStats() (tbl0Entries, tbl1Entries, tbl0Valid, tbl1Valid int) {
-	tbl0Entries = len(VLCTbl0)
-	tbl1Entries = len(VLCTbl1)
-
-	// Count valid (non-zero) entries in lookup tables
-	for i := 0; i < 1024; i++ {
-		if VLCDecodeTbl0[i].CwdLen > 0 {
-			tbl0Valid++
-		}
-		if VLCDecodeTbl1[i].CwdLen > 0 {
-			tbl1Valid++
-		}
-	}
-
-	return
-}
-
 // init automatically generates VLC tables when package is imported
 func init() {
 	if err := GenerateVLCTables(); err != nil {

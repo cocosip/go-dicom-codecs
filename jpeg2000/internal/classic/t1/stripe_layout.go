@@ -21,9 +21,8 @@ const (
 	// starts four bits below the sample.
 	colNeighborMask = uint32(0x1EF)
 
-	// ctxZeroBase, ctxSignBase and ctxMagBase are the first MQ context of each
-	// context group, matching ISO/IEC 15444-1 Table D.1.
-	ctxZeroBase = 0
+	// ctxSignBase and ctxMagBase are the first MQ context of each context
+	// group, matching ISO/IEC 15444-1 Table D.1.
 	ctxSignBase = 9
 	ctxMagBase  = 14
 )

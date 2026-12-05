@@ -10,9 +10,9 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
-// Group is the number of columns gathered at once: a 64-byte cache line holds
+// group is the number of columns gathered at once: a 64-byte cache line holds
 // sixteen int32 or float32 samples of a row.
-const Group = 16
+const group = 16
 
 // ForColumnsBlock gathers each group of columns into a column-major block of n
 // times height elements, hands the whole block to transform, then writes the
@@ -22,16 +22,16 @@ func ForColumnsBlock[V any](data []V, width, height, stride int, transform func(
 	if height <= 1 || width <= 0 {
 		return
 	}
-	span := Group
+	span := group
 	if width < span {
 		span = width
 	}
 	buf, release := acquireBlock[V](span * height)
 	defer release()
-	for x0 := 0; x0 < width; x0 += Group {
+	for x0 := 0; x0 < width; x0 += group {
 		n := width - x0
-		if n > Group {
-			n = Group
+		if n > group {
+			n = group
 		}
 		block := buf[:n*height]
 		// The integer and float32 planes both use the tile transpose; any other
@@ -81,17 +81,17 @@ func ForColumnQuads[V any](data []V, width, height, stride int, transform func(b
 	if height <= 1 || width <= 0 {
 		return
 	}
-	span := Group
+	span := group
 	if width < span {
 		span = width
 	}
 	size := ((span + 3) >> 2) * 4 * height
 	buf, release := acquireBlock[V](2 * size)
 	defer release()
-	for x0 := 0; x0 < width; x0 += Group {
+	for x0 := 0; x0 < width; x0 += group {
 		n := width - x0
-		if n > Group {
-			n = Group
+		if n > group {
+			n = group
 		}
 		quads := (n + 3) >> 2
 		block := buf[:quads*4*height]

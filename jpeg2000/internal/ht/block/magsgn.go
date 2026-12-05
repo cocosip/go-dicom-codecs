@@ -38,16 +38,6 @@ func (m *MagSgnEncoder) EncodeMagSgn(mag uint32, sign int, numBits int) {
 	m.writeBits(value, numBits+1)
 }
 
-// EncodeMagnitude encodes only magnitude bits (no sign)
-func (m *MagSgnEncoder) EncodeMagnitude(mag uint32, numBits int) {
-	m.writeBits(uint64(mag), numBits)
-}
-
-// EncodeSign encodes only sign bit
-func (m *MagSgnEncoder) EncodeSign(sign int) {
-	m.writeBits(uint64(sign&1), 1)
-}
-
 // writeBits writes bits LSB-first with 0xFF byte stuffing
 func (m *MagSgnEncoder) writeBits(value uint64, numBits int) {
 	for numBits > 0 {
@@ -144,18 +134,6 @@ func (m *MagSgnDecoder) DecodeMagSgn(numBits int) (uint32, int, bool) {
 	sign := int(value & 1)
 	mag := value >> 1
 	return uint32(mag), sign, true
-}
-
-// DecodeMagnitude decodes only magnitude bits
-func (m *MagSgnDecoder) DecodeMagnitude(numBits int) (uint32, bool) {
-	value, ok := m.readBits(numBits)
-	return uint32(value), ok
-}
-
-// DecodeSign decodes only sign bit
-func (m *MagSgnDecoder) DecodeSign() (int, bool) {
-	bit, ok := m.readBits(1)
-	return int(bit), ok
 }
 
 // readBits reads bits LSB-first with 0xFF unstuffing

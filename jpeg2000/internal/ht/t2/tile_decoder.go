@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/wavelet"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
@@ -55,9 +55,6 @@ type ComponentDecoder struct {
 	width        int
 	height       int
 	numLevels    int // Number of DWT levels
-
-	// Resolution levels
-	resolutions []*ResolutionLevel
 
 	// Code-blocks for this component
 	codeBlocks []*CodeBlockDecoder
@@ -109,7 +106,6 @@ type cbInfo struct {
 	zeroBitplanes    int
 	zeroBitplanesSet bool
 	resolution       int
-	cbIdx            int
 	passLengths      []int
 	useTERMALL       bool
 	totalPasses      int
@@ -443,7 +439,6 @@ func (td *TileDecoder) decodeAllCodeBlocks(packets []Packet) {
 		precinctOrder := td.buildPrecinctOrder(comp, cbWidth, cbHeight)
 		cbDataMap := td.gatherCBData(comp, precinctOrder, packets)
 		codeBlocks := td.buildAndDecodeCodeBlocks(comp, cbWidth, cbHeight, cbDataMap)
-		comp.resolutions = make([]*ResolutionLevel, comp.numLevels+1)
 		comp.codeBlocks = codeBlocks
 	}
 }
@@ -490,7 +485,6 @@ func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[in
 			} else {
 				existing.data = cbData
 				existing.resolution = packet.ResolutionLevel
-				existing.cbIdx = cbIdx
 			}
 			dataOffset += cbIncl.DataLength
 			if len(cbIncl.PassLengths) > 0 {
@@ -545,7 +539,7 @@ func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth,
 					key := fmt.Sprintf("%d:%d", res, cbIdx)
 					info, exists := cbDataMap[key]
 					if !exists {
-						info = cbInfo{data: []byte{}, resolution: res, cbIdx: cbIdx, maxBitplane: -1, maxBitplaneSet: true}
+						info = cbInfo{data: []byte{}, resolution: res, maxBitplane: -1, maxBitplaneSet: true}
 					}
 					if !info.maxBitplaneSet {
 						info.maxBitplane = td.estimateMaxBitplane(comp, res, band, info)

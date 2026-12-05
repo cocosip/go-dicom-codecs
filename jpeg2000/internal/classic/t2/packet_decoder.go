@@ -39,10 +39,6 @@ type PacketDecoder struct {
 	// Parsed packets
 	packets []Packet
 
-	// Multi-layer state tracking
-	// Maps "component:resolution:cbIndex" -> true if code-block was included in a previous layer
-	cbIncluded map[string]bool
-
 	// Precinct -> code-block order mapping per resolution (mirrors encoder traversal)
 	cbPrecinctOrder map[int]map[int]map[int][]int
 	// Precinct -> code-block positions (CBX/CBY) in packet header order
@@ -85,7 +81,6 @@ func NewPacketDecoder(data []byte, numComponents, numLayers, numResolutions int,
 		numLevels:           numResolutions - 1,
 		codeBlockStyle:      codeBlockStyle,
 		packets:             make([]Packet, 0),
-		cbIncluded:          make(map[string]bool),
 		compBounds:          make([]componentBounds, numComponents),
 		cbPrecinctOrder:     make(map[int]map[int]map[int][]int),
 		cbPrecinctPositions: make(map[int]map[int]map[int]map[int][]cbPosition),
@@ -473,7 +468,6 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 
 	// Decode packet body (code-block contributions)
 	body := &bytes.Buffer{}
-	partialBuffer := false
 	for i := range packet.CodeBlockIncls {
 		cbIncl := &packet.CodeBlockIncls[i] // Get pointer to modify the slice element
 		if cbIncl.Included && cbIncl.DataLength > 0 {
@@ -482,7 +476,6 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 				continue
 			}
 			if pd.offset >= len(pd.data) {
-				partialBuffer = true
 				break
 			}
 
@@ -493,8 +486,7 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 					return packet, fmt.Errorf("segment length overflow detected for codeblock %d", i)
 				}
 				if pd.resilient {
-					// Mark this and remaining blocks as corrupted
-					partialBuffer = true
+					// Stop at the first overflow in resilient mode.
 					break
 				}
 				return packet, fmt.Errorf("segment length overflow detected for codeblock %d", i)
@@ -507,9 +499,8 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 						i, pd.offset, cbIncl.DataLength, len(pd.data))
 				}
 				if pd.resilient {
-					// Truncate to remaining space and mark partial
+					// Truncate to remaining space.
 					cbIncl.DataLength = len(pd.data) - pd.offset
-					partialBuffer = true
 				} else {
 					// Default: truncate gracefully
 					cbIncl.DataLength = len(pd.data) - pd.offset
@@ -538,15 +529,9 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 			cbIncl.Data = cbData
 			body.Write(cbData)
 			pd.offset += cbIncl.DataLength
-
-			// Mark if we detected partial buffer condition
-			if partialBuffer {
-				cbIncl.Corrupted = true
-			}
 		}
 	}
 	packet.Body = body.Bytes()
-	packet.PartialBuffer = partialBuffer
 
 	return packet, nil
 }
