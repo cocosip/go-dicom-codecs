@@ -49,6 +49,13 @@ type Encoder struct {
 	}
 }
 
+// magnitude returns the magnitude of a coefficient without branching on its
+// sign, which a codeword's sign makes unpredictable.
+func magnitude(value int32) int32 {
+	mask := value >> 31
+	return (value ^ mask) - mask
+}
+
 func isLazyRawPass(bitplane int, maxBitplane int, passType int, cblkstyle int) bool {
 	if (cblkstyle & CblkStyleLazy) == 0 {
 		return false
@@ -331,16 +338,11 @@ func (t1 *Encoder) Encode(data []int32, numPasses int, roishift int) ([]byte, er
 func (t1 *Encoder) findMaxBitplane() int {
 	maxAbs := int32(0)
 
-	// Find maximum absolute value
+	// Find maximum absolute value. The magnitude is branch-free so the scan does
+	// not stall on an unpredictable sign.
 	for _, val := range t1.data {
-		if val < 0 {
-			if -val > maxAbs {
-				maxAbs = -val
-			}
-		} else {
-			if val > maxAbs {
-				maxAbs = val
-			}
+		if abs := magnitude(val); abs > maxAbs {
+			maxAbs = abs
 		}
 	}
 
@@ -349,12 +351,7 @@ func (t1 *Encoder) findMaxBitplane() int {
 	}
 
 	// Find the highest bit set
-	bitplane := 0
-	for maxAbs > 0 {
-		maxAbs >>= 1
-		bitplane++
-	}
-	return bitplane - 1
+	return bits.Len32(uint32(maxAbs)) - 1
 }
 
 // encodeSigPropPass encodes the Significance Propagation Pass.
@@ -373,6 +370,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	mqe := t1.mqe
 	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
+	nmseShift, nmseBitplane := t1.nmseScale()
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -405,16 +403,15 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 				candidates ^= center
 
 				value := data[d+row]
-				absVal := value
-				if absVal < 0 {
-					absVal = -absVal
-				}
+				absVal := magnitude(value)
 				isSig := int((absVal >> bitplane) & 1)
 				ctx := zeroTable[uint32(flags[fi])>>shift&511]
 				if raw {
 					mqe.BypassEncode(isSig)
 				} else {
-					mqe.Encode(isSig, int(ctx))
+					if !mqe.TryEncode(isSig, int(ctx)) {
+						mqe.Encode(isSig, int(ctx))
+					}
 				}
 
 				// A coefficient coded here counts as visited for the following
@@ -423,7 +420,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 				if isSig == 0 {
 					continue
 				}
-				nmsedec += t1.getNMSEDecSig(absVal)
+				nmsedec += nmseSig(absVal, nmseShift, nmseBitplane)
 				t1.encodeSignificant(fi, row, shift, value, raw)
 				// The row below becomes a candidate once this one counts as its
 				// significant neighbour.
@@ -446,6 +443,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	data := t1.data
 	mqe := t1.mqe
 	nmsedec := 0
+	nmseShift, nmseBitplane := t1.nmseScale()
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -471,10 +469,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 				row := int(shift / 3)
 				candidates ^= center
 
-				absVal := data[d+row]
-				if absVal < 0 {
-					absVal = -absVal
-				}
+				absVal := magnitude(data[d+row])
 				refBit := int((absVal >> bitplane) & 1)
 				ctx := ctxMagBase
 				if f&(center<<15) != 0 {
@@ -482,11 +477,13 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 				} else if f>>shift&colNeighborMask != 0 {
 					ctx = ctxMagBase + 1
 				}
-				nmsedec += t1.getNMSEDecRef(absVal)
-								if raw {
+				nmsedec += nmseRef(absVal, nmseShift, nmseBitplane)
+				if raw {
 					mqe.BypassEncode(refBit)
 				} else {
-					mqe.Encode(refBit, ctx)
+					if !mqe.TryEncode(refBit, ctx) {
+						mqe.Encode(refBit, ctx)
+					}
 				}
 
 				// A refined coefficient keeps its magnitude state for every
@@ -511,6 +508,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 	mqe := t1.mqe
 	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
+	nmseShift, nmseBitplane := t1.nmseScale()
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -536,10 +534,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				// The whole column is empty, so run-length coding may apply.
 				firstSig := -1
 				for r := 0; r < 4 && firstSig == -1; r++ {
-					absVal := data[d+r]
-					if absVal < 0 {
-						absVal = -absVal
-					}
+					absVal := magnitude(data[d+r])
 					if (absVal>>bitplane)&1 != 0 {
 						firstSig = r
 					}
@@ -548,7 +543,9 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				if firstSig >= 0 {
 					runLength = 1
 				}
-				mqe.Encode(runLength, CTXRL)
+				if !mqe.TryEncode(runLength, CTXRL) {
+					mqe.Encode(runLength, CTXRL)
+				}
 				if runLength == 0 {
 					continue
 				}
@@ -558,11 +555,8 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				// The first coefficient of the run is significant by
 				// construction and carries no significance bit.
 				value := data[d+firstSig]
-				absVal := value
-				if absVal < 0 {
-					absVal = -absVal
-				}
-				nmsedec += t1.getNMSEDecSig(absVal)
+				absVal := magnitude(value)
+				nmsedec += nmseSig(absVal, nmseShift, nmseBitplane)
 				t1.encodeSignificant(fi, firstSig, uint(3*firstSig), value, false)
 				candidates &= valid << uint((firstSig+1)*3)
 			}
@@ -572,17 +566,16 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				candidates &= candidates - 1
 
 				value := data[d+row]
-				absVal := value
-				if absVal < 0 {
-					absVal = -absVal
-				}
+				absVal := magnitude(value)
 				isSig := int((absVal >> bitplane) & 1)
 				ctx := zeroTable[uint32(flags[fi])>>shift&511]
-				mqe.Encode(isSig, int(ctx))
+				if !mqe.TryEncode(isSig, int(ctx)) {
+					mqe.Encode(isSig, int(ctx))
+				}
 				if isSig == 0 {
 					continue
 				}
-				nmsedec += t1.getNMSEDecSig(absVal)
+				nmsedec += nmseSig(absVal, nmseShift, nmseBitplane)
 				t1.encodeSignificant(fi, row, shift, value, false)
 			}
 			// The cleanup pass leaves no visited bit behind.
@@ -613,7 +606,9 @@ func (t1 *Encoder) encodeSignificant(fi, row int, shift uint, value int32, raw b
 		if entry.pred {
 			signBit ^= 1
 		}
-		t1.mqe.Encode(signBit, int(entry.ctx))
+		if !t1.mqe.TryEncode(signBit, int(entry.ctx)) {
+			t1.mqe.Encode(signBit, int(entry.ctx))
+		}
 	}
 	markStripeSignificant(flags, t1.width+2, fi, row, mask)
 }

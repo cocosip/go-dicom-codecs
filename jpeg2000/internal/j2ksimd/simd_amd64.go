@@ -37,6 +37,31 @@ func Inverse53Cas0x4(block []int32, base, height int, tmp []int32)
 // assembly version is in fwd53_amd64.s.
 func Forward53Cas0x4(block []int32, base, height int, tmp []int32)
 
+// Inverse97Cas0x4 runs the cas0 inverse irreversible 9/7 lifting on the four
+// columns of one interleaved quad. block[base+y*4+l] holds the [L | H] sample y
+// of lane l, kLow and kHigh scale the low-pass and high-pass samples, and
+// tmp[y*4+l] receives the interleaved reconstruction. The two engines differ
+// only in the high-pass scale. The assembly version is in dwt97_amd64.s.
+func Inverse97Cas0x4(block []float32, base, height int, tmp []float32, kLow, kHigh float32)
+
+// Forward97Cas0x4 runs the cas0 forward irreversible 9/7 lifting on the four
+// columns of one interleaved quad. block[base+y*4+l] holds sample y of lane l
+// and the block is used as lifting scratch; out[y*4+l] receives the
+// deinterleaved low-pass coefficients followed by the high-pass ones. The
+// assembly version is in dwt97_amd64.s.
+func Forward97Cas0x4(block []float32, base, height int, out []float32)
+
+// GatherQuadsF32 copies four-column quad strips of float32 samples into the
+// quad-major block a column transform reads. It moves bit patterns only, so it
+// is the int32 kernel with a float32 signature. The assembly version is in
+// transpose_amd64.s.
+func GatherQuadsF32(dst, src []float32, srcStride, quads, height int)
+
+// ScatterQuadsF32 writes the quad-major float32 block back into the image
+// columns, the mirror of GatherQuadsF32. The assembly version is in
+// transpose_amd64.s.
+func ScatterQuadsF32(dst []float32, dstStride int, src []float32, quads, height int)
+
 // ConvertU16 writes each sample as two little-endian bytes, four at a time,
 // after adding add, clamping to [lo, hi] and masking to mask. Clamping into the
 // signed range and then masking keeps the bitDepth-bit two's-complement value,

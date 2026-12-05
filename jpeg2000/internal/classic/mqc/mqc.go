@@ -185,6 +185,34 @@ func (mqc *MQDecoder) RawInit(data []byte) {
 	mqc.ct = 0
 }
 
+// TryDecode resolves a decision that leaves the interval normalised, which is
+// most of them, and returns notHandled otherwise. It only writes the coder state
+// once the decision is known to be complete, so a notHandled result leaves the
+// coder untouched for Decode to finish.
+//
+// This exists because the full Decode is too large for the inliner: at a hot
+// call site the caller can keep this common case in its own frame and only pay
+// a call on the renormalising minority.
+func (mqc *MQDecoder) TryDecode(contextID int) int {
+	s := mqDecoderStates[mqc.contexts[contextID]]
+	qe := uint32(uint16(s))
+	c := mqc.c
+	if c < uint64(qe)<<48 {
+		return notHandled
+	}
+	a := mqc.a - qe
+	if a < 0x8000 {
+		return notHandled
+	}
+	mqc.c = c - uint64(qe)<<48
+	mqc.a = a
+	return int(s>>16) & 1
+}
+
+// notHandled is the TryDecode result that means Decode must resolve the
+// decision.
+const notHandled = -1
+
 // Decode decodes a single bit using the specified context
 //
 // Performance notes:
@@ -197,33 +225,43 @@ func (mqc *MQDecoder) RawInit(data []byte) {
 func (mqc *MQDecoder) Decode(contextID int) int {
 	// The packed state answers the four questions a decision needs with one
 	// load: the Qe interval, the MPS, and both next byte-states.
-	s := mqDecoderStates[mqc.contexts[contextID]]
-	qe := int(uint16(s))
+	context := &mqc.contexts[contextID]
+	s := mqDecoderStates[*context]
+	qe := uint32(uint16(s))
 	mps := int(s>>16) & 1
-	interval := int(mqc.a) - qe
+	a := mqc.a - qe
+
 	// c below Qe<<48 means the LPS sub-interval won this decision.
-	selectQe := mqc.c < uint64(qe)<<48
-	if !selectQe {
-		mqc.c -= uint64(qe) << 48
-		if interval >= 0x8000 {
-			// The MPS interval stays normalised, so the state does not move.
-			mqc.a = uint32(interval)
+	if mqc.c < uint64(qe)<<48 {
+		mqc.a = qe
+		if a < qe {
+			*context = uint8(s >> 17)
+			mqc.renormd()
 			return mps
 		}
-		mqc.a = uint32(interval)
-	} else {
-		mqc.a = uint32(qe)
-	}
-	lps := selectQe != (interval < qe)
-	if lps {
-		mqc.contexts[contextID] = uint8(s >> 25)
+		*context = uint8(s >> 25)
 		mqc.renormd()
 		return mps ^ 1
 	}
-	mqc.contexts[contextID] = uint8(s >> 17)
+
+	mqc.c -= uint64(qe) << 48
+	if a >= 0x8000 {
+		// The MPS interval stays normalised, so the state and the context do not
+		// move and no byte can enter.
+		mqc.a = a
+		return mps
+	}
+	mqc.a = a
+	if a < qe {
+		*context = uint8(s >> 25)
+		mqc.renormd()
+		return mps ^ 1
+	}
+	*context = uint8(s >> 17)
 	mqc.renormd()
 	return mps
 }
+
 // renormd renormalises the code register, refilling it when the pending bits
 // run out.
 func (mqc *MQDecoder) renormd() {
@@ -282,6 +320,7 @@ func (mqc *MQDecoder) bytein() {
 	mqc.c += uint64(next) << 40
 	mqc.ct = 8
 }
+
 // RawDecode decodes a single bit using RAW (bypass) decoding.
 func (mqc *MQDecoder) RawDecode() int {
 	if mqc.ct == 0 {

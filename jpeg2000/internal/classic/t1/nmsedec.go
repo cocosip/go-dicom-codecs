@@ -81,33 +81,38 @@ var lutNMSEDecRef0 = [1 << t1NMSEDecBits]int{
 	0x1880, 0x1980, 0x1a80, 0x1b00, 0x1c00, 0x1d00, 0x1e00, 0x1f00,
 }
 
-func (t1 *Encoder) getNMSEDecSig(absVal int32) int {
-	x, bitplane := t1.nmseDecLookupInput(absVal)
+// nmseScale returns the per-pass inputs of the NMSE lookup, so a coding pass can
+// keep them in registers instead of reloading the encoder fields per sample.
+func (t1 *Encoder) nmseScale() (shift uint, bitplane int) {
+	bitplane = t1.bitplane
+	if t1.nmseDecFracBits < t1NMSEDecFracBits {
+		return uint(t1NMSEDecFracBits - t1.nmseDecFracBits), bitplane
+	}
+	if t1.nmseDecFracBits > 0 {
+		bitplane -= t1.nmseDecFracBits
+		if bitplane < 0 {
+			bitplane = 0
+		}
+	}
+	return 0, bitplane
+}
+
+// nmseSig returns the significance NMSE reduction of one coefficient, given the
+// per-pass scale from nmseScale.
+func nmseSig(absVal int32, shift uint, bitplane int) int {
+	x := uint32(absVal) << shift
 	if bitplane > 0 {
 		return lutNMSEDecSig[(x>>uint(bitplane))&((1<<t1NMSEDecBits)-1)]
 	}
 	return lutNMSEDecSig0[x&((1<<t1NMSEDecBits)-1)]
 }
 
-func (t1 *Encoder) getNMSEDecRef(absVal int32) int {
-	x, bitplane := t1.nmseDecLookupInput(absVal)
+// nmseRef returns the refinement NMSE reduction of one coefficient, given the
+// per-pass scale from nmseScale.
+func nmseRef(absVal int32, shift uint, bitplane int) int {
+	x := uint32(absVal) << shift
 	if bitplane > 0 {
 		return lutNMSEDecRef[(x>>uint(bitplane))&((1<<t1NMSEDecBits)-1)]
 	}
 	return lutNMSEDecRef0[x&((1<<t1NMSEDecBits)-1)]
-}
-
-func (t1 *Encoder) nmseDecLookupInput(absVal int32) (uint32, int) {
-	x := uint32(absVal)
-	bitplane := t1.bitplane
-	if t1.nmseDecFracBits < t1NMSEDecFracBits {
-		shift := t1NMSEDecFracBits - t1.nmseDecFracBits
-		x <<= uint(shift)
-	} else if t1.nmseDecFracBits > 0 {
-		bitplane -= t1.nmseDecFracBits
-		if bitplane < 0 {
-			bitplane = 0
-		}
-	}
-	return x, bitplane
 }

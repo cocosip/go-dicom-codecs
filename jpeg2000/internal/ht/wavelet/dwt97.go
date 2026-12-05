@@ -4,6 +4,7 @@ package wavelet
 import (
 	"math"
 
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt97quad"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 
@@ -214,6 +215,10 @@ func Inverse97_1DFloat32WithParity(data []float32, even bool) {
 	inverse97_1D(data, tmp, even)
 }
 
+// htInverseHighScale is the high-pass synthesis scale the scalar line transform
+// computes as 1/K. The quad path shares it so both scale identically.
+var htInverseHighScale = float32(1) / float32(K97)
+
 // inverse97_1D applies the inverse 9/7 transform in place on data, using tmp
 // for the final interleave. Both halves stay in data, so no per-line copies
 // are made for the lifting steps or the output.
@@ -317,10 +322,18 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 
 	// Transform columns (vertical pass).
 	if height > 1 {
-		scratch := make([]float32, max(width, height))
-		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
-			forward97_1DFloat32(line, evenCol, scratch)
-		})
+		// The cas0 branch runs four columns per instruction group on a gathered
+		// quad block. Every other shape keeps the scalar line loop.
+		if evenCol && height > 2 {
+			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {
+				dwt97quad.Forward97Quads(block, out, quads, height)
+			})
+		} else {
+			scratch := make([]float32, max(width, height))
+			waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+				forward97_1DFloat32(line, evenCol, scratch)
+			})
+		}
 	}
 
 	// Transform rows (horizontal pass); rows are contiguous, so they are
@@ -384,11 +397,20 @@ func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 	}
 
 	if height > 1 {
-		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
-			inverse97_1D(line, tmp[:height], evenCol)
-		})
+		// The cas0 branch runs four columns per instruction group on a gathered
+		// quad block. Every other shape keeps the scalar line loop.
+		if evenCol && height > 2 {
+			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {
+				dwt97quad.Inverse97Quads(block, out, quads, height, float32(K97), htInverseHighScale)
+			})
+		} else {
+			waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+				inverse97_1D(line, tmp[:height], evenCol)
+			})
+		}
 	}
 }
+
 // ForwardMultilevel97Float32WithParity performs OpenJPH's multilevel 9/7 decomposition.
 func ForwardMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int) {
 	originalStride := width

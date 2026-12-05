@@ -77,7 +77,7 @@ func ForColumnsBlock[V any](data []V, width, height, stride int, transform func(
 // has emitted the row that would overwrite it. A trailing group of one to three
 // columns still occupies a full quad: its unused lanes are zeroed on the way in
 // and its results are dropped on the way out.
-func ForColumnQuads(data []int32, width, height, stride int, transform func(block, out []int32, quads, height int)) {
+func ForColumnQuads[V any](data []V, width, height, stride int, transform func(block, out []V, quads, height int)) {
 	if height <= 1 || width <= 0 {
 		return
 	}
@@ -86,7 +86,7 @@ func ForColumnQuads(data []int32, width, height, stride int, transform func(bloc
 		span = width
 	}
 	size := ((span + 3) >> 2) * 4 * height
-	buf, release := acquireBlock[int32](2 * size)
+	buf, release := acquireBlock[V](2 * size)
 	defer release()
 	for x0 := 0; x0 < width; x0 += Group {
 		n := width - x0
@@ -100,7 +100,19 @@ func ForColumnQuads(data []int32, width, height, stride int, transform func(bloc
 		// A whole row of quads moves together, so each cache line of the image
 		// row is read once and each quad block's line written once.
 		if whole > 0 {
-			j2ksimd.GatherQuads(block, data[x0:], stride, whole>>2, height)
+			switch d := any(data).(type) {
+			case []int32:
+				j2ksimd.GatherQuads(any(block).([]int32), d[x0:], stride, whole>>2, height)
+			case []float32:
+				j2ksimd.GatherQuadsF32(any(block).([]float32), d[x0:], stride, whole>>2, height)
+			default:
+				for y := 0; y < height; y++ {
+					for q := 0; q < whole>>2; q++ {
+						copy(block[q*4*height+y*4:q*4*height+y*4+4],
+							data[y*stride+x0+q*4:y*stride+x0+q*4+4])
+					}
+				}
+			}
 		}
 		if whole < n {
 			for y := 0; y < height; y++ {
@@ -111,7 +123,19 @@ func ForColumnQuads(data []int32, width, height, stride int, transform func(bloc
 		}
 		transform(block, out, quads, height)
 		if whole > 0 {
-			j2ksimd.ScatterQuads(data[x0:], stride, out, whole>>2, height)
+			switch d := any(data).(type) {
+			case []int32:
+				j2ksimd.ScatterQuads(d[x0:], stride, any(out).([]int32), whole>>2, height)
+			case []float32:
+				j2ksimd.ScatterQuadsF32(d[x0:], stride, any(out).([]float32), whole>>2, height)
+			default:
+				for y := 0; y < height; y++ {
+					for q := 0; q < whole>>2; q++ {
+						copy(data[y*stride+x0+q*4:y*stride+x0+q*4+4],
+							out[q*4*height+y*4:q*4*height+y*4+4])
+					}
+				}
+			}
 		}
 		if whole < n {
 			for y := 0; y < height; y++ {

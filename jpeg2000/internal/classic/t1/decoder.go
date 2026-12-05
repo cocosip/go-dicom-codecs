@@ -426,11 +426,17 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 				center := candidates & -candidates
 				shift := uint(bits.TrailingZeros32(center)) - 4
 				candidates ^= center
+				contextID := int(zeroTable[uint32(flags[fi])>>shift&511])
 				var bit int
 				if raw {
 					bit = mqc.RawDecode()
 				} else {
-					bit = mqc.Decode(int(zeroTable[uint32(flags[fi])>>shift&511]))
+					// TryDecode keeps the decision that needs no
+					// renormalisation in this frame; only the rest pays a call.
+					bit = mqc.TryDecode(contextID)
+					if bit < 0 {
+						bit = mqc.Decode(contextID)
+					}
 				}
 				// A sample coded here counts as visited for the cleanup pass
 				// whether or not it became significant.
@@ -489,7 +495,10 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 				if raw {
 					bit = mqc.RawDecode()
 				} else {
-					bit = mqc.Decode(ctx)
+					bit = mqc.TryDecode(ctx)
+					if bit < 0 {
+						bit = mqc.Decode(ctx)
+					}
 				}
 				data[d+row] = t1.refineReconstructedValue(data[d+row], bitplane, bit)
 				flags[fi] |= uint64(center)<<14 | uint64(center)<<15
@@ -523,7 +532,11 @@ func (t1 *Decoder) decodeCleanupPass() {
 			candidates := ^(f | (f >> 14)) & valid
 			if full && f == 0 {
 				// The whole column is empty, so run-length coding may apply.
-				if mqc.Decode(CTXRL) == 0 {
+				bit := mqc.TryDecode(CTXRL)
+				if bit < 0 {
+					bit = mqc.Decode(CTXRL)
+				}
+				if bit == 0 {
 					continue
 				}
 				row := mqc.Decode(CTXUNI)<<1 | mqc.Decode(CTXUNI)
@@ -533,7 +546,12 @@ func (t1 *Decoder) decodeCleanupPass() {
 			for candidates != 0 {
 				shift := uint(bits.TrailingZeros32(candidates)) - 4
 				candidates &= candidates - 1
-				if mqc.Decode(int(zeroTable[uint32(flags[fi])>>shift&511])) != 0 {
+				contextID := int(zeroTable[uint32(flags[fi])>>shift&511])
+				bit := mqc.TryDecode(contextID)
+				if bit < 0 {
+					bit = mqc.Decode(contextID)
+				}
+				if bit != 0 {
 					t1.setSignificant(fi, x, s, int(shift/3), false)
 				}
 			}

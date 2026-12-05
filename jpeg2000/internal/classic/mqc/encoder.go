@@ -41,85 +41,109 @@ func NewMQEncoder(numContexts int) *MQEncoder {
 	return mqe
 }
 
+// TryEncode resolves the common case - a bit that is the MPS and leaves the
+// interval normalised - in the caller's frame. The full Encode is too large for
+// the inliner, so a hot call site checks TryEncode first and only pays a call
+// when the decision renormalises or exchanges the sub-intervals.
+//
+// A false result leaves the encoder untouched, so the caller can hand the same
+// decision to Encode.
+func (mqe *MQEncoder) TryEncode(bit int, contextID int) bool {
+	cx := mqe.contexts[contextID]
+	if bit != int(cx>>7) {
+		return false
+	}
+	qe := uint32(mqEncoderStates[cx]) & 0xFFFF
+	a := mqe.a - qe
+	if a < 0x8000 {
+		return false
+	}
+	mqe.a = a
+	mqe.c += qe
+	return true
+}
+
 // Encode encodes a single bit using the specified context.
 //
 // The probability interval, code register, and bit counter live in locals for
 // one decision and only go back to the struct when the encoder emits a byte, so
 // the hot path stays in registers instead of touching memory seven times.
 func (mqe *MQEncoder) Encode(bit int, contextID int) {
-	cx := mqe.contexts[contextID]
-	state := cx & 0x7F  // Lower 7 bits = state
-	mps := int(cx >> 7) // Bit 7 = MPS (More Probable Symbol)
-	entry := mqEncoderStates[state]
+	// One bounds check covers both the state read and the state write.
+	context := &mqe.contexts[contextID]
+	cx := *context
+	// The packed entry answers every question this decision asks: Qe, and the
+	// whole next context byte (state and MPS) for each outcome.
+	entry := mqEncoderStates[cx]
 	qe := uint32(entry) & 0xFFFF
-	a, c, ct := mqe.a, mqe.c, mqe.ct
+	a := mqe.a - qe
 
-	if bit == mps {
-		// Encoding MPS (Most Probable Symbol)
-		a -= qe
-		if a&0x8000 != 0 {
-			c += qe
-		} else {
-			// Conditional exchange (from ISO/IEC 15444-1), then renormalize.
-			if a < qe {
-				a = qe
-			} else {
-				c += qe
-			}
-			cx = uint8(entry>>16) | uint8(mps)<<7
-			for a < 0x8000 {
-				a <<= 1
-				c <<= 1
-				ct--
-				if ct == 0 {
-					mqe.a, mqe.c, mqe.ct = a, c, ct
-					mqe.byteout()
-					a, c, ct = mqe.a, mqe.c, mqe.ct
-				}
-			}
-		}
-	} else {
-		// Encoding LPS (Least Probable Symbol)
-		a -= qe
+	if bit != int(cx>>7) {
+		// Encoding LPS (Least Probable Symbol).
 		if a < qe {
-			c += qe
+			mqe.c += qe
 		} else {
 			a = qe
 		}
-		if entry&(1<<32) != 0 {
-			mps = 1 - mps
-		}
-		cx = uint8(entry>>24) | uint8(mps)<<7
-		for a < 0x8000 {
-			a <<= 1
-			c <<= 1
-			ct--
-			if ct == 0 {
-				mqe.a, mqe.c, mqe.ct = a, c, ct
-				mqe.byteout()
-				a, c, ct = mqe.a, mqe.c, mqe.ct
-			}
-		}
+		*context = uint8(entry >> 24)
+		mqe.a = a
+		mqe.renormEnc()
+		return
 	}
 
-	mqe.contexts[contextID] = cx
+	// Encoding MPS (Most Probable Symbol).
+	if a&0x8000 != 0 {
+		// The interval stays normalised, so neither the context nor the bit
+		// counter moves and no byte can leave.
+		mqe.c += qe
+		mqe.a = a
+		return
+	}
+	// Conditional exchange (ISO/IEC 15444-1 C.2.4), then renormalise.
+	if a < qe {
+		a = qe
+	} else {
+		mqe.c += qe
+	}
+	*context = uint8(entry >> 16)
+	mqe.a = a
+	mqe.renormEnc()
+}
+
+// renormEnc shifts the interval back into range, emitting a byte whenever the
+// pending bit counter runs out.
+func (mqe *MQEncoder) renormEnc() {
+	a, c, ct := mqe.a, mqe.c, mqe.ct
+	for a < 0x8000 {
+		a <<= 1
+		c <<= 1
+		ct--
+		if ct == 0 {
+			mqe.a, mqe.c, mqe.ct = a, c, ct
+			mqe.byteout()
+			a, c, ct = mqe.a, mqe.c, mqe.ct
+		}
+	}
 	mqe.a, mqe.c, mqe.ct = a, c, ct
 }
 
-// mqEncoderStates packs one state's Qe value, both transitions, and the MPS
-// switch into a single word: Qe in bits 0-15, the next MPS state in 16-23, the
-// next LPS state in 24-31, and the switch in bit 32.
-var mqEncoderStates [128]uint64
+// mqEncoderStates packs one context byte's Qe value and both next context bytes
+// into a single word, so a decision needs one load: Qe in bits 0-15, the next
+// context byte after an MPS decision in bits 16-23, and the next context byte
+// after an LPS decision in bits 24-31. A context byte is the state in bits 0-6
+// and the MPS in bit 7, so an index covers both.
+var mqEncoderStates [256]uint64
 
 func init() {
 	for b := 0; b < len(qeTable); b++ {
-		entry := uint64(qeTable[b]) | uint64(nmpsTable[b])<<16 | uint64(nlpsTable[b])<<24
-		if switchTable[b] == 1 {
-			entry |= 1 << 32
+		for mps := 0; mps < 2; mps++ {
+			nextMPS := nmpsTable[b] | uint8(mps)<<7
+			nextLPS := nlpsTable[b] | uint8(mps^int(switchTable[b]))<<7
+			mqEncoderStates[b|mps<<7] = uint64(qeTable[b]) | uint64(nextMPS)<<16 | uint64(nextLPS)<<24
 		}
-		mqEncoderStates[b] = entry
 	}
 }
+
 // byteout outputs a byte to the stream
 func (mqe *MQEncoder) byteout() {
 	if mqe.bp >= len(mqe.buffer) {

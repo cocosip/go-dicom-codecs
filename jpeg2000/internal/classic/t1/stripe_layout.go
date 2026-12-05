@@ -219,7 +219,10 @@ func (t1 *Decoder) setSignificant(fi, column, stripe, row int, raw bool) {
 		significance := stripeCardinal(uint32(word) >> shift)
 		signs := stripeCardinal(uint32(word >> (32 + shift)))
 		entry := stripeSignContexts[significance|signs<<4]
-		sign = mqc.Decode(int(entry.ctx))
+		sign = mqc.TryDecode(int(entry.ctx))
+		if sign < 0 {
+			sign = mqc.Decode(int(entry.ctx))
+		}
 		if entry.pred {
 			sign ^= 1
 		}

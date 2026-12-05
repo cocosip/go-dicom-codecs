@@ -3,6 +3,15 @@ package block
 import (
 	"fmt"
 	"math/bits"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
+)
+
+// quadPairAvailable caches whether the AVX2 two-quad extractor can run on this
+// CPU, and useQuadPair lets the differential test force the scalar path.
+var (
+	quadPairAvailable = j2ksimd.HasAVX2()
+	useQuadPair       = true
 )
 
 type melWriter struct {
@@ -347,14 +356,20 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 
 	var scratch [16]uint32
 	s := scratch[:8]
-	var eQ [8]int
+	var eQ [8]int32
 
 	for x := 0; x < h.width; x += 4 {
-		rho0, eQMax0 := h.prepareQuad(cb, p, x, 0, 0, eQ[:], s)
+		pair := h.quadPairAt(x, 0)
+		rho0, eQMax0, rho1, eQMax1 := 0, 0, 0, 0
+		if pair {
+			rho0, rho1, eQMax0, eQMax1 = h.prepareQuadPair(cb, p, x, 0, eQ[:], s)
+		} else {
+			rho0, eQMax0 = h.prepareQuad(cb, p, x, 0, 0, eQ[:], s)
+		}
 		uq0 := maxInt(eQMax0, 1)
 		u0 := uq0 - 1
 		eps0 := expectedSignificantBits(eQ[:4], eQMax0, u0)
-		eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[1]))
+		eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[1])))
 		lep++
 		eVal[lep] = uint8(eQ[3])
 		cxVal[lcxp] |= uint8((rho0 & 2) >> 1)
@@ -370,14 +385,15 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 		codeword := uint32(tuple0 >> 8)
 		codewordLen := (tuple0 >> 4) & 7
 		u1 := 0
-		rho1, eQMax1 := 0, 0
 		if x+2 < h.width {
-			rho1, eQMax1 = h.prepareQuad(cb, p, x+2, 0, 4, eQ[:], s)
+			if !pair {
+				rho1, eQMax1 = h.prepareQuad(cb, p, x+2, 0, 4, eQ[:], s)
+			}
 			cq1 := (rho0 >> 1) | (rho0 & 1)
 			uq1 := maxInt(eQMax1, 1)
 			u1 = uq1 - 1
 			eps1 := expectedSignificantBits(eQ[4:8], eQMax1, u1)
-			eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[5]))
+			eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[5])))
 			lep++
 			eVal[lep] = uint8(eQ[7])
 			cxVal[lcxp] |= uint8((rho1 & 2) >> 1)
@@ -406,7 +422,7 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc *vlcWriter, ms *msWriter, eVal, cxVal []uint8) {
 	var scratch [16]uint32
 	s := scratch[:8]
-	var eQ [8]int
+	var eQ [8]int32
 
 	for y := 2; y < h.height; y += 2 {
 		lep := 0
@@ -417,7 +433,13 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 		cxVal[lcxp] = 0
 
 		for x := 0; x < h.width; x += 4 {
-			rho0, eQMax0 := h.prepareQuad(cb, p, x, y, 0, eQ[:], s)
+			pair := h.quadPairAt(x, y)
+			rho0, eQMax0, rho1, eQMax1 := 0, 0, 0, 0
+			if pair {
+				rho0, rho1, eQMax0, eQMax1 = h.prepareQuadPair(cb, p, x, y, eQ[:], s)
+			} else {
+				rho0, eQMax0 = h.prepareQuad(cb, p, x, y, 0, eQ[:], s)
+			}
 			kappa := 1
 			if rho0&(rho0-1) != 0 {
 				kappa = maxInt(1, maxE)
@@ -425,7 +447,7 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 			uq0 := maxInt(eQMax0, kappa)
 			u0 := uq0 - kappa
 			eps0 := expectedSignificantBits(eQ[:4], eQMax0, u0)
-			eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[1]))
+			eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[1])))
 			lep++
 			maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
 			eVal[lep] = uint8(eQ[3])
@@ -443,9 +465,10 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 			codeword := uint32(tuple0 >> 8)
 			codewordLen := (tuple0 >> 4) & 7
 			u1 := 0
-			rho1, eQMax1 := 0, 0
 			if x+2 < h.width {
-				rho1, eQMax1 = h.prepareQuad(cb, p, x+2, y, 4, eQ[:], s)
+				if !pair {
+					rho1, eQMax1 = h.prepareQuad(cb, p, x+2, y, 4, eQ[:], s)
+				}
 				kappa = 1
 				if rho1&(rho1-1) != 0 {
 					kappa = maxInt(1, maxE)
@@ -454,7 +477,7 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 				uq1 := maxInt(eQMax1, kappa)
 				u1 = uq1 - kappa
 				eps1 := expectedSignificantBits(eQ[4:8], eQMax1, u1)
-				eVal[lep] = uint8(maxInt(int(eVal[lep]), eQ[5]))
+				eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[5])))
 				lep++
 				maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
 				eVal[lep] = uint8(eQ[7])
@@ -482,7 +505,7 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 // prepareOJPHQuad prepares the four samples of one quad in a single loop. The
 // per-sample helper this replaces was called four times per quad and never
 // inlined, so the pointer exchanges dominated the work.
-func (h *Encoder) prepareQuad(cb []uint32, p uint, x, y, offset int, eQ []int, s []uint32) (rho, eQMax int) {
+func (h *Encoder) prepareQuad(cb []uint32, p uint, x, y, offset int, eQ []int32, s []uint32) (rho, eQMax int) {
 	w := h.width
 	height := h.height
 	// A quad that is not against the right or bottom edge needs no per-sample
@@ -521,7 +544,7 @@ func (h *Encoder) prepareQuad(cb []uint32, p uint, x, y, offset int, eQ []int, s
 		rho |= 1 << uint(i)
 		val--
 		e := bits.Len32(val)
-		eQ[offset+i] = e
+		eQ[offset+i] = int32(e)
 		if e > eQMax {
 			eQMax = e
 		}
@@ -531,13 +554,31 @@ func (h *Encoder) prepareQuad(cb []uint32, p uint, x, y, offset int, eQ []int, s
 	return rho, eQMax
 }
 
-func expectedSignificantBits(eQ []int, eQMax int, u int) int {
+// quadPairAt reports whether the two quads starting at column x of row y are an
+// interior pair the vector extractor can handle: four columns and both rows
+// must exist, and the CPU must have AVX2. Edge pairs keep the scalar path,
+// which carries the per-sample bound tests.
+func (h *Encoder) quadPairAt(x, y int) bool {
+	return useQuadPair && quadPairAvailable && x+3 < h.width && y+1 < h.height
+}
+
+// prepareQuadPair runs the vector extractor for the two quads at (x, y). Its
+// result packs both significance masks and both exponent maxima; the exponents
+// and residual magnitudes land in eQ and s.
+func (h *Encoder) prepareQuadPair(cb []uint32, p uint, x, y int, eQ []int32, s []uint32) (rho0, rho1, eQMax0, eQMax1 int) {
+	base := y*h.width + x
+	packed := j2ksimd.PrepareQuadPair(cb, base, base+h.width, int(p), eQ[:8], s[:8])
+	return int(packed & 0xF), int(packed>>4) & 0xF,
+		int(packed>>8) & 0xFF, int(packed>>16) & 0xFF
+}
+
+func expectedSignificantBits(eQ []int32, eQMax int, u int) int {
 	if u <= 0 {
 		return 0
 	}
 	eps := 0
 	for i, v := range eQ {
-		if v == eQMax {
+		if int(v) == eQMax {
 			eps |= 1 << uint(i)
 		}
 	}

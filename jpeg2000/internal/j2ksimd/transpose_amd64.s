@@ -195,3 +195,17 @@ quadLoop:
 
 scatterDone:
 	RET
+
+// func GatherQuadsF32(dst, src []float32, srcStride, quads, height int)
+//
+// The float32 quad gather moves bit patterns only, and a float32 has the same
+// width as an int32, so the frame layout and addressing of the integer kernel
+// are identical and this is a tail call.
+TEXT ·GatherQuadsF32(SB), NOSPLIT, $0-72
+	JMP ·GatherQuads(SB)
+
+// func ScatterQuadsF32(dst []float32, dstStride int, src []float32, quads, height int)
+//
+// The float32 quad scatter is ScatterQuads over the same four-byte elements.
+TEXT ·ScatterQuadsF32(SB), NOSPLIT, $0-72
+	JMP ·ScatterQuads(SB)

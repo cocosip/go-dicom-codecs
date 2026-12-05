@@ -4,6 +4,7 @@ package wavelet
 import (
 	"math"
 
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt97quad"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 
@@ -310,9 +311,17 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 
 	// Transform columns (VERTICAL pass - OpenJPEG does this FIRST)
 	if height > 1 {
-		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
-			Forward97_1DFloat32WithParity(line, evenCol)
-		})
+		// The cas0 branch runs four columns per instruction group on a gathered
+		// quad block. Every other shape keeps the scalar line loop.
+		if evenCol && height > 2 {
+			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {
+				dwt97quad.Forward97Quads(block, out, quads, height)
+			})
+		} else {
+			waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+				Forward97_1DFloat32WithParity(line, evenCol)
+			})
+		}
 	}
 
 	// Transform rows (HORIZONTAL pass - OpenJPEG does this SECOND)
@@ -366,9 +375,17 @@ func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 	}
 
 	if height > 1 {
-		waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
-			Inverse97_1DFloat32WithParity(line, evenCol)
-		})
+		// The cas0 branch runs four columns per instruction group on a gathered
+		// quad block. Every other shape keeps the scalar line loop.
+		if evenCol && height > 2 {
+			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {
+				dwt97quad.Inverse97Quads(block, out, quads, height, float32(K97), float32(twoInvK97))
+			})
+		} else {
+			waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
+				Inverse97_1DFloat32WithParity(line, evenCol)
+			})
+		}
 	}
 }
 
