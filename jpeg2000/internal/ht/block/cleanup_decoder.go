@@ -177,17 +177,11 @@ func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs in
 
 	// Every element below is written, so the block does not need clearing.
 	out := planepool.AcquireBlockDirty(width * height)
-	shift := uint(0)
+	shift := 0
 	if !irreversible {
-		shift = uint(31 - kmax)
+		shift = 31 - kmax
 	}
-	for i, v := range cb {
-		mag := int32(v&0x7FFFFFFF) >> shift
-		if v&0x80000000 != 0 {
-			mag = -mag
-		}
-		out[i] = mag
-	}
+	j2ksimd.UnpackMagSgn(out, cb, shift)
 	return out, nil
 }
 
@@ -267,7 +261,7 @@ func decodeInitialRow(scratch []uint16, width int, state *cleanupState) {
 				state.run = state.mel.getRun()
 			}
 		}
-		u0, u1 := decodeUVLC(true, uvlcMode, rev, &word)
+		u0, u1 := decodeUVLC(uvlcMode, rev, &word)
 		scratch[sp+1] = uint16(1 + u0)
 		scratch[sp+3] = uint16(1 + u1)
 	}
@@ -275,29 +269,54 @@ func decodeInitialRow(scratch []uint16, width int, state *cleanupState) {
 
 func decodeRemainingRows(scratch []uint16, width, height, sstr int, state *cleanupState) {
 	rev := state.rev
+	mel := state.mel
+	run := state.run
+	// The reader window and the MEL run live in registers here. The reader is
+	// only synced when the window drops below 32 bits, which is what a per-quad
+	// fetch and advance did through the struct.
+	tmp, num := rev.tmp, rev.num
+
 	for y := 2; y < height; y += 2 {
 		cq := 0
 		sp := (y >> 1) * sstr
-		var word uint32
 		for x := 0; x < width; sp += 4 {
+			if num < 32 {
+				rev.tmp, rev.num = tmp, num
+				for rev.num < 32 && rev.pos >= 0 {
+					rev.readChunk()
+				}
+				tmp, num = rev.tmp, rev.num
+			}
+			word := uint32(tmp)
 			n0 := scratch[sp-sstr]
 			n1 := scratch[sp-sstr+2]
-			word = rev.fetch()
 			cq |= int((n0&0xA0)<<2) | int((n1&0x20)<<4)
 			t0 := VLCLookupTable1[cq+int(word&0x7F)]
 			if cq == 0 {
-				t0 = state.applyZeroRun(t0)
+				run -= 2
+				if run != -1 {
+					t0 = 0
+				}
+				if run < 0 {
+					run = mel.getRun()
+				}
 			}
 			scratch[sp] = uint16(t0)
 			x += 2
 			cq = int((t0&0x40)<<2) | int((t0&0x80)<<1)
 			cq |= int(n0 & 0x80)
 			cq |= int((n1&0xA0)<<2) | int((scratch[sp-sstr+4]&0x20)<<4)
-			word = rev.advance(uint32(t0 & 0x7))
+			tmp, num = advanceWindow(tmp, num, int(t0&0x7))
 
-			t1 := VLCLookupTable1[cq+int(word&0x7F)]
+			t1 := VLCLookupTable1[cq+int(uint32(tmp)&0x7F)]
 			if cq == 0 && x < width {
-				t1 = state.applyZeroRun(t1)
+				run -= 2
+				if run != -1 {
+					t1 = 0
+				}
+				if run < 0 {
+					run = mel.getRun()
+				}
 			}
 			if x >= width {
 				t1 = 0
@@ -306,29 +325,42 @@ func decodeRemainingRows(scratch []uint16, width, height, sstr int, state *clean
 			x += 2
 			cq = int((t1&0x40)<<2) | int((t1&0x80)<<1)
 			cq |= int(n1 & 0x80)
-			word = rev.advance(uint32(t1 & 0x7))
+			tmp, num = advanceWindow(tmp, num, int(t1&0x7))
 
-			uvlcMode := int((t0&0x8)<<3) | int((t1&0x8)<<4)
-			if uvlcMode == 0 {
-				continue
+			if uvlcMode := int((t0&0x8)<<3) | int((t1&0x8)<<4); uvlcMode != 0 {
+				entry := UVLCTbl1[uvlcMode+int(uint32(tmp)&0x3F)]
+				tmp, num = advanceWindow(tmp, num, entry.TotalPrefixLen())
+				totalSuffix := entry.TotalSuffixLen()
+				suffix := int(uint32(tmp) & uint32((1<<uint(totalSuffix))-1))
+				tmp, num = advanceWindow(tmp, num, totalSuffix)
+				u0SuffixLen := entry.U0SuffixLen()
+				u0 := entry.U0Prefix() + (suffix & ((1 << uint(u0SuffixLen)) - 1))
+				scratch[sp+1] = uint16(u0)
+				scratch[sp+3] = uint16(entry.U1Prefix() + (suffix >> uint(u0SuffixLen)))
 			}
-			u0, u1 := decodeUVLC(false, uvlcMode, rev, &word)
-			scratch[sp+1] = uint16(u0)
-			scratch[sp+3] = uint16(u1)
 		}
 		scratch[sp] = 0
 		scratch[sp+1] = 0
 	}
+
+	rev.tmp, rev.num = tmp, num
+	state.run = run
 }
 
-func decodeUVLC(initial bool, mode int, rev *reverseBitReader, word *uint32) (int, int) {
-	tableIndex := mode + int(*word&0x3F)
-	var entry UVLCDecodeEntry
-	if initial {
-		entry = UVLCTbl0[tableIndex]
-	} else {
-		entry = UVLCTbl1[tableIndex]
+// advanceWindow consumes n bits of the reader window. Consuming more than the
+// window holds empties it, which is what the reader does past a truncated
+// segment.
+func advanceWindow(tmp uint64, num, n int) (uint64, int) {
+	if n > num {
+		return 0, 0
 	}
+	return tmp >> uint(n), num - n
+}
+
+// decodeUVLC reads one [U0, U1] pair for the first row pair of a block. Later
+// row pairs decode it against the live window in decodeRemainingRows.
+func decodeUVLC(mode int, rev *reverseBitReader, word *uint32) (int, int) {
+	entry := UVLCTbl0[mode+int(*word&0x3F)]
 	*word = rev.advance(uint32(entry.TotalPrefixLen()))
 	totalSuffix := entry.TotalSuffixLen()
 	tmp := int(*word & uint32((1<<uint(totalSuffix))-1))
@@ -520,7 +552,7 @@ func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
 			_ = mel.getRun()
 		}
 	}
-	u0, u1 := decodeUVLC(true, uvlcMode, reverse, &word)
+	u0, u1 := decodeUVLC(uvlcMode, reverse, &word)
 	return cleanupTrace{
 		VLCVal:   vlcVal,
 		T0:       t0,
