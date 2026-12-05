@@ -7,6 +7,7 @@ import (
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
@@ -45,6 +46,13 @@ type TileDecoder struct {
 	// Error resilience
 	resilient bool // Enable error resilience mode
 	strict    bool // Strict mode: fail on any error
+
+	// standardMCT reports that no custom MCT will run at the codec level, so
+	// this tile applies the standard inverse irreversible ICT itself, on the
+	// float32 samples before they are rounded to integers.
+	standardMCT bool
+	// standardMCTApplied reports whether the tile actually ran that transform.
+	standardMCTApplied bool
 }
 
 // ComponentDecoder decodes a single component within a tile
@@ -67,6 +75,10 @@ type ComponentDecoder struct {
 
 	// Final decoded samples (after IDWT)
 	samples []int32
+
+	// Irreversible samples kept in the float32 domain until the inverse ICT
+	// has run, so a sample is rounded once, like opj_tcd_dc_level_shift_decode.
+	floatSamples []float32
 }
 
 // ResolutionLevel represents one resolution level of a component
@@ -315,6 +327,18 @@ func (td *TileDecoder) SetStrict(strict bool) {
 	}
 }
 
+// SetStandardMCT tells the tile decoder that the codec will not apply an MCT of
+// its own, so the standard inverse irreversible ICT belongs here, on the
+// float32 samples before the single rounding step.
+func (td *TileDecoder) SetStandardMCT(enable bool) {
+	td.standardMCT = enable
+}
+
+// StandardMCTApplied reports whether this tile ran the standard inverse ICT.
+func (td *TileDecoder) StandardMCTApplied() bool {
+	return td.standardMCTApplied
+}
+
 // Decode decodes the tile and returns the pixel data for each component
 func (td *TileDecoder) Decode() ([][]int32, error) {
 	// Initialize component decoders
@@ -416,10 +440,46 @@ func (td *TileDecoder) Decode() ([][]int32, error) {
 		// to match OpenJPEG pipeline: T1^-1 -> DWT^-1 -> MCT^-1 -> DC shift^-1
 		// td.levelShift(comp)
 
-		td.decodedData[i] = comp.samples
+		// Irreversible samples stay in the float32 domain until the inverse ICT
+		// has run, so they are rounded exactly once.
+		if td.cod.Transformation != 0 {
+			td.decodedData[i] = comp.samples
+		}
+	}
+
+	if td.cod.Transformation == 0 {
+		td.decodedData = td.finalizeIrreversibleSamples()
 	}
 
 	return td.decodedData, nil
+}
+
+// finalizeIrreversibleSamples applies the standard inverse ICT to the float32
+// samples, as opj_tcd_mct_decode does, and only then rounds them to integers
+// with opj_lrintf semantics. Both steps happen per tile in the reference.
+func (td *TileDecoder) finalizeIrreversibleSamples() [][]int32 {
+	floats := make([][]float32, len(td.components))
+	for i, comp := range td.components {
+		floats[i] = comp.floatSamples
+	}
+
+	if td.standardMCT && td.cod.MultipleComponentTransform == 1 && len(floats) == 3 &&
+		floats[0] != nil && floats[1] != nil && floats[2] != nil &&
+		td.components[0].width == td.components[1].width && td.components[0].width == td.components[2].width &&
+		td.components[0].height == td.components[1].height && td.components[0].height == td.components[2].height {
+		colorspace.ApplyInverseICTToFloatComponents(floats[0], floats[1], floats[2])
+		td.standardMCTApplied = true
+	}
+
+	result := make([][]int32, len(floats))
+	for i := range floats {
+		if floats[i] != nil {
+			result[i] = wavelet.ConvertFloat32ToInt32(floats[i])
+		} else {
+			result[i] = td.components[i].samples
+		}
+	}
+	return result
 }
 
 // decodeAllCodeBlocks decodes code-blocks for all components from packets
@@ -885,7 +945,9 @@ func (td *TileDecoder) applyIDWT(comp *ComponentDecoder) error {
 			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
 		}
 		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
-		comp.samples = wavelet.ConvertFloat32ToInt32(floatCoeffs)
+		// Keep the float32 samples: the inverse ICT runs on them before the one
+		// rounding step, matching opj_tcd_mct_decode then opj_tcd_dc_level_shift_decode.
+		comp.floatSamples = floatCoeffs
 		planepool.Release(comp.coefficients)
 		comp.coefficients = nil
 	default:

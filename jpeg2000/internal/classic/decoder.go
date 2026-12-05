@@ -43,6 +43,10 @@ type Decoder struct {
 	mctOffsets []int32
 	bindings   []mctBinding
 
+	// floatMCTApplied reports that every tile already ran the standard inverse
+	// ICT on its float32 samples, so no integer-domain MCT is left to apply.
+	floatMCTApplied bool
+
 	// Error resilience configuration
 	resilient bool // Enable error resilience mode (warnings instead of errors)
 	strict    bool // Strict mode: fail on any error (default: false for resilience)
@@ -585,12 +589,20 @@ func (d *Decoder) buildDecoderROIInfo() *t2.ROIInfo {
 }
 
 func (d *Decoder) decodeAllTiles(assembler *TileAssembler, roiInfo *t2.ROIInfo) error {
+	// A custom MCT runs at this level on assembled integers, so the standard
+	// inverse ICT must not also run inside the tiles.
+	standardMCT := len(d.bindings) == 0 && d.mctInverse == nil
+	floatMCTApplied := len(d.cs.Tiles) > 0
 	for tileIdx, tile := range d.cs.Tiles {
 		cod, qcd := d.resolveTileCODQCD(tile)
 		tileDecoder := t2.NewTileDecoder(tile, d.cs.SIZ, cod, qcd, roiInfo)
+		tileDecoder.SetStandardMCT(standardMCT)
 		tileData, err := tileDecoder.Decode()
 		if err != nil {
 			return fmt.Errorf("failed to decode tile %d: %w", tileIdx, err)
+		}
+		if !tileDecoder.StandardMCTApplied() {
+			floatMCTApplied = false
 		}
 		err = assembler.AssembleTile(tileIdx, tileData)
 		if err != nil {
@@ -600,6 +612,7 @@ func (d *Decoder) decodeAllTiles(assembler *TileAssembler, roiInfo *t2.ROIInfo) 
 			planepool.Release(plane)
 		}
 	}
+	d.floatMCTApplied = floatMCTApplied
 	return nil
 }
 
@@ -726,7 +739,10 @@ func (d *Decoder) applyDecoderStandardInverseMCT() {
 	if d.cs.COD.MultipleComponentTransform == 1 {
 		if d.cs.COD.Transformation == 1 {
 			colorspace.RCTInverseInPlace(d.data[0], d.data[1], d.data[2])
-		} else {
+		} else if !d.floatMCTApplied {
+			// The tiles normally run the inverse ICT on their float32 samples
+			// before rounding. This fallback covers streams where they could
+			// not, such as an irreversible component with no decomposition.
 			r, g, b := colorspace.ApplyInverseICTToComponents(d.data[0], d.data[1], d.data[2])
 			d.data[0], d.data[1], d.data[2] = r, g, b
 		}
