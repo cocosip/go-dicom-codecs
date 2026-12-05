@@ -56,7 +56,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			params:  lossless.NewLosslessParameters().WithComment(frozenComment),
 			samples: 1,
 			bits:    16,
-			want:    "8cc14f37f744e148e2e5a9e982c6f1ea904fa143e31ae79962a0fe608ff646aa",
+			want:    "f11c0e17ab3b4dfcd5775edd078a0b10e556d44f47f3b639f6cb339605814eae",
 		},
 		{
 			name:    "lossy_rgb_u8",

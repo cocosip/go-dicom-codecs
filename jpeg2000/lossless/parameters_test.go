@@ -9,20 +9,57 @@ import (
 func TestNewLosslessParametersMatchesDefaults(t *testing.T) {
 	params := NewLosslessParameters()
 
-	if params.Rate != 20 {
-		t.Fatalf("Rate = %d, want 20", params.Rate)
+	if params.Rate != 0 {
+		t.Fatalf("Rate = %d, want 0", params.Rate)
 	}
-	if !params.AppendLosslessLayer {
-		t.Fatal("AppendLosslessLayer = false, want true")
+	if params.AppendLosslessLayer {
+		t.Fatal("AppendLosslessLayer = true, want false")
 	}
 	if params.NumLayers != 1 {
-		t.Fatalf("NumLayers = %d, want 1 before rate-derived expansion", params.NumLayers)
+		t.Fatalf("NumLayers = %d, want 1", params.NumLayers)
+	}
+	if params.TargetRatio != 0 {
+		t.Fatalf("TargetRatio = %v, want 0", params.TargetRatio)
+	}
+	if params.UsePCRDOpt {
+		t.Fatal("UsePCRDOpt = true, want false")
+	}
+}
+
+func TestConfigureLosslessEncodeParamsDefaultsToSingleLayer(t *testing.T) {
+	codec := NewCodec()
+	params := NewLosslessParameters()
+	frameInfo := &dicomcodec.FrameInfo{
+		Width:  256,
+		Height: 256,
+
+		SamplesPerPixel: 1, BitDepth: pixel.BitDepth{BitsAllocated: 16, BitsStored: 12, HighBit: 11, IsSigned: pixel.Representation(0).IsSigned()}, PixelRepresentation: pixel.Representation(0), PlanarConfiguration: pixel.PlanarConfiguration(0), PhotometricInterpretation: *pixel.MustParsePhotometricInterpretation("MONOCHROME2"),
+	}
+
+	encParams := codec.configureLosslessEncodeParams(*frameInfo, params)
+
+	if encParams.NumLayers != 1 {
+		t.Fatalf("NumLayers = %d, want 1", encParams.NumLayers)
+	}
+	if encParams.TargetRatio != 0 {
+		t.Fatalf("TargetRatio = %v, want 0", encParams.TargetRatio)
+	}
+	if encParams.UsePCRDOpt {
+		t.Fatal("UsePCRDOpt = true, want false")
+	}
+	if len(encParams.LayerRates) != 0 {
+		t.Fatalf("LayerRates = %v, want none", encParams.LayerRates)
+	}
+	if encParams.AppendLosslessLayer {
+		t.Fatal("AppendLosslessLayer = true, want false")
 	}
 }
 
 func TestConfigureLosslessEncodeParamsExpandsLayers(t *testing.T) {
 	codec := NewCodec()
 	params := NewLosslessParameters()
+	params.Rate = 20
+	params.AppendLosslessLayer = true
 	frameInfo := &dicomcodec.FrameInfo{
 		Width:  852,
 		Height: 1100,
@@ -58,6 +95,8 @@ func TestConfigureLosslessEncodeParamsExpandsLayers(t *testing.T) {
 func TestConfigureLosslessEncodeParamsScalesFinalRateForStoredBits(t *testing.T) {
 	codec := NewCodec()
 	params := NewLosslessParameters()
+	params.Rate = 20
+	params.AppendLosslessLayer = true
 	frameInfo := &dicomcodec.FrameInfo{
 		Width:  288,
 		Height: 288,

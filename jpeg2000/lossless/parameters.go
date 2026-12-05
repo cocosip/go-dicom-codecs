@@ -27,7 +27,8 @@ type JPEG2000LosslessParameters struct {
 	AllowMCT bool
 
 	// Rate is the fo-dicom/OpenJPEG style target rate parameter.
-	// Effective target ratio ~= Rate * BitsStored / BitsAllocated. Default: 20.
+	// Effective target ratio ~= Rate * BitsStored / BitsAllocated. Default: 0
+	// (no rate target), which is the Lossless profile.
 	Rate int
 
 	// RateLevels is the fo-dicom/OpenJPEG layer ladder used with Rate.
@@ -48,7 +49,7 @@ type JPEG2000LosslessParameters struct {
 	UsePCRDOpt bool
 
 	// AppendLosslessLayer adds a final lossless layer (rate=0) after target-rate layers,
-	// mirroring OpenJPEG behavior when Rate>0 in lossless syntax.
+	// mirroring OpenJPEG behavior when Rate>0 in lossless syntax. Default: false.
 	AppendLosslessLayer bool
 
 	// Comment overrides the COM marker text written in the main header.
@@ -68,13 +69,13 @@ func NewLosslessParameters() *JPEG2000LosslessParameters {
 	return &JPEG2000LosslessParameters{
 		NumLevels:           5, // Default 5 decomposition levels (recommended)
 		AllowMCT:            true,
-		Rate:                20,
+		Rate:                0, // No rate target: a lossless codestream needs no truncation
 		RateLevels:          levels,
 		ProgressionOrder:    0, // LRCP
 		NumLayers:           1, // Single layer by default
 		TargetRatio:         0, // No target ratio
 		UsePCRDOpt:          false,
-		AppendLosslessLayer: true,
+		AppendLosslessLayer: false,
 		Comment:             jpeg2000.DefaultComment(),
 		params:              make(map[string]interface{}),
 	}
