@@ -1,8 +1,22 @@
 // Package colorspace provides color transform utilities for JPEG 2000.
 package colorspace
 
-import "math"
+import (
+	"math"
 
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/f32"
+)
+
+// OpenJPEG's inverse ICT coefficients, spelled exactly as opj_mct_decode_real
+// does: float32 literals 1.402f, 0.34413f, 0.71414f and 1.772f.
+const (
+	ictRCr float32 = 1.402
+	ictGCb float32 = 0.34413
+	ictGCr float32 = 0.71414
+	ictBCb float32 = 1.772
+)
+
+// OpenJPH's bit-exact ICT coefficients for the HT engine.
 var (
 	ictBetaCb   = math.Float32frombits(0x3f107833)
 	ictBetaCr   = math.Float32frombits(0x3f3698a6)
@@ -20,30 +34,54 @@ const (
 
 // ICTForwardFloat32 matches OpenJPH's scalar gen_ict_forward operation order.
 func ICTForwardFloat32(r, g, b float32) (y, cb, cr float32) {
-	y = float32Add(float32Add(float32Mul(ictAlphaR, r), float32Mul(ictAlphaG, g)), float32Mul(ictAlphaB, b))
-	cb = float32Mul(ictBetaCb, float32Sub(b, y))
-	cr = float32Mul(ictBetaCr, float32Sub(r, y))
+	y = f32.Add(f32.Add(f32.Mul(ictAlphaR, r), f32.Mul(ictAlphaG, g)), f32.Mul(ictAlphaB, b))
+	cb = f32.Mul(ictBetaCb, f32.Sub(b, y))
+	cr = f32.Mul(ictBetaCr, f32.Sub(r, y))
 	return
 }
 
 // ICTInverseFloat32 matches OpenJPH's scalar gen_ict_backward operation order.
 func ICTInverseFloat32(y, cb, cr float32) (r, g, b float32) {
-	g = float32Sub(float32Sub(y, float32Mul(ictGammaCrG, cr)), float32Mul(ictGammaCbG, cb))
-	r = float32Add(y, float32Mul(ictGammaCrR, cr))
-	b = float32Add(y, float32Mul(ictGammaCbB, cb))
+	g = f32.Sub(f32.Sub(y, f32.Mul(ictGammaCrG, cr)), f32.Mul(ictGammaCbG, cb))
+	r = f32.Add(y, f32.Mul(ictGammaCrR, cr))
+	b = f32.Add(y, f32.Mul(ictGammaCbB, cb))
 	return
 }
 
-func float32Add(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a + b))
+// ICTForwardFloat32OpenJPEG matches opj_mct_encode_real's scalar operation
+// order: OpenJPEG's decimal float32 literals and a separate addition per step.
+func ICTForwardFloat32OpenJPEG(r, g, b float32) (y, cb, cr float32) {
+	y = f32.Add(f32.Add(f32.Mul(r, 0.299), f32.Mul(g, 0.587)), f32.Mul(b, 0.114))
+	cb = f32.Add(f32.Add(f32.Mul(r, -0.16875), f32.Mul(g, -0.331260)), f32.Mul(b, 0.5))
+	cr = f32.Add(f32.Add(f32.Mul(r, 0.5), f32.Mul(g, -0.41869)), f32.Mul(b, -0.08131))
+	return
 }
 
-func float32Sub(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a - b))
+// ICTInverseFloat32OpenJPEG matches opj_mct_decode_real's scalar operation
+// order and decimal float32 coefficients.
+func ICTInverseFloat32OpenJPEG(y, cb, cr float32) (r, g, b float32) {
+	r = f32.Add(y, f32.Mul(cr, ictRCr))
+	g = f32.Sub(f32.Sub(y, f32.Mul(cb, ictGCb)), f32.Mul(cr, ictGCr))
+	b = f32.Add(y, f32.Mul(cb, ictBCb))
+	return
 }
 
-func float32Mul(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a * b))
+// ApplyInverseICTToFloatComponents converts YCbCr components to RGB in place,
+// keeping OpenJPEG's float32 domain so samples are rounded exactly once.
+func ApplyInverseICTToFloatComponents(y, cb, cr []float32) {
+	n := min(len(y), min(len(cb), len(cr)))
+	for i := 0; i < n; i++ {
+		y[i], cb[i], cr[i] = ICTInverseFloat32OpenJPEG(y[i], cb[i], cr[i])
+	}
+}
+
+// ApplyICTForwardFloat32OpenJPEG converts R, G, B to Y, Cb, Cr in place using
+// OpenJPEG's float32 operation order.
+func ApplyICTForwardFloat32OpenJPEG(r, g, b []float32) {
+	n := min(len(r), min(len(g), len(b)))
+	for i := 0; i < n; i++ {
+		r[i], g[i], b[i] = ICTForwardFloat32OpenJPEG(r[i], g[i], b[i])
+	}
 }
 
 // ICTForward applies the irreversible color transform (JPEG 2000 ICT).

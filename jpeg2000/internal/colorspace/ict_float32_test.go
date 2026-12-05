@@ -32,7 +32,7 @@ func ref32Mul(a, b float32) float32 { return math.Float32frombits(math.Float32bi
 
 func TestICTInverseFloat32MatchesOpenJPEG(t *testing.T) {
 	tests := []struct {
-		y, cb, cr                 float32
+		y, cb, cr           float32
 		rBits, gBits, bBits uint32
 	}{
 		{0, 0, 0, 0x00000000, 0x00000000, 0x00000000},
@@ -45,7 +45,7 @@ func TestICTInverseFloat32MatchesOpenJPEG(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		gotR, gotG, gotB := ICTInverseFloat32(tt.y, tt.cb, tt.cr)
+		gotR, gotG, gotB := ICTInverseFloat32OpenJPEG(tt.y, tt.cb, tt.cr)
 		wantR, wantG, wantB := openJPEGReferenceInverseICT(tt.y, tt.cb, tt.cr)
 
 		if math.Float32bits(gotR) != math.Float32bits(wantR) ||

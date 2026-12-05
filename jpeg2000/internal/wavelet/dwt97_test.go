@@ -2,15 +2,16 @@ package wavelet
 
 import (
 	"math"
+	"math/rand/v2"
 	"testing"
 )
 
 func TestForward97_1DUsesFloat32Arithmetic(t *testing.T) {
 	input := []float64{0, 17, 33, 71, 129, 251, 502, 777, 1023}
 	got := append([]float64(nil), input...)
-	want := forward97_1DFloat32(input, true)
+	want := referenceForward97_1DFloat32(input, true)
 
-	Forward97_1DWithParity(got, true)
+	Forward97_1DWithParity(got, true, OpenJPEG97)
 
 	for i := range got {
 		if got[i] != float64(want[i]) {
@@ -19,23 +20,17 @@ func TestForward97_1DUsesFloat32Arithmetic(t *testing.T) {
 	}
 }
 
-func TestFloat32LiftingOperationsRoundBeforeAddition(t *testing.T) {
-	// Multiplication rounds to one before addition. A fused multiply-add keeps
-	// the extra precision and produces a non-zero result on ARM64.
-	oneBelow := math.Float32frombits(0x3f7fffff)
-	oneAbove := math.Float32frombits(0x3f800001)
-	got := float32Add(-1, float32Mul(oneAbove, oneBelow))
-	if got != 0 {
-		t.Fatalf("stepwise float32 result = %08x, want zero", math.Float32bits(got))
-	}
-}
-
-func forward97_1DFloat32(input []float64, even bool) []float32 {
+// referenceForward97_1DFloat32 is an independent transcription of OpenJPEG's forward
+// scalar path, used to pin the merged OpenJPEG profile.
+func referenceForward97_1DFloat32(input []float64, even bool) []float32 {
 	data := make([]float32, len(input))
 	for i, v := range input {
 		data[i] = float32(v)
 	}
 	width := len(data)
+	if width <= 1 {
+		return data
+	}
 	var sn, dn int32
 	if even {
 		sn = int32((width + 1) >> 1)
@@ -143,7 +138,7 @@ func TestInverse97_1DMatchesReferenceDecode(t *testing.T) {
 			got := append([]float32(nil), tt.data...)
 			want := inverse97_1DFloat32(tt.data, tt.even)
 
-			Inverse97_1DFloat32WithParity(got, tt.even)
+			Inverse97_1DFloat32WithParity(got, tt.even, OpenJPEG97)
 
 			for i := range got {
 				if got[i] != want[i] {
@@ -159,7 +154,7 @@ func TestInverse97_1DWrapperUsesReferenceDecode(t *testing.T) {
 	got := append([]float64(nil), input...)
 	want32 := inverse97_1DFloat32([]float32{1.25, -2.5, 3.75, -4.5, 5.25}, false)
 
-	Inverse97_1DWithParity(got, false)
+	Inverse97_1DWithParity(got, false, OpenJPEG97)
 
 	for i := range got {
 		if got[i] != float64(want32[i]) {
@@ -179,7 +174,7 @@ func TestInverseMultilevel97MatchesReferenceDecode(t *testing.T) {
 	want := append([]float32(nil), input...)
 
 	inverse97_2DFloat32(want, width, height, width, false, true)
-	InverseMultilevel97Float32WithParity(got, width, height, 1, 1, 0)
+	InverseMultilevel97Float32WithParity(got, width, height, 1, 1, 0, OpenJPEG97)
 
 	for i := range got {
 		if got[i] != want[i] {
@@ -191,6 +186,9 @@ func TestInverseMultilevel97MatchesReferenceDecode(t *testing.T) {
 func inverse97_1DFloat32(input []float32, even bool) []float32 {
 	data := append([]float32(nil), input...)
 	width := len(data)
+	if width <= 1 {
+		return data
+	}
 	var sn, dn int32
 	if even {
 		sn = int32((width + 1) >> 1)
@@ -291,6 +289,53 @@ func decodeStep2Float32(data []float32, flStart, fwStart, end, m int32, c float3
 	}
 }
 
+// TestOpenJPEG97ProfileMatchesReferenceLineTransforms sweeps every short width
+// and both parities so the shared line transform keeps the classic engine's
+// exact bits, including the widths where the two engines' edge rules differ.
+func TestOpenJPEG97ProfileMatchesReferenceLineTransforms(t *testing.T) {
+	rng := rand.New(rand.NewPCG(97, 21))
+	for width := 0; width <= 33; width++ {
+		for _, even := range []bool{true, false} {
+			src := make([]float32, width)
+			for i := range src {
+				src[i] = (rng.Float32()*2 - 1) * 4096
+			}
+
+			wantForward := referenceForward97_1DFloat32(float64s(src), even)
+			gotForward := append([]float32(nil), src...)
+			Forward97_1DFloat32WithParity(gotForward, even, OpenJPEG97)
+			if len(gotForward) != len(wantForward) {
+				t.Fatalf("forward width %d even %v: length = %d, want %d",
+					width, even, len(gotForward), len(wantForward))
+			}
+			for i := range wantForward {
+				if math.Float32bits(gotForward[i]) != math.Float32bits(wantForward[i]) {
+					t.Fatalf("forward width %d even %v: sample %d = %08x, want %08x",
+						width, even, i, math.Float32bits(gotForward[i]), math.Float32bits(wantForward[i]))
+				}
+			}
+
+			wantInverse := inverse97_1DFloat32(src, even)
+			gotInverse := append([]float32(nil), src...)
+			Inverse97_1DFloat32WithParity(gotInverse, even, OpenJPEG97)
+			for i := range wantInverse {
+				if math.Float32bits(gotInverse[i]) != math.Float32bits(wantInverse[i]) {
+					t.Fatalf("inverse width %d even %v: sample %d = %08x, want %08x",
+						width, even, i, math.Float32bits(gotInverse[i]), math.Float32bits(wantInverse[i]))
+				}
+			}
+		}
+	}
+}
+
+func float64s(values []float32) []float64 {
+	out := make([]float64, len(values))
+	for i, v := range values {
+		out[i] = float64(v)
+	}
+	return out
+}
+
 // TestSubbandEnergy97 tests that energy is concentrated in LL subband
 func TestSubbandEnergy97(t *testing.T) {
 	width, height := 32, 32
@@ -305,7 +350,7 @@ func TestSubbandEnergy97(t *testing.T) {
 	}
 
 	// Forward transform
-	Forward97_2D(data, width, height, width)
+	Forward97_2D(data, width, height, width, OpenJPEG97)
 
 	// Calculate energy in each subband
 	nL := (width + 1) / 2
@@ -367,20 +412,28 @@ func TestSubbandEnergy97(t *testing.T) {
 
 // TestEdgeCases97 tests edge cases for 9/7 transform
 func TestEdgeCases97(t *testing.T) {
-	t.Run("Size 1", func(t *testing.T) {
+	t.Run("Size 1 OpenJPEG", func(t *testing.T) {
 		data := []float64{42.5}
-		Forward97_1D(data)
+		Forward97_1D(data, OpenJPEG97)
 		// Size 1 should remain unchanged
 		if data[0] != 42.5 {
 			t.Errorf("Size 1 changed: got %f, want 42.5", data[0])
 		}
 	})
 
-	t.Run("Size 2", func(t *testing.T) {
+	t.Run("Size 1 OpenJPH odd origin", func(t *testing.T) {
+		data := []float32{0.375}
+		Forward97_1DFloat32WithParity(data, false, OpenJPH97)
+		if bits := math.Float32bits(data[0]); bits != 0x3f400000 {
+			t.Errorf("OpenJPH single-sample forward bits = %08x, want 0x3f400000", bits)
+		}
+	})
+
+	t.Run("Size 2 OpenJPEG", func(t *testing.T) {
 		data := []float64{10.5, 20.5}
 		want := inverse97_1DFloat32([]float32{10.5, 20.5}, true)
 
-		Inverse97_1D(data)
+		Inverse97_1D(data, OpenJPEG97)
 
 		for i := range data {
 			if data[i] != float64(want[i]) {
@@ -390,9 +443,23 @@ func TestEdgeCases97(t *testing.T) {
 		}
 	})
 
+	t.Run("Size 2 OpenJPH", func(t *testing.T) {
+		data := []float32{10.5, 20.5}
+		want := []uint32{0x3e7fffe0, 0x41a60001}
+
+		Inverse97_1DFloat32WithParity(data, true, OpenJPH97)
+
+		for i := range data {
+			if bits := math.Float32bits(data[i]); bits != want[i] {
+				t.Errorf("OpenJPH decode bits at %d: got %08x, want %08x",
+					i, bits, want[i])
+			}
+		}
+	})
+
 	t.Run("All zeros", func(t *testing.T) {
 		data := make([]float64, 16)
-		Forward97_1D(data)
+		Forward97_1D(data, OpenJPEG97)
 
 		// All zeros should remain zeros
 		for i, v := range data {
@@ -408,10 +475,10 @@ func TestEdgeCases97(t *testing.T) {
 			data[i] = 100.5
 		}
 
-		Forward97_1D(data)
+		Forward97_1D(data, OpenJPEG97)
 
-		// The OpenJPEG-compatible 9/7 path operates on float32 samples. ARM64
-		// rounding can leave residuals slightly above 1e-6 for a constant signal.
+		// The 9/7 path operates on float32 samples. ARM64 rounding can leave
+		// residuals slightly above 1e-6 for a constant signal.
 		nL := (len(data) + 1) / 2
 		for i := nL; i < len(data); i++ {
 			if math.Abs(data[i]) > 1e-5 {
@@ -472,8 +539,8 @@ func TestConversionFunctions(t *testing.T) {
 	})
 }
 
-// TestLossyNature97 tests that OpenJPEG's irreversible decode path is lossy
-// and deterministic when converted back to integer samples.
+// TestLossyNature97 tests that the irreversible decode path is lossy and
+// deterministic when converted back to integer samples.
 func TestLossyNature97(t *testing.T) {
 	width, height := 32, 32
 	size := width * height
@@ -486,10 +553,10 @@ func TestLossyNature97(t *testing.T) {
 
 	data := ConvertInt32ToFloat32(original)
 
-	ForwardMultilevel97Float32WithParity(data, width, height, 2, 0, 0)
-	InverseMultilevel97Float32WithParity(data, width, height, 2, 0, 0)
+	ForwardMultilevel97Float32WithParity(data, width, height, 2, 0, 0, OpenJPEG97)
+	InverseMultilevel97Float32WithParity(data, width, height, 2, 0, 0, OpenJPEG97)
 
-	result := ConvertFloat32ToInt32(data)
+	result := ConvertFloat32ToInt32(data, 0)
 
 	// Calculate error
 	differences := 0
@@ -511,7 +578,7 @@ func TestLossyNature97(t *testing.T) {
 	t.Logf("Max error: %d", maxError)
 
 	if differences == 0 {
-		t.Fatal("expected irreversible OpenJPEG 9/7 decode path to lose information")
+		t.Fatal("expected irreversible 9/7 decode path to lose information")
 	}
 	if maxError == 0 {
 		t.Fatal("expected non-zero maximum error")
@@ -531,7 +598,7 @@ func Benchmark97_1D(b *testing.B) {
 
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				Forward97_1D(data)
+				Forward97_1D(data, OpenJPEG97)
 			}
 		})
 	}
@@ -558,7 +625,7 @@ func Benchmark97_2D(b *testing.B) {
 
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				Forward97_2D(data, tt.width, tt.height, tt.width)
+				Forward97_2D(data, tt.width, tt.height, tt.width, OpenJPEG97)
 			}
 		})
 	}

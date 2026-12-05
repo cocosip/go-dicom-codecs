@@ -3,7 +3,7 @@ package classic
 import (
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/codestreamgen"
 )
 

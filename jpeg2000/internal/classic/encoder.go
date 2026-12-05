@@ -10,11 +10,11 @@ import (
 
 	"github.com/cocosip/go-dicom-codecs/internal/version"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t2"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 )
 
 
@@ -195,21 +195,8 @@ func (e *Encoder) applyIrreversibleMCT() [][]float32 {
 	r := wavelet.ConvertInt32ToFloat32(e.data[0])
 	g := wavelet.ConvertInt32ToFloat32(e.data[1])
 	b := wavelet.ConvertInt32ToFloat32(e.data[2])
-	for i := range r {
-		red, green, blue := r[i], g[i], b[i]
-		r[i] = float32Add(float32Add(float32Mul(red, 0.299), float32Mul(green, 0.587)), float32Mul(blue, 0.114))
-		g[i] = float32Add(float32Add(float32Mul(red, -0.16875), float32Mul(green, -0.331260)), float32Mul(blue, 0.5))
-		b[i] = float32Add(float32Add(float32Mul(red, 0.5), float32Mul(green, -0.41869)), float32Mul(blue, -0.08131))
-	}
+	colorspace.ApplyICTForwardFloat32OpenJPEG(r, g, b)
 	return [][]float32{r, g, b}
-}
-
-func float32Add(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a + b))
-}
-
-func float32Mul(a, b float32) float32 {
-	return math.Float32frombits(math.Float32bits(a * b))
 }
 
 // validateParams validates encoding parameters
@@ -1983,7 +1970,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 	if e.params.NumLevels == 0 {
 		transformed := make([][]int32, len(tileData))
 		for c := range tileData {
-			transformed[c] = wavelet.ConvertFloat32ToInt32(tileData[c])
+			transformed[c] = wavelet.ConvertFloat32ToInt32(tileData[c], 0)
 		}
 		return transformed
 	}
@@ -1994,7 +1981,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 	for c := 0; c < len(tileData); c++ {
 		// OpenJPEG stores irreversible tile samples as OPJ_FLOAT32 through DWT and T1 input.
 		// Apply forward multilevel 9/7 DWT
-		wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0)
+		wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.OpenJPEG97)
 		// Apply quantization per subband using float coefficients
 		transformed[c] = e.applyQuantizationBySubbandFloat(tileData[c], width, height, x0, y0, stepSizes)
 	}

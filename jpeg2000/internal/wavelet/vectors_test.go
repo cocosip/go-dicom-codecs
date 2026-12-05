@@ -60,11 +60,11 @@ func TestIrreversible97ScalarFloatBits(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := append([]float32(nil), tt.input...)
-			Forward97_1DFloat32WithParity(got, tt.even)
+			Forward97_1DFloat32WithParity(got, tt.even, OpenJPH97)
 			if bits := float32Bits(got); !reflect.DeepEqual(bits, tt.wantForward) {
 				t.Fatalf("forward bits = %08x, want %08x", bits, tt.wantForward)
 			}
-			Inverse97_1DFloat32WithParity(got, tt.even)
+			Inverse97_1DFloat32WithParity(got, tt.even, OpenJPH97)
 			if bits := float32Bits(got); !reflect.DeepEqual(bits, tt.wantInverse) {
 				t.Fatalf("inverse bits = %08x, want %08x", bits, tt.wantInverse)
 			}
@@ -95,11 +95,11 @@ func TestIrreversible97OddOrigin2DFloatBits(t *testing.T) {
 		0xbf000002, 0x33800000, 0x3efe0000,
 	}
 
-	Forward97_2DFloat32WithParity(got, 3, 5, 3, false, false)
+	Forward97_2DFloat32WithParity(got, 3, 5, 3, false, false, OpenJPH97)
 	if bits := float32Bits(got); !reflect.DeepEqual(bits, wantForward) {
 		t.Errorf("forward bits = %08x, want %08x", bits, wantForward)
 	}
-	Inverse97_2DFloat32WithParity(got, 3, 5, 3, false, false)
+	Inverse97_2DFloat32WithParity(got, 3, 5, 3, false, false, OpenJPH97)
 	if bits := float32Bits(got); !reflect.DeepEqual(bits, wantInverse) {
 		t.Errorf("inverse bits = %08x, want %08x", bits, wantInverse)
 	}

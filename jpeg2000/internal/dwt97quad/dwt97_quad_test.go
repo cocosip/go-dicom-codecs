@@ -5,9 +5,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	classicwavelet "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt97quad"
-	htwavelet "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 
@@ -81,24 +80,38 @@ type engine97 struct {
 func engines97() []engine97 {
 	return []engine97{
 		{
-			name:      "ht",
-			forward:   htwavelet.Forward97_1DFloat32WithParity,
-			inverse:   htwavelet.Inverse97_1DFloat32WithParity,
-			lowScale:  float32(htwavelet.K97),
-			highScale: float32(1) / float32(htwavelet.K97),
-			forward2D: htwavelet.Forward97_2DFloat32WithParity,
-			inverse2D: htwavelet.Inverse97_2DFloat32WithParity,
+			name: "ht",
+			forward: func(data []float32, even bool) {
+				wavelet.Forward97_1DFloat32WithParity(data, even, wavelet.OpenJPH97)
+			},
+			inverse: func(data []float32, even bool) {
+				wavelet.Inverse97_1DFloat32WithParity(data, even, wavelet.OpenJPH97)
+			},
+			lowScale:  float32(wavelet.K97),
+			highScale: wavelet.OpenJPH97.HighScale,
+			forward2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
+				wavelet.Forward97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPH97)
+			},
+			inverse2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
+				wavelet.Inverse97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPH97)
+			},
 		},
 		{
-			name:     "classic",
-			forward:  classicwavelet.Forward97_1DFloat32WithParity,
-			inverse:  classicwavelet.Inverse97_1DFloat32WithParity,
-			lowScale: float32(classicwavelet.K97),
-			// The classic engine keeps two_invK unexported; the 2D wiring test
-			// drives the real constant, and the line reference below pins it.
-			highScale: float32(1.625732422),
-			forward2D: classicwavelet.Forward97_2DFloat32WithParity,
-			inverse2D: classicwavelet.Inverse97_2DFloat32WithParity,
+			name: "classic",
+			forward: func(data []float32, even bool) {
+				wavelet.Forward97_1DFloat32WithParity(data, even, wavelet.OpenJPEG97)
+			},
+			inverse: func(data []float32, even bool) {
+				wavelet.Inverse97_1DFloat32WithParity(data, even, wavelet.OpenJPEG97)
+			},
+			lowScale:  float32(wavelet.K97),
+			highScale: wavelet.OpenJPEG97.HighScale,
+			forward2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
+				wavelet.Forward97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPEG97)
+			},
+			inverse2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
+				wavelet.Inverse97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPEG97)
+			},
 		},
 	}
 }

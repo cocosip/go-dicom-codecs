@@ -1,28 +1,52 @@
-// Package wavelet implements discrete wavelet transforms used by JPEG 2000.
 package wavelet
 
 import (
 	"math"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt97quad"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/f32"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 
 // DWT97 implements the 9/7 irreversible wavelet transform
 // Used for lossy JPEG 2000 compression
 // Reference: ISO/IEC 15444-1:2019 Annex F
-// The arithmetic and boundary behavior follow OpenJPH 0.30.1.
 
 // 9/7 filter coefficients (Cohen-Daubechies-Feauveau)
 const (
-	// OpenJPH's default irreversible 9/7 lifting coefficients.
+	// From OpenJPEG table F.4 from the standard
 	alpha97 = -1.586134342 // opj_dwt_alpha
 	beta97  = -0.052980118 // opj_dwt_beta
 	gamma97 = 0.882911075  // opj_dwt_gamma
 	delta97 = 0.443506852  // opj_dwt_delta
 
-	K97    = 1.230174105
-	invK97 = 0.812893066
+	// Normalization factors
+	K97    = 1.230174105 // opj_K
+	invK97 = 0.812893066 // opj_invK = 1.0 / 1.230174105
+	// twoInvK97 is OpenJPEG's historic high-pass decode scale
+	// (BUG_WEIRD_TWO_INVK). OpenJPH uses the exact 1/K instead.
+	twoInvK97 = 1.625732422
+)
+
+// Profile carries the values that differ between the two engines. The lifting
+// steps themselves are shared; only the synthesis high-pass scale and the
+// one-sample parity rule are engine-specific.
+type Profile struct {
+	// HighScale multiplies the high-pass band during synthesis.
+	HighScale float32
+	// ScaleSingleSample enables the HT engine's one-sample parity scaling:
+	// an odd-origin single sample doubles on analysis and halves on synthesis.
+	ScaleSingleSample bool
+}
+
+var (
+	// OpenJPEG97 matches the classic engine's opj_dwt_decode_1_97 scaling.
+	OpenJPEG97 = Profile{HighScale: float32(twoInvK97)}
+	// OpenJPH97 matches the HT engine's exact 1/K synthesis scale.
+	OpenJPH97 = Profile{
+		HighScale:         float32(1) / float32(K97),
+		ScaleSingleSample: true,
+	}
 )
 
 // Forward97_1D performs the forward 9/7 wavelet transform on a 1D signal
@@ -31,33 +55,31 @@ const (
 // Output: first half = L (approximation), second half = H (detail)
 //
 // Note: Uses floating-point arithmetic (irreversible/lossy)
-func Forward97_1D(data []float64) {
-	Forward97_1DWithParity(data, true)
+func Forward97_1D(data []float64, p Profile) {
+	Forward97_1DWithParity(data, true, p)
 }
 
 // Forward97_1DWithParity performs the forward 9/7 wavelet transform on a 1D signal.
 // even=true means low-pass starts at even indices (cas=0). even=false means odd (cas=1).
-//
-// The operation order matches OpenJPH's scalar irreversible analysis transform.
-func Forward97_1DWithParity(data []float64, even bool) {
+func Forward97_1DWithParity(data []float64, even bool, p Profile) {
 	floatData := ConvertFloat64ToFloat32(data)
-	Forward97_1DFloat32WithParity(floatData, even)
+	Forward97_1DFloat32WithParity(floatData, even, p)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
 }
 
-// Forward97_1DFloat32WithParity performs OpenJPH's forward 9/7 transform on float32 data.
-func Forward97_1DFloat32WithParity(data []float32, even bool) {
-	forward97_1DFloat32(data, even, nil)
+// Forward97_1DFloat32WithParity performs the forward 9/7 transform on float32 data.
+func Forward97_1DFloat32WithParity(data []float32, even bool, p Profile) {
+	forward97_1DFloat32(data, nil, even, p)
 }
 
 // forward97_1DFloat32 takes the deinterleave scratch from the caller, so a 2D
 // pass reuses one buffer per line instead of allocating one per transform.
-func forward97_1DFloat32(data []float32, even bool, scratch []float32) {
+func forward97_1DFloat32(data, scratch []float32, even bool, p Profile) {
 	width := len(data)
 	if width == 1 {
-		if !even {
+		if p.ScaleSingleSample && !even {
 			data[0] *= 2
 		}
 		return
@@ -76,7 +98,7 @@ func forward97_1DFloat32(data []float32, even bool, scratch []float32) {
 		dn = int32(width) - sn
 	}
 
-	// Work directly on interleaved data, matching OpenJPH's scalar path.
+	// Work directly on interleaved data, matching the scalar C references.
 	var a, b int32
 	if even {
 		a = 0 // Low-pass at even indices
@@ -117,18 +139,18 @@ func encodeStep2_97Float32(data []float32, flStart, fwStart int32, end, m int32,
 	if imax > 0 {
 		fw := fwStart
 		fl := flStart
-		data[fw-1] = float32Add(data[fw-1], float32Mul(float32Add(data[fl], data[fw]), c32))
+		data[fw-1] = f32.Add(data[fw-1], f32.Mul(f32.Add(data[fl], data[fw]), c32))
 		fw += 2
 
 		for i := int32(1); i < imax; i++ {
-			data[fw-1] = float32Add(data[fw-1], float32Mul(float32Add(data[fw-2], data[fw]), c32))
+			data[fw-1] = f32.Add(data[fw-1], f32.Mul(f32.Add(data[fw-2], data[fw]), c32))
 			fw += 2
 		}
 	}
 
 	if m < end {
 		fw := fwStart + 2*m
-		data[fw-1] = float32Add(data[fw-1], float32Mul(float32Mul(2, data[fw-2]), c32))
+		data[fw-1] = f32.Add(data[fw-1], f32.Mul(f32.Mul(2, data[fw-2]), c32))
 	}
 }
 
@@ -140,15 +162,15 @@ func encodeStep1Combined97Float32(data []float32, itersC1, itersC2 int32, c1, c2
 	var i int32
 	fw := int32(0)
 	for i = 0; i < itersCommon; i++ {
-		data[fw] = float32Mul(data[fw], c1f)
-		data[fw+1] = float32Mul(data[fw+1], c2f)
+		data[fw] = f32.Mul(data[fw], c1f)
+		data[fw+1] = f32.Mul(data[fw+1], c2f)
 		fw += 2
 	}
 
 	if i < itersC1 {
-		data[fw] = float32Mul(data[fw], c1f)
+		data[fw] = f32.Mul(data[fw], c1f)
 	} else if i < itersC2 {
-		data[fw+1] = float32Mul(data[fw+1], c2f)
+		data[fw+1] = f32.Mul(data[fw+1], c2f)
 	}
 }
 
@@ -191,44 +213,37 @@ func min32(a, b int32) int32 {
 // Reconstructs the original signal from L and H subbands
 // Input: data with first half = L, second half = H (will be modified in-place)
 // Output: reconstructed signal
-func Inverse97_1D(data []float64) {
-	Inverse97_1DWithParity(data, true)
+func Inverse97_1D(data []float64, p Profile) {
+	Inverse97_1DWithParity(data, true, p)
 }
 
 // Inverse97_1DWithParity performs the inverse 9/7 wavelet transform on a 1D signal.
 // even=true means low-pass starts at even indices (cas=0). even=false means odd (cas=1).
-//
-// This reverses the OpenJPH forward transform with float32 operation order.
-func Inverse97_1DWithParity(data []float64, even bool) {
+func Inverse97_1DWithParity(data []float64, even bool, p Profile) {
 	floatData := ConvertFloat64ToFloat32(data)
-	Inverse97_1DFloat32WithParity(floatData, even)
+	Inverse97_1DFloat32WithParity(floatData, even, p)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
 }
 
-// Inverse97_1DFloat32WithParity performs OpenJPH's scalar irreversible 9/7
-// synthesis with symmetric extension and float32 operation order.
 // Inverse97_1DFloat32WithParity applies the inverse 9/7 transform to one line.
-func Inverse97_1DFloat32WithParity(data []float32, even bool) {
+func Inverse97_1DFloat32WithParity(data []float32, even bool, p Profile) {
 	tmp := make([]float32, len(data))
-	inverse97_1D(data, tmp, even)
+	inverse97_1D(data, tmp, even, p)
 }
-
-// htInverseHighScale is the high-pass synthesis scale the scalar line transform
-// computes as 1/K. The quad path shares it so both scale identically.
-var htInverseHighScale = float32(1) / float32(K97)
 
 // inverse97_1D applies the inverse 9/7 transform in place on data, using tmp
 // for the final interleave. Both halves stay in data, so no per-line copies
-// are made for the lifting steps or the output.
-func inverse97_1D(data, tmp []float32, even bool) {
+// are made for the lifting steps or the output. The profile supplies the
+// engine's synthesis high-pass scale.
+func inverse97_1D(data, tmp []float32, even bool, p Profile) {
 	width := len(data)
 	if width == 0 {
 		return
 	}
 	if width == 1 {
-		if !even {
+		if p.ScaleSingleSample && !even {
 			data[0] *= 0.5
 		}
 		return
@@ -244,12 +259,11 @@ func inverse97_1D(data, tmp []float32, even bool) {
 	high := data[lowCount:]
 
 	k := float32(K97)
-	kInv := float32(1) / k
 	for i := range low {
-		low[i] = float32Mul(low[i], k)
+		low[i] = f32.Mul(low[i], k)
 	}
 	for i := range high {
-		high[i] = float32Mul(high[i], kInv)
+		high[i] = f32.Mul(high[i], p.HighScale)
 	}
 
 	steps := [...]float32{float32(delta97), float32(gamma97), float32(beta97), float32(alpha97)}
@@ -263,7 +277,7 @@ func inverse97_1D(data, tmp []float32, even bool) {
 		for i := range augmented {
 			left := symmetric97(other, start+i-1)
 			right := symmetric97(other, start+i)
-			augmented[i] = float32Sub(augmented[i], float32Mul(coefficient, float32Add(left, right)))
+			augmented[i] = f32.Sub(augmented[i], f32.Mul(coefficient, f32.Add(left, right)))
 		}
 		augmented, other = other, augmented
 		stepEven = !stepEven
@@ -288,6 +302,7 @@ func inverse97_1D(data, tmp []float32, even bool) {
 	}
 	copy(data, tmp[:width])
 }
+
 func symmetric97(values []float32, index int) float32 {
 	if index < 0 {
 		return values[0]
@@ -299,23 +314,22 @@ func symmetric97(values []float32, index int) float32 {
 }
 
 // Forward97_2D performs the forward 9/7 wavelet transform on a 2D image
-func Forward97_2D(data []float64, width, height, stride int) {
-	Forward97_2DWithParity(data, width, height, stride, true, true)
+func Forward97_2D(data []float64, width, height, stride int, p Profile) {
+	Forward97_2DWithParity(data, width, height, stride, true, true, p)
 }
 
 // Forward97_2DWithParity performs the forward 9/7 wavelet transform on a 2D image
-// IMPORTANT: OpenJPH analysis produces vertical lifting results before applying
-// the horizontal transform to each resulting line.
-func Forward97_2DWithParity(data []float64, width, height, stride int, evenRow, evenCol bool) {
+// IMPORTANT: Analysis runs VERTICAL (columns) first, then HORIZONTAL (rows).
+func Forward97_2DWithParity(data []float64, width, height, stride int, evenRow, evenCol bool, p Profile) {
 	floatData := ConvertFloat64ToFloat32(data)
-	Forward97_2DFloat32WithParity(floatData, width, height, stride, evenRow, evenCol)
+	Forward97_2DFloat32WithParity(floatData, width, height, stride, evenRow, evenCol, p)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
 }
 
-// Forward97_2DFloat32WithParity performs OpenJPH's forward 9/7 transform on float32 data.
-func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, evenRow, evenCol bool) {
+// Forward97_2DFloat32WithParity performs the forward 9/7 transform on float32 data.
+func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, evenRow, evenCol bool, p Profile) {
 	if width <= 1 && height <= 1 {
 		return
 	}
@@ -331,7 +345,7 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 		} else {
 			scratch := make([]float32, max(width, height))
 			waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
-				forward97_1DFloat32(line, evenCol, scratch)
+				forward97_1DFloat32(line, scratch, evenCol, p)
 			})
 		}
 	}
@@ -341,45 +355,43 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 	if width > 1 {
 		scratch := make([]float32, width)
 		for y := 0; y < height; y++ {
-			forward97_1DFloat32(data[y*stride:y*stride+width], evenRow, scratch)
+			forward97_1DFloat32(data[y*stride:y*stride+width], scratch, evenRow, p)
 		}
 	}
 }
 
 // Inverse97_2D performs the inverse 9/7 wavelet transform on a 2D image
-func Inverse97_2D(data []float64, width, height, stride int) {
-	Inverse97_2DWithParity(data, width, height, stride, true, true)
+func Inverse97_2D(data []float64, width, height, stride int, p Profile) {
+	Inverse97_2DWithParity(data, width, height, stride, true, true, p)
 }
 
 // Inverse97_2DWithParity performs the inverse 9/7 wavelet transform on a 2D image
 // IMPORTANT: Inverse order - HORIZONTAL (rows) first, then VERTICAL (columns).
-func Inverse97_2DWithParity(data []float64, width, height, stride int, evenRow, evenCol bool) {
+func Inverse97_2DWithParity(data []float64, width, height, stride int, evenRow, evenCol bool, p Profile) {
 	floatData := ConvertFloat64ToFloat32(data)
-	Inverse97_2DFloat32WithParity(floatData, width, height, stride, evenRow, evenCol)
+	Inverse97_2DFloat32WithParity(floatData, width, height, stride, evenRow, evenCol, p)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
 }
 
 // ForwardMultilevel97 performs multilevel 9/7 wavelet decomposition
-func ForwardMultilevel97(data []float64, width, height, levels int) {
-	ForwardMultilevel97WithParity(data, width, height, levels, 0, 0)
+func ForwardMultilevel97(data []float64, width, height, levels int, p Profile) {
+	ForwardMultilevel97WithParity(data, width, height, levels, 0, 0, p)
 }
 
 // ForwardMultilevel97WithParity performs multilevel 9/7 wavelet decomposition with origin parity
-func ForwardMultilevel97WithParity(data []float64, width, height, levels int, x0, y0 int) {
+func ForwardMultilevel97WithParity(data []float64, width, height, levels int, x0, y0 int, p Profile) {
 	floatData := ConvertFloat64ToFloat32(data)
-	ForwardMultilevel97Float32WithParity(floatData, width, height, levels, x0, y0)
+	ForwardMultilevel97Float32WithParity(floatData, width, height, levels, x0, y0, p)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
 }
 
-// Inverse97_2DFloat32WithParity applies OpenJPH synthesis in horizontal then
-// vertical order.
-// Inverse97_2DFloat32WithParity runs the inverse 9/7 transform over the rows
-// and then the columns, allocating the line scratch once per pass.
-func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, evenRow, evenCol bool) {
+// Inverse97_2DFloat32WithParity applies synthesis in horizontal then vertical
+// order, allocating the line scratch once per pass.
+func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, evenRow, evenCol bool, p Profile) {
 	if width <= 1 && height <= 1 {
 		return
 	}
@@ -392,7 +404,7 @@ func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 
 	if width > 1 {
 		for y := 0; y < height; y++ {
-			inverse97_1D(data[y*stride:y*stride+width], tmp[:width], evenRow)
+			inverse97_1D(data[y*stride:y*stride+width], tmp[:width], evenRow, p)
 		}
 	}
 
@@ -401,18 +413,18 @@ func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 		// quad block. Every other shape keeps the scalar line loop.
 		if evenCol && height > 2 {
 			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {
-				dwt97quad.Inverse97Quads(block, out, quads, height, float32(K97), htInverseHighScale)
+				dwt97quad.Inverse97Quads(block, out, quads, height, float32(K97), p.HighScale)
 			})
 		} else {
 			waveletcol.ForColumns(data, width, height, stride, func(line []float32) {
-				inverse97_1D(line, tmp[:height], evenCol)
+				inverse97_1D(line, tmp[:height], evenCol, p)
 			})
 		}
 	}
 }
 
-// ForwardMultilevel97Float32WithParity performs OpenJPH's multilevel 9/7 decomposition.
-func ForwardMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int) {
+// ForwardMultilevel97Float32WithParity performs multilevel 9/7 decomposition.
+func ForwardMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int, p Profile) {
 	originalStride := width
 	curWidth := width
 	curHeight := height
@@ -427,29 +439,29 @@ func ForwardMultilevel97Float32WithParity(data []float32, width, height, levels 
 		evenRow := isEven(curX0)
 		evenCol := isEven(curY0)
 
-		Forward97_2DFloat32WithParity(data, curWidth, curHeight, originalStride, evenRow, evenCol)
+		Forward97_2DFloat32WithParity(data, curWidth, curHeight, originalStride, evenRow, evenCol, p)
 
 		curWidth, curHeight, curX0, curY0 = nextLowpassWindow(curWidth, curHeight, curX0, curY0)
 	}
 }
 
 // InverseMultilevel97 performs multilevel 9/7 wavelet reconstruction
-func InverseMultilevel97(data []float64, width, height, levels int) {
-	InverseMultilevel97WithParity(data, width, height, levels, 0, 0)
+func InverseMultilevel97(data []float64, width, height, levels int, p Profile) {
+	InverseMultilevel97WithParity(data, width, height, levels, 0, 0, p)
 }
 
 // InverseMultilevel97WithParity performs multilevel 9/7 wavelet reconstruction with origin parity
-func InverseMultilevel97WithParity(data []float64, width, height, levels int, x0, y0 int) {
+func InverseMultilevel97WithParity(data []float64, width, height, levels int, x0, y0 int, p Profile) {
 	floatData := ConvertFloat64ToFloat32(data)
-	InverseMultilevel97Float32WithParity(floatData, width, height, levels, x0, y0)
+	InverseMultilevel97Float32WithParity(floatData, width, height, levels, x0, y0, p)
 	for i, v := range floatData {
 		data[i] = float64(v)
 	}
 }
 
-// InverseMultilevel97Float32WithParity reconstructs OpenJPH irreversible
-// decoder samples from dequantized float32 subbands.
-func InverseMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int) {
+// InverseMultilevel97Float32WithParity reconstructs irreversible decoder
+// samples from dequantized float32 subbands.
+func InverseMultilevel97Float32WithParity(data []float32, width, height, levels int, x0, y0 int, p Profile) {
 	originalStride := width
 
 	levelWidths := make([]int, levels+1)
@@ -473,7 +485,7 @@ func InverseMultilevel97Float32WithParity(data []float32, width, height, levels 
 		evenRow := isEven(levelX0[level])
 		evenCol := isEven(levelY0[level])
 
-		Inverse97_2DFloat32WithParity(data, curWidth, curHeight, originalStride, evenRow, evenCol)
+		Inverse97_2DFloat32WithParity(data, curWidth, curHeight, originalStride, evenRow, evenCol, p)
 	}
 }
 
@@ -486,7 +498,7 @@ func ConvertInt32ToFloat64(data []int32) []float64 {
 	return result
 }
 
-// ConvertInt32ToFloat32 converts a slice of int32 to OpenJPEG's irreversible sample type.
+// ConvertInt32ToFloat32 converts a slice of int32 to the irreversible sample type.
 func ConvertInt32ToFloat32(data []int32) []float32 {
 	result := make([]float32, len(data))
 	for i, v := range data {
@@ -495,19 +507,50 @@ func ConvertInt32ToFloat32(data []int32) []float32 {
 	return result
 }
 
-// ConvertFloat32ToInt32 mirrors the x64 OpenJPH irreversible output
-// conversion from normalized float samples to centered integer samples.
+// ConvertFloat32ToInt32 rounds irreversible samples to integers. A bitDepth of
+// zero keeps OpenJPEG's scale-free finalization; a positive depth first scales
+// by 1<<bitDepth, matching OpenJPH's output convention.
 func ConvertFloat32ToInt32(data []float32, bitDepth int) []int32 {
 	result := make([]int32, len(data))
+	if bitDepth == 0 {
+		for i, v := range data {
+			result[i] = int32(roundFloat32ToNearestEven(v))
+		}
+		return result
+	}
+
 	scale := float32(uint64(1) << bitDepth)
 	for i, v := range data {
-		scaled := v * scale
-		result[i] = int32(math.RoundToEven(float64(scaled)))
+		result[i] = int32(math.RoundToEven(float64(v * scale)))
 	}
 	return result
 }
 
-// ConvertFloat64ToFloat32 converts a float64 slice to OpenJPEG's irreversible sample type.
+func roundFloat32ToNearestEven(v float32) int64 {
+	i := int64(v)
+	frac := float64(v - float32(i))
+	if frac < 0 {
+		frac = -frac
+	}
+	if frac > 0.5 {
+		if v >= 0 {
+			return i + 1
+		}
+		return i - 1
+	}
+	if frac < 0.5 {
+		return i
+	}
+	if i%2 == 0 {
+		return i
+	}
+	if v >= 0 {
+		return i + 1
+	}
+	return i - 1
+}
+
+// ConvertFloat64ToFloat32 converts a float64 slice to the irreversible sample type.
 func ConvertFloat64ToFloat32(data []float64) []float32 {
 	result := make([]float32, len(data))
 	for i, v := range data {

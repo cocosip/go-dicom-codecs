@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt53quad"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 

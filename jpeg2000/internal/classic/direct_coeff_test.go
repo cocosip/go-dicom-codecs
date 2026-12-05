@@ -3,7 +3,7 @@ package classic
 import (
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 )
 
 // TestDirectCoefficientComparison directly compares coefficients

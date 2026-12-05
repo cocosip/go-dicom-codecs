@@ -6,8 +6,8 @@ import (
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/colorspace"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
@@ -879,11 +879,11 @@ func (td *TileDecoder) applyIDWT(comp *ComponentDecoder) error {
 		}
 		if qType == 1 || qType == 2 {
 			floatCoeffs = td.applyDequantizationBySubbandFloat(comp.coefficients, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
-			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
+			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.OpenJPH97)
 			comp.floatSamples = floatCoeffs
 		} else {
 			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
-			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
+			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.OpenJPH97)
 			comp.floatSamples = floatCoeffs
 		}
 		// The integer coefficients only fed the float conversion.

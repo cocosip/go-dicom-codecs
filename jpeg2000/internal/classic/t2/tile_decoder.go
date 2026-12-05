@@ -5,9 +5,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
@@ -470,7 +470,7 @@ func (td *TileDecoder) finalizeIrreversibleSamples() [][]int32 {
 	result := make([][]int32, len(floats))
 	for i := range floats {
 		if floats[i] != nil {
-			result[i] = wavelet.ConvertFloat32ToInt32(floats[i])
+			result[i] = wavelet.ConvertFloat32ToInt32(floats[i], 0)
 		} else {
 			result[i] = td.components[i].samples
 		}
@@ -938,7 +938,7 @@ func (td *TileDecoder) applyIDWT(comp *ComponentDecoder) error {
 		} else {
 			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
 		}
-		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
+		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.OpenJPEG97)
 		// Keep the float32 samples: the inverse ICT runs on them before the one
 		// rounding step, matching opj_tcd_mct_decode then opj_tcd_dc_level_shift_decode.
 		comp.floatSamples = floatCoeffs

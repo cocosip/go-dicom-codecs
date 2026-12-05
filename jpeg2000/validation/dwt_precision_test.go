@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 )
 
 // TestDWT53Reversibility verifies DWT 5/3 is perfectly reversible.
@@ -69,8 +69,8 @@ func TestDWT97Precision(t *testing.T) {
 			got := append([]float64(nil), input...)
 			want := wavelet.ConvertFloat64ToFloat32(input)
 
-			wavelet.Inverse97_1D(got)
-			wavelet.Inverse97_1DFloat32WithParity(want, true)
+			wavelet.Inverse97_1D(got, wavelet.OpenJPEG97)
+			wavelet.Inverse97_1DFloat32WithParity(want, true, wavelet.OpenJPEG97)
 
 			for i := range got {
 				if got[i] != float64(want[i]) {
@@ -140,8 +140,8 @@ func TestDWT97MultiLevel(t *testing.T) {
 		if reconstructSize > size {
 			reconstructSize = size
 		}
-		wavelet.Inverse97_1D(got[:reconstructSize])
-		wavelet.Inverse97_1DFloat32WithParity(want[:reconstructSize], true)
+		wavelet.Inverse97_1D(got[:reconstructSize], wavelet.OpenJPEG97)
+		wavelet.Inverse97_1DFloat32WithParity(want[:reconstructSize], true, wavelet.OpenJPEG97)
 		currentSize = reconstructSize
 	}
 

@@ -11,9 +11,9 @@ import (
 	"github.com/cocosip/go-dicom-codecs/internal/version"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/t2"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/wavelet"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 )
 
@@ -2248,7 +2248,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 	quantization := e.quantizationInfo()
 	for c := 0; c < len(tileData); c++ {
 		if e.params.NumLevels > 0 {
-			wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0)
+			wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.OpenJPH97)
 		}
 		transformed[c] = applyIrreversibleQuantization(
 			tileData[c], width, height, x0, y0, e.params.NumLevels,

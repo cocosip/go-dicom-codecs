@@ -43,8 +43,6 @@ func TestClassicConcreteEngineOwnsClassicImplementation(t *testing.T) {
 		"internal/classic/mqc",
 		"internal/classic/t1",
 		"internal/classic/t2",
-		"internal/classic/colorspace",
-		"internal/classic/wavelet",
 	} {
 		if _, err := os.Stat(filepath.FromSlash(path)); err != nil {
 			t.Errorf("classic engine path %s: %v", path, err)
