@@ -100,9 +100,9 @@ func (t1 *Encoder) nmseScale() (shift uint, bitplane int) {
 // nmseSig returns the significance NMSE reduction of one coefficient, given the
 // per-pass scale from nmseScale.
 func nmseSig(absVal int32, shift uint, bitplane int) int {
-	x := uint32(absVal) << shift
+	x := uint32(absVal) << (shift & 31)
 	if bitplane > 0 {
-		return lutNMSEDecSig[(x>>uint(bitplane))&((1<<t1NMSEDecBits)-1)]
+		return lutNMSEDecSig[(x>>(uint(bitplane)&31))&((1<<t1NMSEDecBits)-1)]
 	}
 	return lutNMSEDecSig0[x&((1<<t1NMSEDecBits)-1)]
 }
@@ -110,9 +110,9 @@ func nmseSig(absVal int32, shift uint, bitplane int) int {
 // nmseRef returns the refinement NMSE reduction of one coefficient, given the
 // per-pass scale from nmseScale.
 func nmseRef(absVal int32, shift uint, bitplane int) int {
-	x := uint32(absVal) << shift
+	x := uint32(absVal) << (shift & 31)
 	if bitplane > 0 {
-		return lutNMSEDecRef[(x>>uint(bitplane))&((1<<t1NMSEDecBits)-1)]
+		return lutNMSEDecRef[(x>>(uint(bitplane)&31))&((1<<t1NMSEDecBits)-1)]
 	}
 	return lutNMSEDecRef0[x&((1<<t1NMSEDecBits)-1)]
 }

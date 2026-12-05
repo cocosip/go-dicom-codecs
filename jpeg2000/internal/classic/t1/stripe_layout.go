@@ -59,7 +59,7 @@ func stripeCardinal(window uint32) uint32 {
 // positions of the columns around it, and the sign travels along with the
 // cardinal ones so a later sign context reads it without touching the data.
 func markStripeSignificant(flags []uint64, flagStride, index, row int, mask uint64) {
-	shift := uint(3 * row)
+	shift := uint(3*row) & 31
 	flags[index] |= mask << (4 + shift)
 	flags[index-1] |= mask << (5 + shift)
 	flags[index+1] |= mask << (3 + shift)

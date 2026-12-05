@@ -364,7 +364,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	rowSamples := t1.dataStride()
 	width, height := t1.width, t1.height
 	stripes := t1.stripeCount()
-	bitplane := uint(t1.bitplane)
+	bitplane := uint(t1.bitplane) & 31
 	flags := t1.flags
 	data := t1.data
 	mqe := t1.mqe
@@ -398,7 +398,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 			d := dbase + x<<2
 			for candidates != 0 {
 				center := candidates & -candidates
-				shift := uint(bits.TrailingZeros32(center)) - 4
+				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
 				row := int(shift / 3)
 				candidates ^= center
 
@@ -438,7 +438,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	rowSamples := t1.dataStride()
 	width, height := t1.width, t1.height
 	stripes := t1.stripeCount()
-	bitplane := uint(t1.bitplane)
+	bitplane := uint(t1.bitplane) & 31
 	flags := t1.flags
 	data := t1.data
 	mqe := t1.mqe
@@ -465,7 +465,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 			d := dbase + x<<2
 			for candidates != 0 {
 				center := candidates & -candidates
-				shift := uint(bits.TrailingZeros32(center)) - 4
+				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
 				row := int(shift / 3)
 				candidates ^= center
 
@@ -502,7 +502,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 	rowSamples := t1.dataStride()
 	width, height := t1.width, t1.height
 	stripes := t1.stripeCount()
-	bitplane := uint(t1.bitplane)
+	bitplane := uint(t1.bitplane) & 31
 	flags := t1.flags
 	data := t1.data
 	mqe := t1.mqe
@@ -561,7 +561,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				candidates &= valid << uint((firstSig+1)*3)
 			}
 			for candidates != 0 {
-				shift := uint(bits.TrailingZeros32(candidates)) - 4
+				shift := (uint(bits.TrailingZeros32(candidates)) - 4) & 15
 				row := int(shift / 3)
 				candidates &= candidates - 1
 
@@ -589,6 +589,9 @@ func (t1 *Encoder) encodeCleanupPass() int {
 // encodeSignificant codes the sign of a coefficient that just became
 // significant and marks its neighbourhood.
 func (t1 *Encoder) encodeSignificant(fi, row int, shift uint, value int32, raw bool) {
+	// Callers derive shift from a bit in the candidate mask, where it is one of
+	// 0, 3, 6, or 9; the mask lets the compiler prove the shift-count range.
+	shift &= 15
 	flags := t1.flags
 	mask := uint64(1)
 	signBit := 0
