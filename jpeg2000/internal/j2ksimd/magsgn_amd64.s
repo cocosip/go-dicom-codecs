@@ -1,0 +1,419 @@
+//go:build amd64 && !purego
+
+#include "textflag.h"
+
+// func decodeMagSgnGroups(out []uint32, width int, states []uint16, stride int, words []uint32, end int, north []uint32, height int, plane int32) uint32
+//
+// Decodes every 16-column by 2-row group of one HTJ2K cleanup pass from the
+// pre-unstuffed payload words. Eight quads ride one ymm register, one lane per
+// quad; a field is a four-byte window into the word array shifted by the bit
+// offset inside its byte. Returns zero, or the first U value that exceeds the
+// missing-MSB limit.
+//
+// Frame slots:
+//	  0 info        64/96/128/160 sig 0..3
+//	192..288 widths 0..3        320..416 samples 0..3
+//	448 vn1        480 vn3      512 limit vector   544 end vector
+//	576 carry      584 row index                592 groups per row
+//	600 state row advance       608 out row pair advance
+//	616 out row stride          624 out base      632 state base
+//	640 north base              648 rows left     656 plane-1
+//	664 group counter           672 lane scratch
+TEXT ·DecodeMagSgnGroups(SB), NOSPLIT, $704-140
+	MOVQ out_base+0(FP), AX
+	MOVQ AX, 624(SP)
+	MOVQ states_base+32(FP), AX
+	MOVQ AX, 632(SP)
+	MOVQ north_base+96(FP), AX
+	MOVQ AX, 640(SP)
+	MOVQ words_base+64(FP), R9
+	MOVQ end+88(FP), R10
+
+	// Per-row and per-row-pair pointer advances, groups per row, row pairs.
+	MOVQ width+24(FP), AX
+	MOVQ AX, DX
+	SHLQ $2, DX
+	MOVQ DX, 616(SP)
+	SHLQ $1, DX
+	MOVQ DX, 608(SP)
+	MOVQ AX, DX
+	SHRQ $4, DX
+	MOVQ DX, 592(SP)
+	MOVQ stride+56(FP), DX
+	SHLQ $1, DX
+	MOVQ DX, 600(SP)
+	MOVQ height+120(FP), DX
+	SHRQ $1, DX
+	MOVQ DX, 648(SP)
+
+	// limit = 32 - plane, and the scalar copy of the shift count plane-1.
+	MOVL plane+128(FP), AX
+	MOVL $32, CX
+	SUBL AX, CX
+	VMOVD CX, X0
+	VPBROADCASTD X0, Y0
+	VMOVDQU Y0, 512(SP)
+	DECL AX
+	MOVL AX, 656(SP)
+
+	// end, the byte offset past the last real payload word.
+	MOVQ R10, AX
+	VMOVD AX, X0
+	VPBROADCASTD X0, Y0
+	VMOVDQU Y0, 544(SP)
+
+	MOVQ $0, 584(SP)
+	XORQ R11, R11
+
+rowLoop:
+	MOVQ 632(SP), DI
+	MOVQ 624(SP), SI
+	MOVQ 640(SP), R8
+	MOVQ 592(SP), AX
+	MOVQ AX, 664(SP)
+	MOVQ $0, 576(SP)
+
+groupLoop:
+	// ---- quad tuples: info = inf | U<<16, rho = inf & 0xF0, u = info >> 16
+	VMOVDQU (DI), Y0
+	VMOVDQU Y0, 0(SP)
+	VMOVDQU ·kF0<>(SB), Y1
+	VPAND Y1, Y0, Y1
+	VPSRLD $16, Y0, Y2
+
+	// ---- kappa: every row pair but the first adds it to U
+	CMPQ 584(SP), $0
+	JE   haveU
+	VMOVDQU (R8), Y3
+	VMOVDQU 4(R8), Y4
+	VPOR Y4, Y3, Y3
+	VPSRLD $1, Y3, Y4
+	VPMAXSD ·k1<>(SB), Y4, Y4
+	VPSRLD $24, Y4, Y5
+	VPXOR Y6, Y6, Y6
+	VPCMPEQD Y6, Y5, Y5
+	VMOVDQU ·kFF00<>(SB), Y6
+	VPOR Y6, Y5, Y5
+	VPAND Y5, Y4, Y4
+	VCVTDQ2PS Y4, Y4
+	VPSRLD $23, Y4, Y4
+	VPSUBD ·k126<>(SB), Y4, Y4
+	// A quad with more than one significant sample takes the exponent.
+	VPSUBD ·k1<>(SB), Y1, Y5
+	VPAND Y5, Y1, Y5
+	VPXOR Y6, Y6, Y6
+	VPCMPGTD Y6, Y5, Y5
+	VPAND Y5, Y4, Y4
+	VPCMPEQD Y6, Y6, Y6
+	VPXOR Y5, Y6, Y5
+	VPAND ·k1<>(SB), Y5, Y5
+	VPOR Y5, Y4, Y4
+	VPADDD Y4, Y2, Y2
+
+haveU:
+	VPCMPGTD 512(SP), Y2, Y6
+	VPMOVMSKB Y6, AX
+	TESTL AX, AX
+	JNZ  badU
+
+	// ---- significance mask and field width per sample position
+	VPSLLD $27, Y1, Y4
+	VPSRAD $31, Y4, Y4
+	VMOVDQU Y4, 64(SP)
+	VPSRLD $12, Y0, Y5
+	VPAND ·k1<>(SB), Y5, Y5
+	VPSUBD Y5, Y2, Y5
+	VPAND Y4, Y5, Y5
+	VMOVDQU Y5, 192(SP)
+
+	VPSLLD $26, Y1, Y4
+	VPSRAD $31, Y4, Y4
+	VMOVDQU Y4, 96(SP)
+	VPSRLD $13, Y0, Y5
+	VPAND ·k1<>(SB), Y5, Y5
+	VPSUBD Y5, Y2, Y5
+	VPAND Y4, Y5, Y5
+	VMOVDQU Y5, 224(SP)
+
+	VPSLLD $25, Y1, Y4
+	VPSRAD $31, Y4, Y4
+	VMOVDQU Y4, 128(SP)
+	VPSRLD $14, Y0, Y5
+	VPAND ·k1<>(SB), Y5, Y5
+	VPSUBD Y5, Y2, Y5
+	VPAND Y4, Y5, Y5
+	VMOVDQU Y5, 256(SP)
+
+	VPSLLD $24, Y1, Y4
+	VPSRAD $31, Y4, Y4
+	VMOVDQU Y4, 160(SP)
+	VPSRLD $15, Y0, Y5
+	VPAND ·k1<>(SB), Y5, Y5
+	VPSUBD Y5, Y2, Y5
+	VPAND Y4, Y5, Y5
+	VMOVDQU Y5, 288(SP)
+
+	// ---- field starts from an eight-lane prefix sum of the quad bit counts
+	VMOVDQU ·k1<>(SB), Y2
+	VMOVDQU 192(SP), Y4
+	VPADDD 224(SP), Y4, Y4
+	VPADDD 256(SP), Y4, Y4
+	VPADDD 288(SP), Y4, Y4
+	VPSLLDQ $4, Y4, Y5
+	VPADDD Y5, Y4, Y5
+	VPSLLDQ $8, Y5, Y6
+	VPADDD Y6, Y5, Y5
+	VPEXTRD $3, X5, AX
+	VMOVD AX, X6
+	VPBROADCASTD X6, Y6
+	VPAND ·kHigh<>(SB), Y6, Y6
+	VPADDD Y6, Y5, Y5
+	VEXTRACTI128 $1, Y5, X6
+	VPEXTRD $3, X6, CX
+	VPSUBD Y4, Y5, Y5
+	VMOVD R11, X6
+	VPBROADCASTD X6, Y6
+	VPADDD Y6, Y5, Y1
+	ADDQ CX, R11
+
+	// ---- one sample position at a time, all eight quads in parallel
+	/* sample 0 */
+	VMOVDQU 192(SP), Y13
+	VPSRLD $3, Y1, Y14
+	VPMINSD 544(SP), Y14, Y14
+	VPCMPEQD Y9, Y9, Y9
+	VPGATHERDD Y9, (R9)(Y14*1), Y12
+	VPAND ·k7<>(SB), Y1, Y14
+	VPSRLVD Y14, Y12, Y12
+	VPADDD Y13, Y1, Y1
+	VMOVDQU 64(SP), Y10
+	VPSLLD $23, Y0, Y11
+	VPSRAD $31, Y11, Y11
+	VPSLLVD Y13, Y2, Y14
+	VPSUBD Y2, Y14, Y15
+	VPAND Y15, Y12, Y12
+	VPAND Y14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPOR Y2, Y11, Y11
+	VPAND Y10, Y11, Y13
+	VPSLLD $31, Y12, Y12
+	VPADDD ·k2<>(SB), Y11, Y11
+	VMOVD 656(SP), X14
+	VPSLLD X14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPAND Y10, Y11, Y11
+	VMOVDQU Y11, 320(SP)
+
+	/* sample 1 */
+	VMOVDQU 224(SP), Y13
+	VPSRLD $3, Y1, Y14
+	VPMINSD 544(SP), Y14, Y14
+	VPCMPEQD Y9, Y9, Y9
+	VPGATHERDD Y9, (R9)(Y14*1), Y12
+	VPAND ·k7<>(SB), Y1, Y14
+	VPSRLVD Y14, Y12, Y12
+	VPADDD Y13, Y1, Y1
+	VMOVDQU 96(SP), Y10
+	VPSLLD $22, Y0, Y11
+	VPSRAD $31, Y11, Y11
+	VPSLLVD Y13, Y2, Y14
+	VPSUBD Y2, Y14, Y15
+	VPAND Y15, Y12, Y12
+	VPAND Y14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPOR Y2, Y11, Y11
+	VPAND Y10, Y11, Y13
+	VMOVDQU Y13, 448(SP)
+	VPSLLD $31, Y12, Y12
+	VPADDD ·k2<>(SB), Y11, Y11
+	VMOVD 656(SP), X14
+	VPSLLD X14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPAND Y10, Y11, Y11
+	VMOVDQU Y11, 352(SP)
+
+	/* sample 2 */
+	VMOVDQU 256(SP), Y13
+	VPSRLD $3, Y1, Y14
+	VPMINSD 544(SP), Y14, Y14
+	VPCMPEQD Y9, Y9, Y9
+	VPGATHERDD Y9, (R9)(Y14*1), Y12
+	VPAND ·k7<>(SB), Y1, Y14
+	VPSRLVD Y14, Y12, Y12
+	VPADDD Y13, Y1, Y1
+	VMOVDQU 128(SP), Y10
+	VPSLLD $21, Y0, Y11
+	VPSRAD $31, Y11, Y11
+	VPSLLVD Y13, Y2, Y14
+	VPSUBD Y2, Y14, Y15
+	VPAND Y15, Y12, Y12
+	VPAND Y14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPOR Y2, Y11, Y11
+	VPAND Y10, Y11, Y13
+	VPSLLD $31, Y12, Y12
+	VPADDD ·k2<>(SB), Y11, Y11
+	VMOVD 656(SP), X14
+	VPSLLD X14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPAND Y10, Y11, Y11
+	VMOVDQU Y11, 384(SP)
+
+	/* sample 3 */
+	VMOVDQU 288(SP), Y13
+	VPSRLD $3, Y1, Y14
+	VPMINSD 544(SP), Y14, Y14
+	VPCMPEQD Y9, Y9, Y9
+	VPGATHERDD Y9, (R9)(Y14*1), Y12
+	VPAND ·k7<>(SB), Y1, Y14
+	VPSRLVD Y14, Y12, Y12
+	VPADDD Y13, Y1, Y1
+	VMOVDQU 160(SP), Y10
+	VPSLLD $20, Y0, Y11
+	VPSRAD $31, Y11, Y11
+	VPSLLVD Y13, Y2, Y14
+	VPSUBD Y2, Y14, Y15
+	VPAND Y15, Y12, Y12
+	VPAND Y14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPOR Y2, Y11, Y11
+	VPAND Y10, Y11, Y13
+	VMOVDQU Y13, 480(SP)
+	VPSLLD $31, Y12, Y12
+	VPADDD ·k2<>(SB), Y11, Y11
+	VMOVD 656(SP), X14
+	VPSLLD X14, Y11, Y11
+	VPOR Y12, Y11, Y11
+	VPAND Y10, Y11, Y11
+	VMOVDQU Y11, 416(SP)
+
+	// ---- north row: the previous row pair's magnitudes, one lane to the left
+	VMOVDQU 480(SP), Y15
+	VMOVDQU ·kNorth<>(SB), Y3
+	VPERMD Y15, Y3, Y14
+	VPAND ·kNotLane0<>(SB), Y14, Y14
+	VMOVD 576(SP), X13
+	VPBROADCASTD X13, Y13
+	VPAND ·kLane0<>(SB), Y13, Y13
+	VPOR Y13, Y14, Y14
+	VPOR 448(SP), Y14, Y14
+	VMOVDQU Y14, (R8)
+	VEXTRACTI128 $1, Y15, X13
+	VPEXTRD $3, X13, AX
+	MOVL AX, 576(SP)
+
+	// ---- interleave the two rows of the group
+	VMOVDQU 320(SP), Y0
+	VMOVDQU 384(SP), Y2
+	VPUNPCKLDQ Y2, Y0, Y3
+	VPUNPCKHDQ Y2, Y0, Y4
+	VMOVDQU 352(SP), Y5
+	VMOVDQU 416(SP), Y6
+	VPUNPCKLDQ Y6, Y5, Y7
+	VPUNPCKHDQ Y6, Y5, Y8
+	MOVQ 616(SP), DX
+	ADDQ SI, DX
+	VMOVDQU X3, (SI)
+	VMOVDQU X4, 16(SI)
+	VEXTRACTI128 $1, Y3, X9
+	VMOVDQU X9, 32(SI)
+	VEXTRACTI128 $1, Y4, X9
+	VMOVDQU X9, 48(SI)
+	VMOVDQU X7, (DX)
+	VMOVDQU X8, 16(DX)
+	VEXTRACTI128 $1, Y7, X9
+	VMOVDQU X9, 32(DX)
+	VEXTRACTI128 $1, Y8, X9
+	VMOVDQU X9, 48(DX)
+
+	ADDQ $64, SI
+	ADDQ $32, DI
+	ADDQ $32, R8
+	DECQ 664(SP)
+	JNZ  groupLoop
+
+	MOVL 576(SP), AX
+	MOVL AX, (R8)
+
+	MOVQ 600(SP), AX
+	ADDQ AX, 632(SP)
+	MOVQ 608(SP), AX
+	ADDQ AX, 624(SP)
+	INCQ 584(SP)
+	DECQ 648(SP)
+	JNZ  rowLoop
+
+	MOVL $0, ret+136(FP)
+	RET
+
+badU:
+	BSFL AX, CX
+	SHRL $2, CX
+	VMOVDQU Y2, 672(SP)
+	LEAQ 672(SP), DX
+	MOVL (DX)(CX*4), AX
+	MOVL AX, ret+136(FP)
+	RET
+
+GLOBL ·kF0<>(SB), RODATA|NOPTR, $32
+DATA ·kF0<>+0(SB)/8, $0x000000F0000000F0
+DATA ·kF0<>+8(SB)/8, $0x000000F0000000F0
+DATA ·kF0<>+16(SB)/8, $0x000000F0000000F0
+DATA ·kF0<>+24(SB)/8, $0x000000F0000000F0
+
+GLOBL ·kFF00<>(SB), RODATA|NOPTR, $32
+DATA ·kFF00<>+0(SB)/8, $0xFFFFFF00FFFFFF00
+DATA ·kFF00<>+8(SB)/8, $0xFFFFFF00FFFFFF00
+DATA ·kFF00<>+16(SB)/8, $0xFFFFFF00FFFFFF00
+DATA ·kFF00<>+24(SB)/8, $0xFFFFFF00FFFFFF00
+
+GLOBL ·k126<>(SB), RODATA|NOPTR, $32
+DATA ·k126<>+0(SB)/8, $0x0000007E0000007E
+DATA ·k126<>+8(SB)/8, $0x0000007E0000007E
+DATA ·k126<>+16(SB)/8, $0x0000007E0000007E
+DATA ·k126<>+24(SB)/8, $0x0000007E0000007E
+
+GLOBL ·k1<>(SB), RODATA|NOPTR, $32
+DATA ·k1<>+0(SB)/8, $0x0000000100000001
+DATA ·k1<>+8(SB)/8, $0x0000000100000001
+DATA ·k1<>+16(SB)/8, $0x0000000100000001
+DATA ·k1<>+24(SB)/8, $0x0000000100000001
+
+GLOBL ·k2<>(SB), RODATA|NOPTR, $32
+DATA ·k2<>+0(SB)/8, $0x0000000200000002
+DATA ·k2<>+8(SB)/8, $0x0000000200000002
+DATA ·k2<>+16(SB)/8, $0x0000000200000002
+DATA ·k2<>+24(SB)/8, $0x0000000200000002
+
+GLOBL ·k7<>(SB), RODATA|NOPTR, $32
+DATA ·k7<>+0(SB)/8, $0x0000000700000007
+DATA ·k7<>+8(SB)/8, $0x0000000700000007
+DATA ·k7<>+16(SB)/8, $0x0000000700000007
+DATA ·k7<>+24(SB)/8, $0x0000000700000007
+
+// kHigh keeps only the four lanes of the upper 128 bits.
+GLOBL ·kHigh<>(SB), RODATA|NOPTR, $32
+DATA ·kHigh<>+0(SB)/8, $0x0000000000000000
+DATA ·kHigh<>+8(SB)/8, $0x0000000000000000
+DATA ·kHigh<>+16(SB)/8, $0xFFFFFFFFFFFFFFFF
+DATA ·kHigh<>+24(SB)/8, $0xFFFFFFFFFFFFFFFF
+
+// kNorth shifts eight quad lanes one place to the left.
+GLOBL ·kNorth<>(SB), RODATA|NOPTR, $32
+DATA ·kNorth<>+0(SB)/8, $0x0000000000000000
+DATA ·kNorth<>+8(SB)/8, $0x0000000200000001
+DATA ·kNorth<>+16(SB)/8, $0x0000000400000003
+DATA ·kNorth<>+24(SB)/8, $0x0000000600000005
+
+// kNotLane0 keeps every lane but the first.
+GLOBL ·kNotLane0<>(SB), RODATA|NOPTR, $32
+DATA ·kNotLane0<>+0(SB)/8, $0xFFFFFFFF00000000
+DATA ·kNotLane0<>+8(SB)/8, $0xFFFFFFFFFFFFFFFF
+DATA ·kNotLane0<>+16(SB)/8, $0xFFFFFFFFFFFFFFFF
+DATA ·kNotLane0<>+24(SB)/8, $0xFFFFFFFFFFFFFFFF
+
+GLOBL ·kLane0<>(SB), RODATA|NOPTR, $32
+DATA ·kLane0<>+0(SB)/8, $0x00000000FFFFFFFF
+DATA ·kLane0<>+8(SB)/8, $0x0000000000000000
+DATA ·kLane0<>+16(SB)/8, $0x0000000000000000
+DATA ·kLane0<>+24(SB)/8, $0x0000000000000000

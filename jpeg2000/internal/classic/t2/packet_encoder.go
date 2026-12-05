@@ -17,6 +17,7 @@ type PacketEncoder struct {
 
 	// Precinct information
 	precincts map[int]map[int]map[int][]*Precinct // [component][resolution][precinct]
+	sortedKeys map[[2]int]sortedKeysEntry        // precinct index order per component and resolution
 
 	// Geometry parameters (for position-based progression)
 	tileX0, tileY0  int
@@ -58,8 +59,15 @@ func (pe *PacketEncoder) ResetState() {
 					if precinct == nil {
 						continue
 					}
-					precinct.InclTree = nil
-					precinct.ZBPTree = nil
+					// The tag trees keep their shape across passes and are reset
+					// by ResetEncoding at layer 0, so dropping them here would
+					// only force every precinct to build them again.
+					if precinct.InclTree != nil {
+						precinct.InclTree.ResetEncoding()
+					}
+					if precinct.ZBPTree != nil {
+						precinct.ZBPTree.ResetEncoding()
+					}
 					for _, cb := range precinct.CodeBlocks {
 						cb.Included = false
 						cb.NumLenBits = 0
@@ -356,15 +364,32 @@ func (pe *PacketEncoder) encodeCPRL(maxLayers int) ([]Packet, error) {
 }
 
 // Helpers to keep precinct traversal deterministic (sorted keys)
+// sortedKeysEntry caches the sorted precinct indices for one component and
+// resolution. count guards the cache: AddCodeBlock changes the precinct map
+// length, which invalidates the entry without touching this code.
+type sortedKeysEntry struct {
+	count int
+	keys  []int
+}
+
 func (pe *PacketEncoder) sortedPrecincts(comp, res int) []int {
-	keys := make([]int, 0)
-	if pe.precincts[comp] == nil || pe.precincts[comp][res] == nil {
-		return keys
+	precinctMap := pe.precincts[comp][res]
+	if len(precinctMap) == 0 {
+		return make([]int, 0)
 	}
-	for k := range pe.precincts[comp][res] {
+	key := [2]int{comp, res}
+	if cached, ok := pe.sortedKeys[key]; ok && cached.count == len(precinctMap) {
+		return cached.keys
+	}
+	keys := make([]int, 0, len(precinctMap))
+	for k := range precinctMap {
 		keys = append(keys, k)
 	}
 	sort.Ints(keys)
+	if pe.sortedKeys == nil {
+		pe.sortedKeys = make(map[[2]int]sortedKeysEntry)
+	}
+	pe.sortedKeys[key] = sortedKeysEntry{count: len(precinctMap), keys: keys}
 	return keys
 }
 

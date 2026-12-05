@@ -47,3 +47,27 @@ func ApplyInverseRCTToComponents(y, cb, cr []int32) (r, g, b []int32) {
     }
     return
 }
+
+// RCTForwardInPlace transforms r, g, b into Y, Cb, Cr in the same three planes.
+// Every sample is read before its slot is written, so the results are the ones
+// ApplyRCTToComponents produces without allocating three new planes per frame.
+func RCTForwardInPlace(r, g, b []int32) {
+	for i := range r {
+		rv, gv, bv := r[i], g[i], b[i]
+		r[i] = (rv + 2*gv + bv) >> 2
+		g[i] = bv - gv
+		b[i] = rv - gv
+	}
+}
+
+// RCTInverseInPlace converts Y, Cb, Cr back to R, G, B in the same three
+// planes, with the same arithmetic as ApplyInverseRCTToComponents.
+func RCTInverseInPlace(y, cb, cr []int32) {
+	for i := range y {
+		yv, cbv, crv := y[i], cb[i], cr[i]
+		gv := yv - ((cbv + crv) >> 2)
+		y[i] = crv + gv
+		cb[i] = gv
+		cr[i] = cbv + gv
+	}
+}

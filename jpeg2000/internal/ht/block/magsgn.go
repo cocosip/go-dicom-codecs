@@ -1,5 +1,7 @@
 package block
 
+import "encoding/binary"
+
 // MagSgn (Magnitude-Sign) Encoder/Decoder for HTJ2K
 // Reference: ITU-T T.814 | ISO/IEC 15444-15:2019
 //
@@ -205,6 +207,54 @@ func (m *MagSgnDecoder) readBits(n int) (uint64, bool) {
 // HasMore returns true if more data is available
 func (m *MagSgnDecoder) HasMore() bool {
 	return m.pos < len(m.data) || m.bitCount > 0
+}
+
+// unstuffWords repacks count 32-bit words of the MagSgn payload bits into
+// words, so a field is a four-byte window instead of a bit cursor. A byte that
+// follows 0xFF contributes seven bits with its most significant bit dropped and
+// every other byte contributes eight, exactly as readBits consumes them. Past
+// the end of the segment readBits synthesises 0xFF bytes, which are all-ones
+// payload bits, so the words need four 0xFFFFFFFF entries appended.
+func unstuffWords(data []byte, count int, words []uint32) {
+	var acc uint64
+	bits := 0
+	pos := 0
+	afterFF := false
+	size := len(data)
+	for i := 0; i < count; i++ {
+		// Four bytes with no 0xFF among them each contribute eight payload
+		// bits, so the whole word can be taken in one step.
+		if !afterFF && pos+4 <= size {
+			w := binary.LittleEndian.Uint32(data[pos:])
+			x := w ^ 0xFFFFFFFF
+			if (x-0x01010101)&^x&0x80808080 == 0 {
+				acc |= uint64(w) << uint(bits)
+				bits += 32
+				pos += 4
+				words[i] = uint32(acc)
+				acc >>= 32
+				bits -= 32
+				continue
+			}
+		}
+		for bits < 32 {
+			b := uint64(0xFF)
+			if pos < size {
+				b = uint64(data[pos])
+				pos++
+			}
+			payload, contributed := b, 8
+			if afterFF {
+				payload, contributed = b&0x7F, 7
+			}
+			afterFF = b == 0xFF
+			acc |= payload << uint(bits)
+			bits += contributed
+		}
+		words[i] = uint32(acc)
+		acc >>= 32
+		bits -= 32
+	}
 }
 
 // Reset resets the decoder to the beginning

@@ -11,6 +11,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/internal/version"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/wavelet"
@@ -82,6 +83,7 @@ type Encoder struct {
 	qcdSteps                []uint16
 	mainHeaderBytes int
 	numTiles        int
+	planesPooled    bool // data holds planes borrowed from planepool
 }
 
 // NewEncoder creates a new JPEG 2000 encoder
@@ -103,6 +105,7 @@ func (e *Encoder) Encode(pixelData []byte) ([]byte, error) {
 	if err := e.convertPixelData(pixelData); err != nil {
 		return nil, fmt.Errorf("failed to convert pixel data: %w", err)
 	}
+	defer e.releaseComponentPlanes()
 
 	// Apply DC level shift BEFORE MCT (to match OpenJPEG order)
 	// OpenJPEG: DC shift -> MCT -> DWT -> T1
@@ -116,8 +119,7 @@ func (e *Encoder) Encode(pixelData []byte) ([]byte, error) {
 			e.applyCustomMCT()
 		} else if e.params.Components == 3 {
 			if e.params.Lossless {
-				y, cb, cr := colorspace.ApplyRCTToComponents(e.data[0], e.data[1], e.data[2])
-				e.data[0], e.data[1], e.data[2] = y, cb, cr
+				colorspace.RCTForwardInPlace(e.data[0], e.data[1], e.data[2])
 			} else {
 				e.irreversibleMCTData = e.applyIrreversibleMCT()
 			}
@@ -171,8 +173,7 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 			e.applyCustomMCT()
 		} else if e.params.Components == 3 {
 			if e.params.Lossless {
-				y, cb, cr := colorspace.ApplyRCTToComponents(e.data[0], e.data[1], e.data[2])
-				e.data[0], e.data[1], e.data[2] = y, cb, cr
+				colorspace.RCTForwardInPlace(e.data[0], e.data[1], e.data[2])
 			} else {
 				e.irreversibleMCTData = e.applyIrreversibleMCT()
 			}
@@ -262,6 +263,20 @@ func (e *Encoder) validateParams() error {
 }
 
 // convertPixelData converts byte array to component arrays
+// releaseComponentPlanes hands the borrowed component planes back to the pool
+// and drops the encoder's references, so a later read cannot see recycled
+// memory.
+func (e *Encoder) releaseComponentPlanes() {
+	if !e.planesPooled {
+		return
+	}
+	for i := range e.data {
+		planepool.Release(e.data[i])
+	}
+	e.data = nil
+	e.planesPooled = false
+}
+
 func (e *Encoder) convertPixelData(pixelData []byte) error {
 	p := e.params
 	numPixels := p.Width * p.Height
@@ -271,11 +286,13 @@ func (e *Encoder) convertPixelData(pixelData []byte) error {
 		return fmt.Errorf("insufficient pixel data: got %d bytes, need %d", len(pixelData), expectedBytes)
 	}
 
-	// Initialize component arrays
+	// Initialize component arrays. Every sample is rewritten below, so the planes
+	// come from the scratch pool instead of the heap.
 	e.data = make([][]int32, p.Components)
 	for i := range e.data {
-		e.data[i] = make([]int32, numPixels)
+		e.data[i] = planepool.AcquireDirty(numPixels)
 	}
+	e.planesPooled = true
 
 	// Convert based on bit depth
 	if p.BitDepth <= 8 {
@@ -1800,7 +1817,7 @@ func (e *Encoder) writeTiles(buf *bytes.Buffer) error {
 	numTiles := numTilesX * numTilesY
 	e.numTiles = numTiles
 
-	useGlobalPCRD := numTiles > 1 && (e.params.NumLayers > 1 || e.params.TargetRatio > 0)
+	useGlobalPCRD := numTiles > 1 && e.rateControlled()
 	if useGlobalPCRD {
 		return e.writeTilesWithGlobalRateDistortion(buf, tileWidth, tileHeight, numTilesX, numTiles)
 	}
@@ -1840,7 +1857,7 @@ func (e *Encoder) writeTilesWithGlobalRateDistortion(buf *bytes.Buffer, tileWidt
 		packetEncs = append(packetEncs, packetEnc)
 	}
 
-	if e.params.NumLayers > 1 || e.params.TargetRatio > 0 {
+	if e.rateControlled() {
 		origBytes := e.params.Width * e.params.Height * e.params.Components * ((e.params.BitDepth + 7) / 8)
 		e.applyRateDistortionGlobal(allBlocks, packetEncs, origBytes, numTiles)
 	}
@@ -2189,7 +2206,7 @@ func (e *Encoder) encodeTilePackets(tileData [][]int32, width, height int) []t2.
 	packetEnc, allBlocks := e.buildTilePacketEncoder(tileData, width, height)
 
 	// Apply rate-distortion optimized allocation (PCRD) if layered or TargetRatio is requested.
-	if e.params.NumLayers > 1 || e.params.TargetRatio > 0 {
+	if e.rateControlled() {
 		origBytes := e.params.Width * e.params.Height * e.params.Components * ((e.params.BitDepth + 7) / 8)
 		e.applyRateDistortionGlobal(allBlocks, []*t2.PacketEncoder{packetEnc}, origBytes, 1)
 	}
@@ -2312,6 +2329,17 @@ func (e *Encoder) estimateFixedOverheadForTiles(numTiles int) int {
 	return buf.Len()
 }
 
+// rateControlled reports whether the codestream has to be truncated to a byte
+// budget. A rate ladder requests that even with a single layer, which is how a
+// rate-only profile expresses one layer at a fixed compression ratio; a
+// lossless encode keeps every pass and never truncates.
+func (e *Encoder) rateControlled() bool {
+	if e.params.NumLayers > 1 || e.params.TargetRatio > 0 {
+		return true
+	}
+	return !e.params.Lossless && len(e.params.LayerRates) > 0
+}
+
 func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, origBytes int, numTiles int) {
 	if len(blocks) == 0 {
 		return
@@ -2321,60 +2349,37 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 	}
 
 	if len(e.params.LayerRates) > 0 {
-		e.applyRateDistortionWithBudget(blocks, packetEncs, 0)
+		// The ladder is allocated from the collected pass lengths: the earlier
+		// rate-targeted layers and the final all-pass lossless layer both fall
+		// out of the same cumulative selection without re-encoding a packet.
+		e.applyRateDistortionWithBudget(blocks, 0)
 		return
 	}
 
 	if e.params.UsePCRDOpt && e.params.TargetRatio > 0 {
-		midRefine := e.params.TargetRatio >= 7.5 && e.params.TargetRatio <= 8.5
 		targetTotal := float64(origBytes) / e.params.TargetRatio
 		fixed := float64(e.estimateFixedOverheadForTiles(numTiles))
 		if targetTotal <= fixed {
 			e.applyRateDistortion(blocks, origBytes)
 			return
 		}
+		// One analytic allocation, then at most one measured correction. The
+		// old loop re-encoded every packet up to twelve times to converge on the
+		// same budget.
 		targetData := targetTotal - fixed
 		budget := targetData
-		maxIter := 6
-		minScale := 0.5
-		maxScale := 1.5
-		if midRefine {
-			maxIter = 12
-			minScale = 0.8
-			maxScale = 1.2
-		}
-		for iter := 0; iter < maxIter; iter++ {
-			e.applyRateDistortionWithBudget(blocks, nil, budget)
-			pktBytes := 0
-			for _, pe := range packetEncs {
-				if pe == nil {
-					continue
+		e.applyRateDistortionWithBudget(blocks, budget)
+		if pktBytes, err := sumPacketBytes(packetEncs); err == nil && pktBytes > 0 {
+			if math.Abs(float64(pktBytes)-targetData)/targetData > 0.05 {
+				scale := targetData / float64(pktBytes)
+				if scale < 0.5 {
+					scale = 0.5
 				}
-				pe.ResetState()
-				packets, err := pe.EncodePackets()
-				if err != nil {
-					pktBytes = 0
-					break
+				if scale > 1.5 {
+					scale = 1.5
 				}
-				for _, p := range packets {
-					pktBytes += PacketPayloadLen(p.Header) + PacketPayloadLen(p.Body)
-				}
+				e.applyRateDistortionWithBudget(blocks, budget*scale)
 			}
-			if pktBytes == 0 {
-				break
-			}
-			errPct := math.Abs(float64(pktBytes)-targetData) / targetData
-			if errPct <= 0.05 {
-				break
-			}
-			scale := targetData / float64(pktBytes)
-			if scale < minScale {
-				scale = minScale
-			}
-			if scale > maxScale {
-				scale = maxScale
-			}
-			budget = budget * scale
 		}
 		return
 	}
@@ -2382,12 +2387,31 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 	e.applyRateDistortion(blocks, origBytes)
 }
 
+// sumPacketBytes measures the packet payloads of every tile without keeping them.
+func sumPacketBytes(packetEncs []*t2.PacketEncoder) (int, error) {
+	total := 0
+	for _, pe := range packetEncs {
+		if pe == nil {
+			continue
+		}
+		pe.ResetState()
+		packets, err := pe.EncodePackets()
+		if err != nil {
+			return 0, err
+		}
+		for _, p := range packets {
+			total += PacketPayloadLen(p.Header) + PacketPayloadLen(p.Body)
+		}
+	}
+	return total, nil
+}
+
 // applyRateDistortionWithBudget performs allocation using a target total packet-data budget in bytes.
-func (e *Encoder) applyRateDistortionWithBudget(blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, targetBudget float64) {
+func (e *Encoder) applyRateDistortionWithBudget(blocks []*t2.PrecinctCodeBlock, targetBudget float64) {
 	numLayers, appendLossless := e.initRDLayerConfig()
 	passesPerBlock, totalRate := e.collectRDPassesAndRate(blocks)
 	budget := e.computeRDBudget(targetBudget, totalRate)
-	alloc := e.computeRDLayerAllocation(passesPerBlock, blocks, packetEncs, numLayers, budget)
+	alloc := e.computeRDLayerAllocation(passesPerBlock, numLayers, budget)
 	for idx, cb := range blocks {
 		e.finalizeRDCodeBlockLayers(cb, idx, numLayers, alloc, appendLossless)
 	}
@@ -2430,16 +2454,10 @@ func (e *Encoder) computeRDBudget(targetBudget, totalRate float64) float64 {
 	return budget
 }
 
-func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t1.PassData, blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, numLayers int, budget float64) *LayerAllocation {
+func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t1.PassData, numLayers int, budget float64) *LayerAllocation {
 	if len(e.params.LayerRates) > 0 {
 		layerBudgets := e.layerBudgets(budget)
-		var measurer PacketRateMeasurer
-		if len(packetEncs) > 0 {
-			measurer = func(layer int, selected []int, committed [][]int) (int, error) {
-				return MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
-			}
-		}
-		return AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, measurer)
+		return AllocateLayersThreshold(passesPerBlock, layerBudgets)
 	}
 	if e.params.UsePCRDOpt && e.params.TargetRatio > 8.0 {
 		layerBudgets := ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
@@ -2999,7 +3017,7 @@ func (e *Encoder) encodeCodeBlock(cb codeBlockInfo, _ int) *t2.PrecinctCodeBlock
 		ZeroBitPlanes:  zeroBitPlanes,
 	}
 
-	useLayered := e.params.NumLayers > 1 || e.params.TargetRatio > 0
+	useLayered := e.rateControlled()
 
 	if useLayered {
 		return e.encodeLayeredCodeBlock(pcb, blockEnc, cbData, numPasses, roishift)

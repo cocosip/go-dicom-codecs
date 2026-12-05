@@ -1,5 +1,10 @@
 package block
 
+import (
+	"encoding/binary"
+	"math/bits"
+)
+
 // Reverse VLC decoding for HTJ2K VLC segments that grow backward.
 // Matches OpenJPH's rev_init/rev_fetch/rev_advance implementation:
 // - Scup is packed into the last 12 bits of the cleanup suffix
@@ -44,11 +49,25 @@ func (r *reverseBitReader) readChunk() {
 		return
 	}
 	var val uint32
-	shift := 24
-	for i := 0; i < 4 && r.pos >= 0; i++ {
-		val |= uint32(r.data[r.pos]) << uint(shift)
-		r.pos--
-		shift -= 8
+	if r.pos >= 3 {
+		val = binary.LittleEndian.Uint32(r.data[r.pos-3 : r.pos+1])
+		r.pos -= 4
+		// A stuffed bit is only removed from a byte whose low seven bits are
+		// all ones, so a chunk without such a byte contributes all 32 bits.
+		x := ^val & 0x7F7F7F7F
+		if (x-0x01010101)&^x&0x80808080 == 0 {
+			r.tmp |= uint64(bits.ReverseBytes32(val)) << uint(r.num)
+			r.num += 32
+			r.unstuff = (val & 0xFF) > 0x8F
+			return
+		}
+	} else {
+		shift := 24
+		for i := 0; i < 4 && r.pos >= 0; i++ {
+			val |= uint32(r.data[r.pos]) << uint(shift)
+			r.pos--
+			shift -= 8
+		}
 	}
 
 	tmp := val >> 24
@@ -84,6 +103,32 @@ func (r *reverseBitReader) readChunk() {
 
 	r.tmp |= uint64(tmp) << uint(r.num)
 	r.num += bits
+}
+
+// fetch returns the next 32 code word bits, refilling at most as needed. One
+// fetch serves a whole quad pair: the two code words, the U-VLC prefix and its
+// suffix consume at most 29 bits.
+func (r *reverseBitReader) fetch() uint32 {
+	if !r.initDone {
+		r.init()
+	}
+	for r.num < 32 && r.pos >= 0 {
+		r.readChunk()
+	}
+	return uint32(r.tmp)
+}
+
+// advance consumes n bits and returns the following window, so a caller reads
+// a codeword and the next one without leaving the register.
+func (r *reverseBitReader) advance(n uint32) uint32 {
+	if int(n) > r.num {
+		r.tmp = 0
+		r.num = 0
+		return 0
+	}
+	r.tmp >>= n
+	r.num -= int(n)
+	return uint32(r.tmp)
 }
 
 func (r *reverseBitReader) readMore(minBits int) bool {

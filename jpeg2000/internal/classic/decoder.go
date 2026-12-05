@@ -725,8 +725,7 @@ func (d *Decoder) applyDecoderInverseCustomMCT() {
 func (d *Decoder) applyDecoderStandardInverseMCT() {
 	if d.cs.COD.MultipleComponentTransform == 1 {
 		if d.cs.COD.Transformation == 1 {
-			r, g, b := colorspace.ApplyInverseRCTToComponents(d.data[0], d.data[1], d.data[2])
-			d.data[0], d.data[1], d.data[2] = r, g, b
+			colorspace.RCTInverseInPlace(d.data[0], d.data[1], d.data[2])
 		} else {
 			r, g, b := colorspace.ApplyInverseICTToComponents(d.data[0], d.data[1], d.data[2])
 			d.data[0], d.data[1], d.data[2] = r, g, b

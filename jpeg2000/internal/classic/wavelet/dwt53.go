@@ -1,7 +1,10 @@
 // Package wavelet implements discrete wavelet transforms used by JPEG 2000.
 package wavelet
 
-import "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
+import (
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt53quad"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
+)
 
 // DWT53 implements the 5/3 reversible wavelet transform
 // Used for lossless JPEG 2000 compression
@@ -276,9 +279,15 @@ func Forward53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 
 	// Step 1: Transform columns (VERTICAL pass - OpenJPEG does this FIRST)
 	if height > 1 {
-		waveletcol.ForColumns(data, width, height, stride, func(line []int32) {
-			forward53_1D(line, scratch, evenCol)
-		})
+		// The cas0 branch runs four columns per instruction group on a gathered
+		// quad block. Every other shape keeps the scalar line loop.
+		if evenCol && height > 2 {
+			waveletcol.ForColumnQuads(data, width, height, stride, dwt53quad.Forward53Cas0Quads)
+		} else {
+			waveletcol.ForColumns(data, width, height, stride, func(line []int32) {
+				forward53_1D(line, scratch, evenCol)
+			})
+		}
 	}
 
 	// Step 2: Transform rows (HORIZONTAL pass - OpenJPEG does this SECOND)
@@ -316,10 +325,16 @@ func Inverse53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 	}
 
 	// Step 2: Inverse transform columns (VERTICAL pass - done SECOND in inverse)
+	// The cas0 branch runs four columns per instruction group on a gathered
+	// quad block. Every other shape keeps the scalar line loop.
 	if height > 1 {
-		waveletcol.ForColumns(data, width, height, stride, func(line []int32) {
-			inverse53_1D(line, scratch, evenCol)
-		})
+		if evenCol && height > 2 {
+			waveletcol.ForColumnQuads(data, width, height, stride, dwt53quad.Inverse53Cas0Quads)
+		} else {
+			waveletcol.ForColumns(data, width, height, stride, func(line []int32) {
+				inverse53_1D(line, scratch, evenCol)
+			})
+		}
 	}
 }
 

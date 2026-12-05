@@ -3,6 +3,8 @@ package ht
 import (
 	"math"
 	"math/bits"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
 var dwtNorms97 = [4][10]float64{
@@ -256,11 +258,17 @@ func applyIrreversibleQuantization(
 	encodedSteps []uint16,
 	guardBits int,
 ) []int32 {
-	quantized := make([]int32, len(coefficients))
+	quantized := planepool.AcquireDirty(len(coefficients))
 	for res := 0; res <= numLevels; res++ {
 		for _, band := range bandInfosForResolution(width, height, x0, y0, numLevels, res) {
 			stepIndex := subbandIndex(numLevels, res, band.band)
 			if stepIndex < 0 || stepIndex >= len(encodedSteps) {
+				// The allocation this buffer replaces started zeroed, and a band
+				// without a quantization step leaves its coefficients at zero.
+				for y := 0; y < band.height; y++ {
+					row := (band.offsetY+y)*width + band.offsetX
+					clear(quantized[row : row+band.width])
+				}
 				continue
 			}
 			state := irreversibleSubbandState(encodedSteps[stepIndex], guardBits, band.band)

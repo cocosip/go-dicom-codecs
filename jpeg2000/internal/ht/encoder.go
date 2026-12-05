@@ -10,6 +10,7 @@ import (
 
 	"github.com/cocosip/go-dicom-codecs/internal/version"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/wavelet"
@@ -68,8 +69,10 @@ type Encoder struct {
 	qcdGuard                int
 	qcdExpn                 []int
 	qcdSteps                []uint16
-	mainHeaderBytes int
-	numTiles        int
+	mainHeaderBytes  int
+	numTiles         int
+	planesPooled     bool // data holds planes borrowed from planepool
+	transformedPooled bool // the quantized tile planes are borrowed from planepool
 }
 
 // NewEncoder creates a new JPEG 2000 encoder
@@ -88,26 +91,33 @@ func (e *Encoder) Encode(pixelData []byte) ([]byte, error) {
 	}
 
 	// Convert pixel data to component arrays
-	if err := e.convertPixelData(pixelData); err != nil {
+	var dcShift int32
+	if e.params.Lossless && !e.params.IsSigned && e.params.BitDepth > 0 {
+		dcShift = int32(1) << uint(e.params.BitDepth-1)
+	}
+	if err := e.convertSamples(pixelData, dcShift); err != nil {
 		return nil, fmt.Errorf("failed to convert pixel data: %w", err)
 	}
+	defer e.releaseComponentPlanes()
 
 	e.irreversibleData = nil
-	if e.params.Lossless {
-		e.applyDCLevelShift()
-	}
+	// convertPixelData already applies the lossless DC level shift in the same
+	// pass that reads the samples, so there is no separate sweep to run here.
 	if e.params.EnableMCT {
 		if len(e.params.MCTBindings) > 0 {
 			e.applyMCTBindings()
 		} else if e.params.MCTMatrix != nil && len(e.params.MCTMatrix) == e.params.Components {
 			e.applyCustomMCT()
 		} else if e.params.Lossless && e.params.Components == 3 {
-			y, cb, cr := colorspace.ApplyRCTToComponents(e.data[0], e.data[1], e.data[2])
-			e.data[0], e.data[1], e.data[2] = y, cb, cr
+			colorspace.RCTForwardInPlace(e.data[0], e.data[1], e.data[2])
 		}
 	}
 	if !e.params.Lossless {
 		e.irreversibleData = e.prepareIrreversibleData()
+		// The irreversible path reads the float planes from here on, so the
+		// integer planes go back to the pool and the quantized coefficients are
+		// acquired from it again instead of being allocated beside them.
+		e.releaseComponentPlanes()
 	}
 
 	// Build codestream
@@ -141,9 +151,11 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 	// Copy component data (we need to modify it for DC level shift)
 	e.data = make([][]int32, len(componentData))
 	for i := range componentData {
-		e.data[i] = make([]int32, len(componentData[i]))
+		e.data[i] = planepool.AcquireDirty(len(componentData[i]))
 		copy(e.data[i], componentData[i])
 	}
+	e.planesPooled = true
+	defer e.releaseComponentPlanes()
 
 	e.irreversibleData = nil
 	if e.params.Lossless {
@@ -155,12 +167,12 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 		} else if e.params.MCTMatrix != nil && len(e.params.MCTMatrix) == e.params.Components {
 			e.applyCustomMCT()
 		} else if e.params.Lossless && e.params.Components == 3 {
-			y, cb, cr := colorspace.ApplyRCTToComponents(e.data[0], e.data[1], e.data[2])
-			e.data[0], e.data[1], e.data[2] = y, cb, cr
+			colorspace.RCTForwardInPlace(e.data[0], e.data[1], e.data[2])
 		}
 	}
 	if !e.params.Lossless {
 		e.irreversibleData = e.prepareIrreversibleData()
+		e.releaseComponentPlanes()
 	}
 
 	// Build codestream
@@ -184,7 +196,7 @@ func (e *Encoder) prepareIrreversibleData() [][]float32 {
 	scale := float32(1.0 / float64(uint64(1)<<bitDepth))
 	for component := range e.data {
 		src := e.data[component]
-		dst := make([]float32, len(src))
+		dst := planepool.AcquireFloatDirty(len(src))
 		for i, sample := range src {
 			dst[i] = float32(sample-levelShift) * scale
 		}
@@ -259,7 +271,51 @@ func (e *Encoder) validateParams() error {
 }
 
 // convertPixelData converts byte array to component arrays
+// releaseComponentPlanes hands the borrowed component planes back to the pool
+// and drops the encoder's references, so a later read cannot see recycled
+// memory.
+func (e *Encoder) releaseComponentPlanes() {
+	if !e.planesPooled {
+		return
+	}
+	for i := range e.data {
+		planepool.Release(e.data[i])
+	}
+	e.data = nil
+	e.planesPooled = false
+}
+
+// releaseIrreversiblePlanes hands the float component planes back once the tile
+// transform has quantized them into the integer output.
+func (e *Encoder) releaseIrreversiblePlanes() {
+	for _, plane := range e.irreversibleData {
+		planepool.ReleaseFloat(plane)
+	}
+	e.irreversibleData = nil
+}
+
+// releaseTransformedData hands the quantized tile planes back once their code
+// blocks have been copied into packets. Lossless tiles point at the component
+// planes, which e.data and its deferred release still own.
+func (e *Encoder) releaseTransformedData(planes [][]int32) {
+	if !e.transformedPooled {
+		return
+	}
+	for _, plane := range planes {
+		planepool.Release(plane)
+	}
+	e.transformedPooled = false
+}
+
+// convertPixelData normalizes the samples without a DC level shift, which is
+// the traversal the wrapper compatibility tests pin.
 func (e *Encoder) convertPixelData(pixelData []byte) error {
+	return e.convertSamples(pixelData, 0)
+}
+
+// convertSamples normalizes every sample and subtracts dcShift while the value
+// is in a register, so the lossless level shift costs no extra sweep.
+func (e *Encoder) convertSamples(pixelData []byte, dcShift int32) error {
 	p := e.params
 	numPixels := p.Width * p.Height
 	expectedBytes := numPixels * p.Components * (p.InputBitsAllocated / 8)
@@ -278,8 +334,12 @@ func (e *Encoder) convertPixelData(pixelData []byte) error {
 			e.data[i] = e.data[i][:numPixels]
 			continue
 		}
-		e.data[i] = make([]int32, numPixels)
+		// The planes only live for this encode and every sample is rewritten
+		// below, so they come from the scratch pool instead of the heap.
+		planepool.Release(e.data[i])
+		e.data[i] = planepool.AcquireDirty(numPixels)
 	}
+	e.planesPooled = true
 
 	// Convert based on the input container width. BitDepth remains the
 	// codestream precision and controls masking and sign extension.
@@ -288,7 +348,7 @@ func (e *Encoder) convertPixelData(pixelData []byte) error {
 		for i := 0; i < numPixels; i++ {
 			for c := 0; c < p.Components; c++ {
 				raw := int32(pixelData[i*p.Components+c])
-				e.data[c][i] = normalizeInputSample(raw, p.BitDepth, p.IsSigned)
+				e.data[c][i] = normalizeInputSample(raw, p.BitDepth, p.IsSigned) - dcShift
 			}
 		}
 	} else {
@@ -300,7 +360,7 @@ func (e *Encoder) convertPixelData(pixelData []byte) error {
 					i := y*p.Width + x
 					idx := i * 2
 					raw := int32(pixelData[idx]) | (int32(pixelData[idx+1]) << 8)
-					e.data[c][i] = normalizeInputSample(raw, p.BitDepth, p.IsSigned)
+					e.data[c][i] = normalizeInputSample(raw, p.BitDepth, p.IsSigned) - dcShift
 				}
 			}
 		}
@@ -324,6 +384,7 @@ func (e *Encoder) buildCodestream() ([]byte, error) {
 	if err := e.resolveROI(); err != nil {
 		return nil, fmt.Errorf("failed to resolve ROI: %w", err)
 	}
+	defer e.releaseIrreversiblePlanes()
 
 	buf := &bytes.Buffer{}
 
@@ -372,15 +433,19 @@ func (e *Encoder) buildCodestream() ([]byte, error) {
 
 	e.mainHeaderBytes = buf.Len()
 
-	tileParts := &bytes.Buffer{}
-	if err := e.writeTiles(tileParts); err != nil {
-		return nil, fmt.Errorf("failed to write HTJ2K tile-parts: %w", err)
-	}
-	if err := e.writeTLM(buf, tileParts.Bytes()); err != nil {
+	// The TLM only records tile-part lengths, so reserve it here and patch it
+	// once the tiles exist. The tile parts are then written straight into the
+	// codestream instead of a second buffer that has to be copied in after.
+	tlmStart := buf.Len()
+	if err := e.writeTLMPlaceholder(buf); err != nil {
 		return nil, fmt.Errorf("failed to write TLM: %w", err)
 	}
-	if _, err := buf.Write(tileParts.Bytes()); err != nil {
+	tileStart := buf.Len()
+	if err := e.writeTiles(buf); err != nil {
 		return nil, fmt.Errorf("failed to write HTJ2K tile-parts: %w", err)
+	}
+	if err := e.fillTLM(buf.Bytes()[tlmStart:], buf.Bytes()[tileStart:]); err != nil {
+		return nil, fmt.Errorf("failed to write TLM: %w", err)
 	}
 
 	// Write EOC (End of Codestream)
@@ -1163,13 +1228,45 @@ func magnitudeBits(info quantizationInfo) int {
 	return magb
 }
 
-func (e *Encoder) writeTLM(buf *bytes.Buffer, tileParts []byte) error {
-	type tlmEntry struct {
-		tileIndex uint16
-		length    uint32
+// writeTLMPlaceholder writes the TLM segment with zeroed part lengths. The
+// lengths are patched in place by fillTLM once the tile parts are written.
+func (e *Encoder) writeTLMPlaceholder(buf *bytes.Buffer) error {
+	parts := e.tilePartCount()
+	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerTLM); err != nil {
+		return err
 	}
-	entries := make([]tlmEntry, 0, e.params.NumLevels+1)
-	for offset := 0; offset < len(tileParts); {
+	if err := binary.Write(buf, binary.BigEndian, uint16(4+parts*6)); err != nil {
+		return err
+	}
+	// Ztlm=0 (tile index and length present), Stlm=0x60 (4-byte part length).
+	if err := buf.WriteByte(0); err != nil {
+		return err
+	}
+	if err := buf.WriteByte(0x60); err != nil {
+		return err
+	}
+	perTile := parts / e.tileCount()
+	for i := 0; i < parts; i++ {
+		if err := binary.Write(buf, binary.BigEndian, uint16(i/perTile)); err != nil {
+			return err
+		}
+		if err := binary.Write(buf, binary.BigEndian, uint32(0)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fillTLM patches the reserved tile-part lengths from the tile parts written
+// straight into the codestream and checks that both agree on the tile order.
+func (e *Encoder) fillTLM(tlm, tileParts []byte) error {
+	parts := e.tilePartCount()
+	if parts == 0 || len(tlm) < 6+parts*6 {
+		return fmt.Errorf("TLM reservation holds %d bytes for %d tile-parts", len(tlm), parts)
+	}
+	entries := tlm[6:]
+	offset := 0
+	for i := 0; i < parts; i++ {
 		if offset+12 > len(tileParts) ||
 			tileParts[offset] != 0xFF || tileParts[offset+1] != 0x90 {
 			return fmt.Errorf("invalid tile-part at offset %d", offset)
@@ -1178,35 +1275,15 @@ func (e *Encoder) writeTLM(buf *bytes.Buffer, tileParts []byte) error {
 		if length < 14 || uint64(offset)+uint64(length) > uint64(len(tileParts)) {
 			return fmt.Errorf("invalid tile-part length %d at offset %d", length, offset)
 		}
-		entries = append(entries, tlmEntry{
-			tileIndex: binary.BigEndian.Uint16(tileParts[offset+4 : offset+6]),
-			length:    length,
-		})
+		tileIndex := binary.BigEndian.Uint16(tileParts[offset+4 : offset+6])
+		if got := binary.BigEndian.Uint16(entries[i*6 : i*6+2]); got != tileIndex {
+			return fmt.Errorf("tile-part %d carries tile index %d, TLM reserved %d", i, tileIndex, got)
+		}
+		binary.BigEndian.PutUint32(entries[i*6+2:i*6+6], length)
 		offset += int(length)
 	}
-
-	if len(entries) == 0 {
-		return fmt.Errorf("no tile-parts available for TLM")
-	}
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerTLM); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(4+len(entries)*6)); err != nil {
-		return err
-	}
-	if err := buf.WriteByte(0); err != nil {
-		return err
-	}
-	if err := buf.WriteByte(0x60); err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if err := binary.Write(buf, binary.BigEndian, entry.tileIndex); err != nil {
-			return err
-		}
-		if err := binary.Write(buf, binary.BigEndian, entry.length); err != nil {
-			return err
-		}
+	if offset != len(tileParts) {
+		return fmt.Errorf("%d trailing bytes after the last tile-part", len(tileParts)-offset)
 	}
 	return nil
 }
@@ -1873,27 +1950,51 @@ func (e *Encoder) tileBounds(tileIdx, tileWidth, tileHeight, numTilesX int) (int
 	return x0, y0, x1, y1
 }
 
-// writeTiles writes all tile data
-func (e *Encoder) writeTiles(buf *bytes.Buffer) error {
+// tileGrid returns the tile geometry and tile count of the codestream.
+func (e *Encoder) tileGrid() (tileWidth, tileHeight, numTilesX, numTiles int) {
 	p := e.params
-
-	// Calculate tile dimensions
-	tileWidth := p.TileWidth
-	tileHeight := p.TileHeight
+	tileWidth = p.TileWidth
+	tileHeight = p.TileHeight
 	if tileWidth == 0 {
 		tileWidth = p.Width
 	}
 	if tileHeight == 0 {
 		tileHeight = p.Height
 	}
-
-	numTilesX := (p.Width + tileWidth - 1) / tileWidth
+	numTilesX = (p.Width + tileWidth - 1) / tileWidth
 	numTilesY := (p.Height + tileHeight - 1) / tileHeight
-	numTiles := numTilesX * numTilesY
+	return tileWidth, tileHeight, numTilesX, numTilesX * numTilesY
+}
+
+// tileCount returns the number of tiles the codestream carries.
+func (e *Encoder) tileCount() int {
+	_, _, _, numTiles := e.tileGrid()
+	return numTiles
+}
+
+// tilePartCount returns the number of tile parts the TLM will list. The global
+// rate-distortion path writes one part per tile; the regular path writes one
+// part per resolution.
+func (e *Encoder) tilePartCount() int {
+	numTiles := e.tileCount()
+	if e.usesGlobalRateDistortion() {
+		return numTiles
+	}
+	return numTiles * (e.params.NumLevels + 1)
+}
+
+// usesGlobalRateDistortion reports whether rate control spans all tiles, which
+// makes the writer emit one tile part per tile instead of one per resolution.
+func (e *Encoder) usesGlobalRateDistortion() bool {
+	return e.tileCount() > 1 && (e.params.NumLayers > 1 || e.params.TargetRatio > 0)
+}
+
+// writeTiles writes all tile data
+func (e *Encoder) writeTiles(buf *bytes.Buffer) error {
+	tileWidth, tileHeight, numTilesX, numTiles := e.tileGrid()
 	e.numTiles = numTiles
 
-	useGlobalPCRD := numTiles > 1 && (e.params.NumLayers > 1 || e.params.TargetRatio > 0)
-	if useGlobalPCRD {
+	if e.usesGlobalRateDistortion() {
 		return e.writeTilesWithGlobalRateDistortion(buf, tileWidth, tileHeight, numTilesX, numTiles)
 	}
 
@@ -1921,6 +2022,7 @@ func (e *Encoder) writeTilesWithGlobalRateDistortion(buf *bytes.Buffer, tileWidt
 		transformedData := e.transformTile(x0, y0, actualWidth, actualHeight)
 
 		packetEnc, blocks := e.buildTilePacketEncoder(transformedData, actualWidth, actualHeight)
+		e.releaseTransformedData(transformedData)
 		tileEncodings = append(tileEncodings, tileEncoding{
 			idx:       tileIdx,
 			width:     actualWidth,
@@ -1988,35 +2090,70 @@ func (e *Encoder) writeTile(buf *bytes.Buffer, tileIdx, tileWidth, tileHeight, n
 	actualHeight := y1 - y0
 
 	transformedData := e.transformTile(x0, y0, actualWidth, actualHeight)
+	defer e.releaseTransformedData(transformedData)
 	return e.writeHTJ2KTileParts(buf, tileIdx, e.encodeTilePackets(transformedData, actualWidth, actualHeight))
 }
 
 func (e *Encoder) writeHTJ2KTileParts(buf *bytes.Buffer, tileIdx int, packets []t2.Packet) error {
 	partCount := e.params.NumLevels + 1
-	parts := make([][]byte, partCount)
-	for _, packet := range packets {
-		if packet.ResolutionLevel < 0 || packet.ResolutionLevel >= partCount {
-			return fmt.Errorf("packet resolution %d is outside HTJ2K tile-part range", packet.ResolutionLevel)
+	if tileIdx > math.MaxUint16 || partCount > math.MaxUint8 {
+		return fmt.Errorf("tile %d/%d is outside the SOT range", tileIdx, partCount)
+	}
+	partData := make([]int, partCount)
+	for i := range packets {
+		if packets[i].ResolutionLevel < 0 || packets[i].ResolutionLevel >= partCount {
+			return fmt.Errorf("packet resolution %d is outside HTJ2K tile-part range", packets[i].ResolutionLevel)
 		}
-		parts[packet.ResolutionLevel] = append(parts[packet.ResolutionLevel], packet.Header...)
-		parts[packet.ResolutionLevel] = append(parts[packet.ResolutionLevel], packet.Body...)
+		partData[packets[i].ResolutionLevel] += len(packets[i].Header) + packetPayloadLen(packets[i])
 	}
 
-	for partIndex, data := range parts {
-		tileHeader := &bytes.Buffer{}
+	tileHeader := &bytes.Buffer{}
+	if err := e.writeTileRGN(tileHeader); err != nil {
+		return fmt.Errorf("failed to write tile-part RGN: %w", err)
+	}
+
+	// One tile part per resolution, each a single SOT/header/SOD/data run. The
+	// packet payload is streamed in place, so nothing in between copies it.
+	total := tileHeader.Len()
+	for _, n := range partData {
+		total += 14 + n
+	}
+	buf.Grow(total)
+
+	for partIndex, dataLen := range partData {
+		header := []byte(nil)
 		if partIndex == 0 {
-			if err := e.writeTileRGN(tileHeader); err != nil {
-				return fmt.Errorf("failed to write tile-part RGN: %w", err)
-			}
+			header = tileHeader.Bytes()
 		}
-		if err := codestream.WriteTilePart(buf, codestream.TilePart{
-			TileIndex: tileIdx,
-			PartIndex: partIndex,
-			PartCount: partCount,
-			Header:    tileHeader.Bytes(),
-			Data:      data,
-		}); err != nil {
+		length := 14 + len(header) + dataLen
+		if uint64(length) > math.MaxUint32 {
+			return fmt.Errorf("tile-part length %d is outside uint32 range", length)
+		}
+		_ = binary.Write(buf, binary.BigEndian, codestream.MarkerSOT)
+		_ = binary.Write(buf, binary.BigEndian, uint16(10)) // Lsot
+		_ = binary.Write(buf, binary.BigEndian, uint16(tileIdx))
+		_ = binary.Write(buf, binary.BigEndian, uint32(length))
+		_ = binary.Write(buf, binary.BigEndian, uint8(partIndex))
+		_ = binary.Write(buf, binary.BigEndian, uint8(partCount))
+		if _, err := buf.Write(header); err != nil {
 			return err
+		}
+		_ = binary.Write(buf, binary.BigEndian, codestream.MarkerSOD)
+		for i := range packets {
+			if packets[i].ResolutionLevel != partIndex {
+				continue
+			}
+			if _, err := buf.Write(packets[i].Header); err != nil {
+				return err
+			}
+			for j := range packets[i].CodeBlockIncls {
+				if !packets[i].CodeBlockIncls[j].Included {
+					continue
+				}
+				if _, err := buf.Write(packets[i].CodeBlockIncls[j].Data); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
@@ -2056,14 +2193,20 @@ func (e *Encoder) transformTile(x0, y0, width, height int) [][]int32 {
 				tileData[c] = e.irreversibleData[c]
 				continue
 			}
-			tileData[c] = make([]float32, width*height)
+			tileData[c] = planepool.AcquireFloatDirty(width * height)
 			for ty := 0; ty < height; ty++ {
 				srcIdx := (y0+ty)*e.params.Width + x0
 				dstIdx := ty * width
 				copy(tileData[c][dstIdx:dstIdx+width], e.irreversibleData[c][srcIdx:srcIdx+width])
 			}
 		}
-		return e.applyIrreversibleWaveletTransform(tileData, width, height, x0, y0)
+		transformed := e.applyIrreversibleWaveletTransform(tileData, width, height, x0, y0)
+		if !inPlace {
+			for _, plane := range tileData {
+				planepool.ReleaseFloat(plane)
+			}
+		}
+		return transformed
 	}
 
 	tileData := make([][]int32, e.params.Components)
@@ -2094,6 +2237,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 			quantization.steps, quantization.guardBits,
 		)
 	}
+	e.transformedPooled = true
 	return transformed
 }
 
@@ -2249,12 +2393,20 @@ func (e *Encoder) encodeTilePackets(tileData [][]int32, width, height int) []t2.
 
 func (e *Encoder) packetsToBytes(packets []t2.Packet) []byte {
 	// OpenJPEG applies bit-stuffing only to packet headers (handled during header encoding).
-	buf := &bytes.Buffer{}
-	for _, packet := range packets {
+	total := 0
+	for i := range packets {
+		total += len(packets[i].Header) + packetPayloadLen(packets[i])
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, total))
+	for i := range packets {
 		// Header already contains OpenJPEG-style bit stuffing.
-		buf.Write(packet.Header)
+		buf.Write(packets[i].Header)
 		// Body is raw code-block data (no byte stuffing).
-		buf.Write(packet.Body)
+		for j := range packets[i].CodeBlockIncls {
+			if packets[i].CodeBlockIncls[j].Included {
+				buf.Write(packets[i].CodeBlockIncls[j].Data)
+			}
+		}
 	}
 	return buf.Bytes()
 }
@@ -2363,7 +2515,13 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 	}
 
 	if len(e.params.LayerRates) > 0 {
-		e.applyRateDistortionWithBudget(blocks, packetEncs, 0)
+		// Lossless allocates from the collected pass lengths; the lossy ladder
+		// keeps its measured packet-byte selection.
+		var measure []*t2.PacketEncoder
+		if !e.params.Lossless {
+			measure = packetEncs
+		}
+		e.applyRateDistortionWithBudget(blocks, measure, 0)
 		return
 	}
 
@@ -2399,7 +2557,7 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 					break
 				}
 				for _, p := range packets {
-					pktBytes += PacketPayloadLen(p.Header) + PacketPayloadLen(p.Body)
+					pktBytes += PacketPayloadLen(p.Header) + packetPayloadLen(p)
 				}
 			}
 			if pktBytes == 0 {

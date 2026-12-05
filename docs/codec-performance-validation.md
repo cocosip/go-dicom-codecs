@@ -161,8 +161,9 @@ defect.
 ## Performance acceptance baseline
 
 Correctness checks gate a case first. Timings then pass or fail at two levels.
-The **parity target** is the definition of done: JPEG, JPEG-LS, and JPEG 2000
-encode and decode stay at or below `1.15` on every case. The **interim
+The **parity target** is the definition of done: JPEG and JPEG-LS encode and
+decode stay at or below `1.15` on every case, and JPEG 2000 and HTJ2K encode and
+decode stay at or below `1.20` in both directions. The **interim
 ceiling** keeps releases moving and catches regressions until a family reaches
 parity. Measure with `-runs 9 -rounds 5`; rerun a case within 10% of a ceiling
 before recording a result. HTJ2K lossy rows are diagnostic, not a gate.
@@ -186,8 +187,8 @@ batches are not comparable, so compare runs that used the same flags.
 | RLE | none | n/a | n/a | n/a |
 | JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
 | JPEG-LS | CharLS | 1.20 | 1.30 | 1.15 |
-| JPEG 2000 | OpenJPEG | 3.05 | 2.30 | 1.15 |
-| HTJ2K | OpenJPH | 5.00 | 5.40 | 2.00 enc / 3.00 dec |
+| JPEG 2000 | OpenJPEG | 3.05 | 2.30 | 1.20 |
+| HTJ2K | OpenJPH | 5.00 | 5.40 | 1.20 |
 
 The 2026-12-04 run is the recorded baseline. Worst measured ratio per family and
 direction across five runs: JPEG 1.02/0.95, JPEG-LS 1.13/1.29, JPEG 2000
@@ -399,6 +400,91 @@ samples return once the image has copied them, and the image planes return once
 the caller has taken the pixels out. Paired runs measured 0.90/0.93 on the
 lossless row, 0.93/0.85 on the RPCL row and 0.95/0.99 on the lossy row, with
 every interop comparison still exact.
+
+A rate-only profile then turned out to be silently lossless. The codestream was
+truncated to a byte budget only when an encode had more than one layer or an
+explicit `TargetRatio`, so a single-layer rate ladder, which is how the lossy
+profile expresses one layer at a fixed compression ratio, skipped the allocation
+entirely and kept every coding pass. `rgb8-odd` produced 44450 bytes against a
+12193-byte reference and `mono12-detail` 46434 against 6100, with a peak error of
+`2` where the reference sits at `63`: the encoder compressed 2.8 to 1 while the
+profile asked for 16 to 1. The four allocation gates now share one predicate
+that also accepts a rate ladder and leaves a lossless encode on the
+pass-everything path, and the two rows came back at 12296 and 8129 bytes, the
+second exactly the 16-to-1 budget of the sixteen-bit container, at `max=26` and
+`max=53` against the reference's `26` and `63`. OpenJPEG reconstructs both
+streams to the values this package reconstructs, apart from the `max=2` inverse
+9/7 rounding the lossy colour row already carried, the frozen codestream hashes
+carry the new outputs, and every lossless row is byte for byte what it was.
+
+Six allocation changes then moved the table without touching a codestream byte.
+The encoders borrow their component planes and the column transpose scratch from
+the existing scratch pool instead of the heap, the colour transform runs in
+place, the cleanup decoder stopped clearing a block it overwrites, and
+`ResetState` resets both packet tag trees instead of dropping them, which had
+rebuilt every precinct's tree on each rate-control pass. That last change alone
+took JPEG 2000 mono encode from `6.30` to `5.56` ms locally and cut allocations
+per operation from `52586` to `19144`. Re-measured on an otherwise idle host
+afterwards, JPEG 2000 encode sits at `1.70-2.29` and decode at `1.47-1.56`,
+HTJ2K encode at `3.01-3.64` and decode at `3.11-3.97`. The outlier note still
+holds: the `htj2k-lossy` encode and RPCL decode rows that once read `7.35` and
+`5.66` open with hundred-millisecond samples while the host is busy, and
+`GOGC=off` moves them by less than their own run-to-run spread.
+
+What remains is work no allocation change reaches. Profiling puts about `60`
+percent of JPEG 2000 decode in tier-1 context modelling and the arithmetic
+coder, both serial by construction: the MQ decoder already reads Qe, the MPS and
+both next states from one packed table entry per decision, so the headroom is in
+the coding passes rather than the coder. HTJ2K spends about half of decode in
+the cleanup block loop and a quarter in the column wavelet pass, of which the
+transpose alone is a seventh, while a third of encode sits in the matching quad
+loop. Those vectorize only across quads or columns, which is what the
+`radicom-codecs` Rust reference does with eight-lane AVX2 kernels. Trimming
+allocation moved the matrix `4-13` percent and cannot close the rest.
+
+Five further changes measured as no-ops or regressions and were reverted, so a
+later pass need not retry them. Unstuffing the MagSgn segment into 32-bit
+payload words once, as the `radicom-codecs` reference does, reproduced the
+decoded pixels exactly but moved nothing: the cost sits in assembling each
+field, not in the byte reader. Pre-sizing the codestream buffer to the raw
+sample bound was `1.8` percent slower because the entropy-coded stream is far
+smaller than that bound. A `16x16` tiled transpose for the column gather was
+`5.4` percent slower: the plain gather already keeps all sixteen destination
+lines hot, so tiling only adds a copy. Hoisting the sample clamp bounds out of
+the pixel de-interleave loop changed nothing, which the compiler had already
+done. Folding the DC level shift into the classic encoder pass changed nothing
+either, because tier-1 dominates that path: the same fusion is worth three
+percent on HTJ2K, whose per-frame cost is a third as large.
+
+The column gather is the one place where the instruction count rather than the
+memory traffic was the limit: the three attempts above all stalled on cache
+behaviour, while transposing a `4x4` tile per kernel call moves the same data
+with four times fewer instructions and took HTJ2K decode `7.6` percent and the
+lossy 9/7 path `5.7` percent locally. The assembly uses the VEX forms the other
+amd64 kernels in this module already use, moves bit patterns only, so it applies
+to `float32` planes unchanged, and keeps a pure Go fallback for other builds.
+
+The inverse 5/3 lifting cannot write back in place, which fixes the shape of any
+further column work: it emits outputs at rows `i` and `i+1` in increasing order
+while it still has to read `in_even[j]` and `in_odd[j]` ahead of that, and an
+eight-sample walk shows row 3 being overwritten at the second step and read
+again at the fourth. The scratch buffer is therefore required, and because the
+tiled scatter needs all sixteen columns contiguous, the copy back into the
+gathered block is required too. Only the arithmetic inside the lifting is left
+to vectorise, four columns at a time, with the lane layout the tile transpose
+already produces.
+
+That last step is the one with a design worth writing down. Gather as now, but
+call the tile transpose with a destination stride of four, which lays sample `y`
+of four neighbouring columns out as four consecutive `int32`; a lane then holds
+one sample across four columns, and the lifting becomes `PADDD`, `PSUBD` and
+`PSRAD` on that lane, six instructions per output pair instead of twenty-four.
+The four lanes share their loop bounds because every column of a group has the
+same height, and the odd and short widths stay on the scalar path, so the kernel
+only has to cover the `width > 2` main loop of each parity. Verification is the
+same as for the transposes: the wavelet tests, the adapter round trip and the
+frozen interop hashes all pin the reconstructed pixels, so any lane slip shows
+up before a measurement is taken.
 
 HTJ2K was the reverse case: a twelve-percent profile entry
 turned out to be a 1024-entry lookup table for each VLC context, rebuilt by

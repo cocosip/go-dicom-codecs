@@ -56,7 +56,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			params:  lossless.NewLosslessParameters().WithComment(frozenComment),
 			samples: 1,
 			bits:    16,
-			want:    "bf06395159aece3e77a9a3f11bee3b6e5fb38d8cdbd1de4f66c79848beb3eb10",
+			want:    "8cc14f37f744e148e2e5a9e982c6f1ea904fa143e31ae79962a0fe608ff646aa",
 		},
 		{
 			name:    "lossy_rgb_u8",
@@ -65,7 +65,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			params:  lossy.NewLossyParameters().WithComment(frozenComment),
 			samples: 3,
 			bits:    8,
-			want:    "1f96ed160553f9b5565c1a1623f7e73c9f94ff3b77bd985615ab8d7593be448e",
+			want:    "620bb53c1c8df9abd8240df6a8b19fd53869b4c4facfd3819df9a6ead5a9ac48",
 		},
 		{
 			name:    "htj2k_lossless_mono_u16",
@@ -100,7 +100,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			encoded := encodeThroughAdapter(t, tt.codec, tt.params, tt.samples, tt.bits)
-			path := filepath.Join("internal", "codestreamgen", "baseline", tt.fixture)
+			path := filepath.Join("internal", "codestreamgen", "testdata", "baseline", tt.fixture)
 			assertFrozenStream(t, path, encoded, tt.want)
 		})
 	}

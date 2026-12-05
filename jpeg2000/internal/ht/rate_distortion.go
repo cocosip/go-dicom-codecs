@@ -674,7 +674,7 @@ func MeasureLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.Pre
 			return 0, err
 		}
 		for _, p := range packets {
-			total += PacketPayloadLen(p.Header) + PacketPayloadLen(p.Body)
+			total += PacketPayloadLen(p.Header) + packetPayloadLen(p)
 		}
 	}
 	return total, nil
@@ -787,6 +787,22 @@ func restoreLayerAssignments(blocks []*t2.PrecinctCodeBlock, snapshots []layerAs
 // PacketPayloadLen returns the already-encoded packet payload byte count.
 func PacketPayloadLen(data []byte) int {
 	return len(data)
+}
+
+// packetPayloadLen returns the code-block contribution bytes an encoded packet
+// carries. Encoder packets stream them from CodeBlockIncls; parsed packets keep
+// one contiguous Body.
+func packetPayloadLen(p t2.Packet) int {
+	if p.Body != nil {
+		return len(p.Body)
+	}
+	total := 0
+	for i := range p.CodeBlockIncls {
+		if p.CodeBlockIncls[i].Included {
+			total += len(p.CodeBlockIncls[i].Data)
+		}
+	}
+	return total
 }
 
 func rdSlopeRange(passesPerBlock [][]t2.PassData) (float64, float64) {

@@ -239,32 +239,8 @@ func parseLegacySegments(codeblock []byte) (magsgnData, melData, vlcData []byte,
 // NewVLCReverseDecoder creates a reverse VLC decoder for standard HTJ2K cleanup suffixes.
 func NewVLCReverseDecoder(data []byte) VLCQuadDecoder {
 	decoder := NewVLCDecoder(data)
-	reverse := &reverseBitReader{data: data}
-	decoder.reader = reverse
-	decoder.reverse = reverse
+	decoder.reader = &reverseBitReader{data: data}
 	return decoder
-}
-
-func (v *VLCDecoder) readerPeek() uint32 {
-	if v.reverse == nil {
-		return 0
-	}
-	_ = v.reverse.readMore(32)
-	return uint32(v.reverse.tmp)
-}
-
-func (v *VLCDecoder) readerAdvance(n int) {
-	if v.reverse == nil || n <= 0 {
-		return
-	}
-	_ = v.reverse.readMore(n)
-	if n > v.reverse.num {
-		v.reverse.tmp = 0
-		v.reverse.num = 0
-		return
-	}
-	v.reverse.tmp >>= uint(n)
-	v.reverse.num -= n
 }
 
 // GetData returns the decoded coefficient data

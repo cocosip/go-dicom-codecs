@@ -451,15 +451,8 @@ func (pe *PacketEncoder) encodePacket(layer, resolution, component, precinctIdx 
 	packet.CodeBlockIncls = cbIncls
 	packet.HeaderPresent = len(header) > 0
 
-	// Encode packet body (code-block contributions for this layer)
-	body := &bytes.Buffer{}
-	for i := range cbIncls {
-		cbIncl := &cbIncls[i]
-		if cbIncl.Included {
-			body.Write(cbIncl.Data)
-		}
-	}
-	packet.Body = body.Bytes()
+	// The body is the code-block contributions in inclusion order, so callers
+	// stream them from CodeBlockIncls instead of materialising a second copy.
 
 	return packet, nil
 }

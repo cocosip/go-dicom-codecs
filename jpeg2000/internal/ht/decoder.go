@@ -1,13 +1,13 @@
 package ht
 
 import (
-	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 	"fmt"
+	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 	"math"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/colorspace"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/t2"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
@@ -21,8 +21,8 @@ type Decoder struct {
 	roiConfig *j2kparams.ROIConfig
 	roiShifts []int
 	RoiRects  [][]j2kparams.RoiRect // per-component rectangles
-	roiSrgn   []byte      // per-component ROI style (Srgn)
-	roiMasks  []*j2kparams.Mask  // per-component ROI mask
+	roiSrgn   []byte                // per-component ROI style (Srgn)
+	roiMasks  []*j2kparams.Mask     // per-component ROI mask
 
 	// Decoded image data
 	width      int
@@ -42,6 +42,10 @@ type Decoder struct {
 	// Optional per-component offsets
 	mctOffsets []int32
 	bindings   []mctBinding
+
+	// fusedRCT records that the reversible color transform is still pending in
+	// the planes: the interleaved packer undoes it while writing RGB.
+	fusedRCT bool
 
 	// Error resilience configuration
 	resilient bool // Enable error resilience mode (warnings instead of errors)
@@ -510,7 +514,7 @@ func (d *Decoder) resolveROI() error {
 		for c := 0; c < d.components; c++ {
 			d.roiShifts[c] = d.roi.Shift
 			d.roiSrgn[c] = 0
-			d.RoiRects[c] = []j2kparams.RoiRect{j2kparams.NewRoiRect(d.roi.X0, d.roi.Y0, d.roi.X0 + d.roi.Width, d.roi.Y0 + d.roi.Height)}
+			d.RoiRects[c] = []j2kparams.RoiRect{j2kparams.NewRoiRect(d.roi.X0, d.roi.Y0, d.roi.X0+d.roi.Width, d.roi.Y0+d.roi.Height)}
 			d.roiMasks[c] = j2kparams.NewMask(d.width, d.height)
 			d.roiMasks[c].SetRect(d.roi.X0, d.roi.Y0, d.roi.X0+d.roi.Width, d.roi.Y0+d.roi.Height)
 		}
@@ -532,7 +536,6 @@ func (d *Decoder) decodeTiles() error {
 	}
 	d.data = assembler.GetImageData()
 	d.applyInverseTransforms()
-	d.applyInverseDCLevelShift()
 	return nil
 }
 
@@ -718,13 +721,16 @@ func (d *Decoder) applyDecoderInverseCustomMCT() {
 func (d *Decoder) applyDecoderStandardInverseMCT() {
 	if d.cs.COD.MultipleComponentTransform == 1 {
 		if d.cs.COD.Transformation == 1 {
-			r, g, b := colorspace.ApplyInverseRCTToComponents(d.data[0], d.data[1], d.data[2])
-			d.data[0], d.data[1], d.data[2] = r, g, b
+			// The packer reads Y/Cb/Cr and writes RGB in the same pass, so the
+			// planes stay decorrelated until the pixels are packed.
+			d.fusedRCT = true
 		}
 	}
 }
 
-// GetImageData returns the decoded image data for all components
+// GetImageData returns the decoded component samples as the codec stored them:
+// before the inverse DC level shift and, for reversible color, before the
+// inverse color transform. GetPixelData applies both while packing.
 func (d *Decoder) GetImageData() [][]int32 {
 	return d.data
 }
@@ -783,80 +789,53 @@ func (d *Decoder) GetPixelData() []byte {
 	return d.getInterleavedPixelData()
 }
 
+// pixelRange returns the inverse DC level shift, the clamp bounds and the depth
+// mask of the stored samples. A signed plane needs no shift; masking its
+// clamped value to the sample depth is the wrap to unsigned storage the scalar
+// path used to perform by hand.
+func (d *Decoder) pixelRange() (add, lo, hi, mask int32) {
+	if d.isSigned {
+		return 0, -int32(1) << uint(d.bitDepth-1), int32(1)<<uint(d.bitDepth-1) - 1, int32(1)<<uint(d.bitDepth) - 1
+	}
+	return int32(1) << uint(d.bitDepth-1), 0, int32(1)<<uint(d.bitDepth) - 1, 0xFFFF
+}
+
+// packSample shifts one sample into the storage range for the scalar tails,
+// which the vector kernels leave to their caller.
+func packSample(v, add, lo, hi int32) int32 {
+	v += add
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
 // getGrayscalePixelData returns grayscale pixel data
 func (d *Decoder) getGrayscalePixelData() []byte {
 	numPixels := d.width * d.height
+	add, lo, hi, mask := d.pixelRange()
+	src := d.data[0]
+	whole := numPixels &^ 3
 
 	if d.bitDepth <= 8 {
-		// 8-bit
 		result := make([]byte, numPixels)
-		for i := 0; i < numPixels; i++ {
-			val := d.data[0][i]
-
-			// For signed data, convert to 2's complement representation
-			if d.isSigned {
-				// Signed data: clamp to signed range
-				minVal := -(1 << (d.bitDepth - 1))
-				maxVal := (1 << (d.bitDepth - 1)) - 1
-				if val < int32(minVal) {
-					val = int32(minVal)
-				} else if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-				// Convert to unsigned representation for storage (2's complement)
-				if val < 0 {
-					val += (1 << d.bitDepth)
-				}
-			} else {
-				// Unsigned data: clamp to [0, 2^bitDepth-1]
-				if val < 0 {
-					val = 0
-				}
-				maxVal := (1 << d.bitDepth) - 1
-				if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-			}
-
-			result[i] = byte(val)
+		j2ksimd.ConvertU8(result, src[:whole], add, lo, hi)
+		for i := whole; i < numPixels; i++ {
+			result[i] = byte(packSample(src[i], add, lo, hi))
 		}
 		return result
 	}
 
 	// 16-bit (or 12-bit stored as 16-bit)
 	result := make([]byte, numPixels*2)
-	for i := 0; i < numPixels; i++ {
-		val := d.data[0][i]
-
-		// For signed data, convert to 2's complement representation
-		// For unsigned data, clamp to valid range
-		if d.isSigned {
-			// Signed data: clamp to signed range
-			minVal := -(1 << (d.bitDepth - 1))
-			maxVal := (1 << (d.bitDepth - 1)) - 1
-			if val < int32(minVal) {
-				val = int32(minVal)
-			} else if val > int32(maxVal) {
-				val = int32(maxVal)
-			}
-			// Convert to unsigned representation for storage (2's complement)
-			if val < 0 {
-				val += (1 << d.bitDepth)
-			}
-		} else {
-			// Unsigned data: clamp to [0, maxVal]
-			if val < 0 {
-				val = 0
-			}
-			maxVal := (1 << d.bitDepth) - 1
-			if val > int32(maxVal) {
-				val = int32(maxVal)
-			}
-		}
-
-		// Little-endian
-		result[i*2] = byte(val)
-		result[i*2+1] = byte(val >> 8)
+	j2ksimd.ConvertU16(result, src[:whole], add, lo, hi, mask)
+	for i := whole; i < numPixels; i++ {
+		val := packSample(src[i], add, lo, hi) & mask
+		result[2*i] = byte(val)
+		result[2*i+1] = byte(val >> 8)
 	}
 	return result
 }
@@ -864,101 +843,79 @@ func (d *Decoder) getGrayscalePixelData() []byte {
 // getInterleavedPixelData returns interleaved RGB/multi-component pixel data
 func (d *Decoder) getInterleavedPixelData() []byte {
 	numPixels := d.width * d.height
+	components := d.components
+	add, lo, hi, mask := d.pixelRange()
+	whole := numPixels &^ 3
+	rct := d.fusedRCT && components == 3
 
 	if d.bitDepth <= 8 {
 		// 8-bit per component
-		result := make([]byte, numPixels*d.components)
-		for i := 0; i < numPixels; i++ {
-			for c := 0; c < d.components; c++ {
-				val := d.data[c][i]
-
-				// For signed data, convert to 2's complement representation
-				if d.isSigned {
-					// Signed data: clamp to signed range
-					minVal := -(1 << (d.bitDepth - 1))
-					maxVal := (1 << (d.bitDepth - 1)) - 1
-					if val < int32(minVal) {
-						val = int32(minVal)
-					} else if val > int32(maxVal) {
-						val = int32(maxVal)
-					}
-					// Convert to unsigned representation for storage (2's complement)
-					if val < 0 {
-						val += (1 << d.bitDepth)
-					}
-				} else {
-					// Unsigned data: clamp to [0, 2^bitDepth-1]
-					if val < 0 {
-						val = 0
-					}
-					maxVal := (1 << d.bitDepth) - 1
-					if val > int32(maxVal) {
-						val = int32(maxVal)
-					}
-				}
-
-				result[i*d.components+c] = byte(val)
+		result := make([]byte, numPixels*components)
+		packed := whole
+		switch {
+		case rct:
+			j2ksimd.InterleaveU8x3RCT(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], add, lo, hi)
+		case components == 3:
+			j2ksimd.InterleaveU8x3(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], add, lo, hi)
+		case components == 4:
+			j2ksimd.InterleaveU8x4(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], d.data[3][:whole], add, lo, hi)
+		default:
+			packed = 0
+		}
+		for i := packed; i < numPixels; i++ {
+			if rct {
+				yv, cbv, crv := d.data[0][i], d.data[1][i], d.data[2][i]
+				gv := yv - ((cbv + crv) >> 2)
+				at := i * 3
+				result[at] = byte(packSample(crv+gv, add, lo, hi))
+				result[at+1] = byte(packSample(gv, add, lo, hi))
+				result[at+2] = byte(packSample(cbv+gv, add, lo, hi))
+				continue
+			}
+			for c := 0; c < components; c++ {
+				result[i*components+c] = byte(packSample(d.data[c][i], add, lo, hi))
 			}
 		}
 		return result
 	}
 
 	// 16-bit per component
-	result := make([]byte, numPixels*d.components*2)
-	for i := 0; i < numPixels; i++ {
-		for c := 0; c < d.components; c++ {
-			val := d.data[c][i]
-
-			// For signed data, convert to 2's complement representation
-			// For unsigned data, clamp to valid range
-			if d.isSigned {
-				// Signed data: clamp to signed range
-				minVal := -(1 << (d.bitDepth - 1))
-				maxVal := (1 << (d.bitDepth - 1)) - 1
-				if val < int32(minVal) {
-					val = int32(minVal)
-				} else if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-				// Convert to unsigned representation for storage (2's complement)
-				if val < 0 {
-					val += (1 << d.bitDepth)
-				}
-			} else {
-				// Unsigned data: clamp to [0, maxVal]
-				if val < 0 {
-					val = 0
-				}
-				maxVal := (1 << d.bitDepth) - 1
-				if val > int32(maxVal) {
-					val = int32(maxVal)
-				}
-			}
-
-			idx := (i*d.components + c) * 2
+	result := make([]byte, numPixels*components*2)
+	packed := whole
+	switch {
+	case rct:
+		j2ksimd.InterleaveU16x3RCT(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], add, lo, hi, mask)
+	case components == 3:
+		j2ksimd.InterleaveU16x3(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], add, lo, hi, mask)
+	case components == 4:
+		j2ksimd.InterleaveU16x4(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], d.data[3][:whole], add, lo, hi, mask)
+	default:
+		packed = 0
+	}
+	for i := packed; i < numPixels; i++ {
+		if rct {
+			yv, cbv, crv := d.data[0][i], d.data[1][i], d.data[2][i]
+			gv := yv - ((cbv + crv) >> 2)
+			at := i * 6
+			rv := packSample(crv+gv, add, lo, hi) & mask
+			gpv := packSample(gv, add, lo, hi) & mask
+			bv := packSample(cbv+gv, add, lo, hi) & mask
+			result[at] = byte(rv)
+			result[at+1] = byte(rv >> 8)
+			result[at+2] = byte(gpv)
+			result[at+3] = byte(gpv >> 8)
+			result[at+4] = byte(bv)
+			result[at+5] = byte(bv >> 8)
+			continue
+		}
+		for c := 0; c < components; c++ {
+			val := packSample(d.data[c][i], add, lo, hi) & mask
+			idx := (i*components + c) * 2
 			result[idx] = byte(val)
 			result[idx+1] = byte(val >> 8)
 		}
 	}
 	return result
-}
-
-// applyInverseDCLevelShift applies inverse DC level shift for unsigned data
-// For unsigned data: add 2^(bitDepth-1) to convert back from signed range
-func (d *Decoder) applyInverseDCLevelShift() {
-	if d.isSigned {
-		// Signed data - no level shift needed
-		return
-	}
-
-	// Unsigned data - add 2^(bitDepth-1)
-	shift := int32(1 << (d.bitDepth - 1))
-
-	for c := 0; c < d.components; c++ {
-		for i := 0; i < len(d.data[c]); i++ {
-			d.data[c][i] += shift
-		}
-	}
 }
 
 // parseROIFromCOMData parses ROI configuration from COM marker data.

@@ -9,7 +9,6 @@ type VLCDecoder struct {
 	bitCount  int    // Number of valid bits in buffer
 	lastByte  uint8  // Last byte read (for bit-unstuffing detection)
 	reader    BitReader
-	reverse   *reverseBitReader
 }
 
 // NewVLCDecoder creates a new VLC decoder

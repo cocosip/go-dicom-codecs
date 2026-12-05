@@ -444,14 +444,33 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 func (h *Encoder) prepareQuad(cb []uint32, p uint, x, y, offset int, eQ []int, s []uint32) (rho, eQMax int) {
 	w := h.width
 	height := h.height
+	// A quad that is not against the right or bottom edge needs no per-sample
+	// bound test, which is the common case: load the four samples up front.
+	var ts [4]uint32
+	var inside [4]bool
+	if x+1 < w && y+1 < height {
+		base := y*w + x
+		below := base + w
+		// Sample i sits at (x+i>>1, y+i&1), so the pair order is column major.
+		ts[0], ts[1], ts[2], ts[3] = cb[base], cb[below], cb[base+1], cb[below+1]
+		inside[0], inside[1], inside[2], inside[3] = true, true, true, true
+	} else {
+		for i := 0; i < 4; i++ {
+			sx := x + (i >> 1)
+			sy := y + (i & 1)
+			if sx >= w || sy >= height {
+				continue
+			}
+			ts[i] = cb[sy*w+sx]
+			inside[i] = true
+		}
+	}
 	for i := 0; i < 4; i++ {
-		sx := x + (i >> 1)
-		sy := y + (i & 1)
-		if sx >= w || sy >= height {
+		if !inside[i] {
 			eQ[offset+i] = 0
 			continue
 		}
-		t := cb[sy*w+sx]
+		t := ts[i]
 		val := (t + t) >> p
 		val &= ^uint32(1)
 		if val == 0 {

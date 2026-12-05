@@ -1,10 +1,12 @@
 package block
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 	"sync"
 
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
@@ -13,11 +15,9 @@ type melReader struct {
 	pos     int
 	size    int
 	unstuff bool
-	k       int
-	numRuns int
-	runs    uint64
-	inited  bool
-	bitBuf  []uint8
+	tmp     uint64 // pending bits, most significant first at bit 63
+	bits    int
+	state   int // MEL state k
 }
 
 func newMELReader(data []byte) *melReader {
@@ -25,80 +25,79 @@ func newMELReader(data []byte) *melReader {
 }
 
 func (m *melReader) getRun() int {
-	if !m.inited {
-		m.init()
+	if m.bits < 6 {
+		m.fill()
 	}
-	if m.numRuns == 0 {
-		m.decodeMore()
-	}
-	if m.numRuns == 0 {
-		return 1 << 30
-	}
-	run := int(m.runs & 0x7F)
-	m.runs >>= 7
-	m.numRuns--
-	return run
-}
-
-func (m *melReader) init() {
-	m.inited = true
-}
-
-func (m *melReader) decodeMore() {
-	for m.numRuns < 8 {
-		eval := MelE[m.k]
-		run := 0
-		lead := m.readBit()
-		if lead == 1 {
-			run = (1 << eval) - 1
-			if m.k < 12 {
-				m.k++
-			}
-			run <<= 1
-		} else {
-			if eval > 0 {
-				for i := 0; i < eval; i++ {
-					run = (run << 1) | int(m.readBit())
-				}
-			}
-			if m.k > 0 {
-				m.k--
-			}
-			run = (run << 1) + 1
+	eval := MelE[m.state]
+	run := 0
+	if m.tmp>>63 != 0 {
+		run = ((1 << eval) - 1) << 1
+		m.tmp <<= 1
+		m.bits--
+		if m.state < 12 {
+			m.state++
 		}
-		shift := uint(m.numRuns * 7)
-		m.runs &^= uint64(0x3F) << shift
-		m.runs |= uint64(run) << shift
-		m.numRuns++
+		return run
 	}
+	m.tmp <<= 1
+	m.bits--
+	for i := 0; i < eval; i++ {
+		run = (run << 1) | int(m.tmp>>63)
+		m.tmp <<= 1
+		m.bits--
+	}
+	if m.state > 0 {
+		m.state--
+	}
+	return (run << 1) + 1
 }
 
-func (m *melReader) readBit() uint8 {
-	for len(m.bitBuf) == 0 {
-		if m.size <= 0 {
-			return 1
-		}
-		d := byte(0xFF)
-		if m.pos < len(m.data) {
-			d = m.data[m.pos]
+// fill appends up to 32 code bits to the window. A byte contributes seven bits
+// when the byte before it was 0xFF, and past the end of the segment the reader
+// supplies 0xFF, which are all-ones payload bits. getRun only calls it with
+// fewer than six bits left, so the new bits always fit the 64-bit window.
+func (m *melReader) fill() {
+	v := uint32(0xFFFFFFFF)
+	if m.size > 4 {
+		v = binary.LittleEndian.Uint32(m.data[m.pos:])
+		m.pos += 4
+		m.size -= 4
+	} else if m.size > 0 {
+		shift := uint(0)
+		for m.size > 1 {
+			v = v&^(0xFF<<shift) | uint32(m.data[m.pos])<<shift
 			m.pos++
-			if m.size == 1 {
-				d |= 0x0F
-			}
 			m.size--
+			shift += 8
 		}
-		validBits := 8
-		if m.unstuff {
-			validBits = 7
-		}
-		for i := validBits - 1; i >= 0; i-- {
-			m.bitBuf = append(m.bitBuf, (d>>uint(i))&1)
-		}
-		m.unstuff = d == 0xFF
+		// The last MEL byte is terminated with ones.
+		v = v&^(0xFF<<shift) | uint32(m.data[m.pos]|0x0F)<<shift
+		m.pos++
+		m.size--
 	}
-	b := m.bitBuf[0]
-	m.bitBuf = m.bitBuf[1:]
-	return b
+
+	b := uint64(v & 0xFF)
+	n := uint(8)
+	if m.unstuff {
+		b &= 0x7F
+		n = 7
+	}
+	for i := uint(1); i < 4; i++ {
+		cur := uint64((v >> (8 * i)) & 0xFF)
+		drop := byte(v>>(8*(i-1))) == 0xFF
+		if drop {
+			cur &= 0x7F
+			b = b << 7
+			n += 7
+		} else {
+			b = b << 8
+			n += 8
+		}
+		b |= cur
+	}
+	m.unstuff = byte(v>>24) == 0xFF
+	m.tmp |= b << uint(64-m.bits-int(n))
+	m.bits += int(n)
 }
 
 type msReader struct {
@@ -138,7 +137,9 @@ func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs in
 	}
 
 	p := uint(30 - missingMSBs)
-	sstr := ((width + 2) + 7) &^ 7
+	// One [inf, U] pair per quad, padded to a whole 16-column vector group plus
+	// eight quads so a group load can run past the last quad of a row.
+	sstr := scratchStride(width)
 
 	need := sstr*((height+1)/2+1) + 8
 	scratchPtr := scratchPool.Get().(*[]uint16)
@@ -161,11 +162,8 @@ func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs in
 	defer msOutPool.Put(cbPtr)
 
 	mel := newMELReader(cleanupData)
-	vlc := NewVLCDecoder(cleanupData)
 	reverse := &reverseBitReader{data: cleanupData}
-	vlc.reader = reverse
-	vlc.reverse = reverse
-	state := cleanupState{mel: mel, vlc: vlc, run: mel.getRun()}
+	state := cleanupState{mel: mel, rev: reverse, run: mel.getRun()}
 	decodeInitialRow(scratch, width, &state)
 	initialSentinel := ((width + 3) / 4) * 4
 	scratch[initialSentinel+0] = 0
@@ -177,15 +175,15 @@ func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs in
 		return nil, err
 	}
 
-	out := planepool.AcquireBlock(width * height)
-	shift := uint(31 - kmax)
+	// Every element below is written, so the block does not need clearing.
+	out := planepool.AcquireBlockDirty(width * height)
+	shift := uint(0)
+	if !irreversible {
+		shift = uint(31 - kmax)
+	}
 	for i, v := range cb {
-		magnitude := v & 0x7FFFFFFF
-		if !irreversible {
-			magnitude >>= shift
-		}
-		mag := int32(magnitude)
-		if (v & 0x80000000) != 0 {
+		mag := int32(v&0x7FFFFFFF) >> shift
+		if v&0x80000000 != 0 {
 			mag = -mag
 		}
 		out[i] = mag
@@ -198,11 +196,21 @@ func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs in
 var (
 	scratchPool = sync.Pool{New: func() any { s := make([]uint16, 0, 4096); return &s }}
 	msOutPool   = sync.Pool{New: func() any { s := make([]uint32, 0, 4096); return &s }}
+	vnPool      = sync.Pool{New: func() any { s := make([]uint32, 0, 1024); return &s }}
+	wordPool    = sync.Pool{New: func() any { s := make([]uint32, 0, 1024); return &s }}
 )
+
+// scratchStride returns the [inf, U] scratch stride, in uint16 entries, for one
+// row pair of an image width samples wide. One quad pair is four entries, so
+// the stride rounds the width up to whole 16-column vector groups and then
+// leaves eight quads of slack for a group load that starts at the last quad.
+func scratchStride(width int) int {
+	return ((width + 15) &^ 15) + 8
+}
 
 type cleanupState struct {
 	mel *melReader
-	vlc *VLCDecoder
+	rev *reverseBitReader
 	run int
 }
 
@@ -218,18 +226,21 @@ func (s *cleanupState) applyZeroRun(entry VLCLookupEntry) VLCLookupEntry {
 }
 
 func decodeInitialRow(scratch []uint16, width int, state *cleanupState) {
+	rev := state.rev
 	cq := 0
+	var word uint32
 	for x, sp := 0, 0; x < width; sp += 4 {
-		t0 := VLCLookupTable0[cq+int(state.vlc.readerPeek()&0x7F)]
+		word = rev.fetch()
+		t0 := VLCLookupTable0[cq+int(word&0x7F)]
 		if cq == 0 {
 			t0 = state.applyZeroRun(t0)
 		}
 		scratch[sp] = uint16(t0)
 		x += 2
 		cq = int(((t0 & 0x10) << 3) | ((t0 & 0xE0) << 2))
-		state.vlc.readerAdvance(int(t0 & 0x7))
+		word = rev.advance(uint32(t0 & 0x7))
 
-		t1 := VLCLookupTable0[cq+int(state.vlc.readerPeek()&0x7F)]
+		t1 := VLCLookupTable0[cq+int(word&0x7F)]
 		if cq == 0 && x < width {
 			t1 = state.applyZeroRun(t1)
 		}
@@ -239,9 +250,14 @@ func decodeInitialRow(scratch []uint16, width int, state *cleanupState) {
 		scratch[sp+2] = uint16(t1)
 		x += 2
 		cq = int(((t1 & 0x10) << 3) | ((t1 & 0xE0) << 2))
-		state.vlc.readerAdvance(int(t1 & 0x7))
+		word = rev.advance(uint32(t1 & 0x7))
 
 		uvlcMode := int((t0&0x8)<<3) | int((t1&0x8)<<4)
+		if uvlcMode == 0 {
+			scratch[sp+1] = 1
+			scratch[sp+3] = 1
+			continue
+		}
 		if uvlcMode == 0xC0 {
 			state.run -= 2
 			if state.run == -1 {
@@ -251,30 +267,35 @@ func decodeInitialRow(scratch []uint16, width int, state *cleanupState) {
 				state.run = state.mel.getRun()
 			}
 		}
-		u0, u1 := decodeUVLC(true, uvlcMode, state.vlc)
+		u0, u1 := decodeUVLC(true, uvlcMode, rev, &word)
 		scratch[sp+1] = uint16(1 + u0)
 		scratch[sp+3] = uint16(1 + u1)
 	}
 }
 
 func decodeRemainingRows(scratch []uint16, width, height, sstr int, state *cleanupState) {
+	rev := state.rev
 	for y := 2; y < height; y += 2 {
 		cq := 0
 		sp := (y >> 1) * sstr
+		var word uint32
 		for x := 0; x < width; sp += 4 {
-			cq |= int((scratch[sp-sstr]&0xA0)<<2) | int((scratch[sp-sstr+2]&0x20)<<4)
-			t0 := VLCLookupTable1[cq+int(state.vlc.readerPeek()&0x7F)]
+			n0 := scratch[sp-sstr]
+			n1 := scratch[sp-sstr+2]
+			word = rev.fetch()
+			cq |= int((n0&0xA0)<<2) | int((n1&0x20)<<4)
+			t0 := VLCLookupTable1[cq+int(word&0x7F)]
 			if cq == 0 {
 				t0 = state.applyZeroRun(t0)
 			}
 			scratch[sp] = uint16(t0)
 			x += 2
 			cq = int((t0&0x40)<<2) | int((t0&0x80)<<1)
-			cq |= int(scratch[sp-sstr] & 0x80)
-			cq |= int((scratch[sp-sstr+2]&0xA0)<<2) | int((scratch[sp-sstr+4]&0x20)<<4)
-			state.vlc.readerAdvance(int(t0 & 0x7))
+			cq |= int(n0 & 0x80)
+			cq |= int((n1&0xA0)<<2) | int((scratch[sp-sstr+4]&0x20)<<4)
+			word = rev.advance(uint32(t0 & 0x7))
 
-			t1 := VLCLookupTable1[cq+int(state.vlc.readerPeek()&0x7F)]
+			t1 := VLCLookupTable1[cq+int(word&0x7F)]
 			if cq == 0 && x < width {
 				t1 = state.applyZeroRun(t1)
 			}
@@ -284,10 +305,14 @@ func decodeRemainingRows(scratch []uint16, width, height, sstr int, state *clean
 			scratch[sp+2] = uint16(t1)
 			x += 2
 			cq = int((t1&0x40)<<2) | int((t1&0x80)<<1)
-			cq |= int(scratch[sp-sstr+2] & 0x80)
-			state.vlc.readerAdvance(int(t1 & 0x7))
+			cq |= int(n1 & 0x80)
+			word = rev.advance(uint32(t1 & 0x7))
 
-			u0, u1 := decodeUVLC(false, int((t0&0x8)<<3)|int((t1&0x8)<<4), state.vlc)
+			uvlcMode := int((t0&0x8)<<3) | int((t1&0x8)<<4)
+			if uvlcMode == 0 {
+				continue
+			}
+			u0, u1 := decodeUVLC(false, uvlcMode, rev, &word)
 			scratch[sp+1] = uint16(u0)
 			scratch[sp+3] = uint16(u1)
 		}
@@ -296,30 +321,77 @@ func decodeRemainingRows(scratch []uint16, width, height, sstr int, state *clean
 	}
 }
 
-func decodeUVLC(initial bool, mode int, vlc *VLCDecoder) (int, int) {
-	vlcVal := vlc.readerPeek()
-	tableIndex := mode + int(vlcVal&0x3F)
+func decodeUVLC(initial bool, mode int, rev *reverseBitReader, word *uint32) (int, int) {
+	tableIndex := mode + int(*word&0x3F)
 	var entry UVLCDecodeEntry
 	if initial {
 		entry = UVLCTbl0[tableIndex]
 	} else {
 		entry = UVLCTbl1[tableIndex]
 	}
-	vlc.readerAdvance(entry.TotalPrefixLen())
-	vlcVal = vlc.readerPeek()
+	*word = rev.advance(uint32(entry.TotalPrefixLen()))
 	totalSuffix := entry.TotalSuffixLen()
-	tmp := int(vlcVal & uint32((1<<uint(totalSuffix))-1))
-	vlc.readerAdvance(totalSuffix)
+	tmp := int(*word & uint32((1<<uint(totalSuffix))-1))
+	*word = rev.advance(uint32(totalSuffix))
 	u0SuffixLen := entry.U0SuffixLen()
 	u0 := entry.U0Prefix() + (tmp & ((1 << uint(u0SuffixLen)) - 1))
 	u1 := entry.U1Prefix() + (tmp >> uint(u0SuffixLen))
 	return u0, u1
 }
 
+// decodeMagSgnGroups unstuffs the MagSgn segment into payload words and hands
+// the block to the eight-quad kernel. Past the last word the reader supplies
+// all-ones bits, which is what the four appended fill words carry.
+func decodeMagSgnGroups(magsgnData []byte, scratch []uint16, out []uint32, north []uint32, width, height, sstr int, p uint, mmsbp2 int) error {
+	wordCount := (len(magsgnData) + 3) / 4
+	if wordCount > width*height {
+		wordCount = width * height
+	}
+	wordPtr := wordPool.Get().(*[]uint32)
+	words := *wordPtr
+	if cap(words) < wordCount+4 {
+		words = make([]uint32, wordCount+4)
+	}
+	words = words[:wordCount+4]
+	unstuffWords(magsgnData, wordCount, words)
+	for i := wordCount; i < len(words); i++ {
+		words[i] = 0xFFFFFFFF
+	}
+	*wordPtr = words
+	defer wordPool.Put(wordPtr)
+
+	if bad := j2ksimd.DecodeMagSgnGroups(out, width, scratch, sstr, words, wordCount*4, north, height, int32(p)); bad != 0 {
+		return fmt.Errorf("HTJ2K U_q=%d exceeds missing_msbs+2=%d", bad, mmsbp2)
+	}
+	return nil
+}
+
 func decodeScratchMagSgn(magsgnData []byte, scratch []uint16, out []uint32, width, height, sstr int, p uint, missingMSBs int) error {
 	mmsbp2 := missingMSBs + 2
+	// A pooled buffer can hold the previous block's magnitudes, and an odd
+	// width leaves the slot one past its last quad unwritten but read by kappa.
+	vnPtr := vnPool.Get().(*[]uint32)
+	vnScratch := *vnPtr
+	if cap(vnScratch) < width+4 {
+		vnScratch = make([]uint32, width+4)
+	}
+	vnScratch = vnScratch[:width+4]
+	clear(vnScratch)
+	*vnPtr = vnScratch
+	defer vnPool.Put(vnPtr)
+
+	// The vector kernel decodes whole 16-column groups of complete row pairs and
+	// needs every field to fit one four-byte window: mn <= missingMSBs+2 <= 25.
+	if j2ksimd.HasAVX2() && width%16 == 0 && height >= 2 && height%2 == 0 && missingMSBs <= 23 {
+		return decodeMagSgnGroups(magsgnData, scratch, out, vnScratch, width, height, sstr, p, mmsbp2)
+	}
+	return decodeScratchMagSgnReader(magsgnData, scratch, out, vnScratch, width, height, sstr, p, mmsbp2)
+}
+
+// decodeScratchMagSgnReader is the byte-reader path. It shares its magnitude
+// scratch with the vector kernel so both feed the same kappa row.
+func decodeScratchMagSgnReader(magsgnData []byte, scratch []uint16, out []uint32, vnScratch []uint32, width, height, sstr int, p uint, mmsbp2 int) error {
 	ms := newMSReader(magsgnData)
-	vnScratch := make([]uint32, width+4)
 
 	prevVN := uint32(0)
 	sp := 0
@@ -417,12 +489,9 @@ func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
 		return cleanupTrace{}, err
 	}
 	mel := newMELReader(cleanupData)
-	vlc := NewVLCDecoder(cleanupData)
 	reverse := &reverseBitReader{data: cleanupData}
-	vlc.reader = reverse
-	vlc.reverse = reverse
 	run := mel.getRun()
-	vlcVal := vlc.readerPeek()
+	vlcVal := reverse.fetch()
 	t0 := VLCLookupTable0[int(vlcVal&0x7F)]
 	run -= 2
 	if run != -1 {
@@ -432,15 +501,15 @@ func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
 		run = mel.getRun()
 	}
 	cq := int(((t0 & 0x10) << 3) | ((t0 & 0xE0) << 2))
-	vlc.readerAdvance(int(t0 & 0x7))
-	t1 := VLCLookupTable0[cq+int(vlc.readerPeek()&0x7F)]
+	word := reverse.advance(uint32(t0 & 0x7))
+	t1 := VLCLookupTable0[cq+int(word&0x7F)]
 	if cq == 0 {
 		run -= 2
 		if run != -1 {
 			t1 = 0
 		}
 	}
-	vlc.readerAdvance(int(t1 & 0x7))
+	word = reverse.advance(uint32(t1 & 0x7))
 	uvlcMode := int((t0&0x8)<<3) | int((t1&0x8)<<4)
 	if uvlcMode == 0xC0 {
 		run -= 2
@@ -451,7 +520,7 @@ func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
 			_ = mel.getRun()
 		}
 	}
-	u0, u1 := decodeUVLC(true, uvlcMode, vlc)
+	u0, u1 := decodeUVLC(true, uvlcMode, reverse, &word)
 	return cleanupTrace{
 		VLCVal:   vlcVal,
 		T0:       t0,
