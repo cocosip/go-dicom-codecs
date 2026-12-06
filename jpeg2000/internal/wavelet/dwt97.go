@@ -5,6 +5,7 @@ import (
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt97quad"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/f32"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 
@@ -49,6 +50,11 @@ var (
 	}
 )
 
+// dwt97RowMin is the shortest cas0 line the within-row AVX2 kernel is asked to
+// lift. Below it no vector group fills, so the scalar line transform is
+// cheaper.
+const dwt97RowMin = 16
+
 // Forward97_1D performs the forward 9/7 wavelet transform on a 1D signal
 // Separates the signal into low-pass (L) and high-pass (H) subbands
 // Input: data (will be modified in-place)
@@ -85,6 +91,10 @@ func forward97_1DFloat32(data, scratch []float32, even bool, p Profile) {
 		return
 	}
 	if width == 0 {
+		return
+	}
+	if even && width >= dwt97RowMin && len(scratch) >= width && j2ksimd.HasAVX2() {
+		j2ksimd.Forward97Cas0Row(data, scratch[:width])
 		return
 	}
 
@@ -246,6 +256,10 @@ func inverse97_1D(data, tmp []float32, even bool, p Profile) {
 		if p.ScaleSingleSample && !even {
 			data[0] *= 0.5
 		}
+		return
+	}
+	if even && width >= dwt97RowMin && len(tmp) >= width && j2ksimd.HasAVX2() {
+		j2ksimd.Inverse97Cas0Row(data, tmp[:width], float32(K97), p.HighScale)
 		return
 	}
 
