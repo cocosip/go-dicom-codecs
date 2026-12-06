@@ -68,3 +68,30 @@ func Forward97Octs(block, out []float32, octs, height int) {
 		j2ksimd.Forward97Cas0x8(block, base, height, out[base:])
 	}
 }
+
+// Forward97OctsDst runs the cas0 forward lifting on every oct of a block
+// gathered by waveletcol.ForColumnOctsDst. The complete octs of a group are
+// lifted in place and their scaled coefficients written straight into the image
+// rows: the low-pass coefficients of oct o land at dst[i*dstStride+8*o+l] and
+// the high-pass ones at dst[(lowCount+i)*dstStride+8*o+l]. Lifting all the octs
+// of the group before any of them is written lets the store walk the rows once
+// and fill each row's cache line with every oct it holds, instead of writing one
+// 32-byte half of the line per oct in two separate passes over the column.
+//
+// A group of one to seven padded columns keeps the block kernel for its trailing
+// oct, whose [L | H] result lands in spare and is read back by the caller for
+// the columns it actually holds.
+func Forward97OctsDst(block, spare []float32, octs, height int, dst []float32, dstStride, dstOcts int) {
+	if dstOcts == octs {
+		j2ksimd.Forward97Cas0x8Dst(block, 0, octs, height, dst, dstStride)
+		return
+	}
+	for o := 0; o < octs; o++ {
+		base := o * 8 * height
+		if o < dstOcts {
+			j2ksimd.Forward97Cas0x8Dst(block, base, 1, height, dst[8*o:], dstStride)
+			continue
+		}
+		j2ksimd.Forward97Cas0x8(block, base, height, spare[base:])
+	}
+}

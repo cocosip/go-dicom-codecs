@@ -173,28 +173,82 @@ func ForColumnOcts(data []float32, width, height, stride int, transform func(blo
 			n = group
 		}
 		octs := (n + 7) >> 3
+		whole := n &^ 7
 		block := buf[:octs*8*height]
 		out := buf[octs*8*height : 2*octs*8*height]
-		whole := n &^ 7
-		if whole > 0 {
-			j2ksimd.GatherOctsF32(block, data[x0:], stride, whole>>3, height)
-		}
-		if whole < n {
-			for y := 0; y < height; y++ {
-				oct := block[whole*height+y*8:][:8]
-				copy(oct, data[y*stride+x0+whole:y*stride+x0+n])
-				clear(oct[n-whole:])
-			}
-		}
+		gatherOcts(block, data, x0, n, whole, height, stride)
 		transform(block, out, octs, height)
-		if whole > 0 {
-			j2ksimd.ScatterOctsF32(data[x0:], stride, out, whole>>3, height)
+		scatterOcts(data, out, x0, n, whole, height, stride)
+	}
+}
+
+// ForColumnOctsDst is the fused twin of ForColumnOcts for a transform that can
+// write its result rows itself. It gathers the same oct blocks, then hands the
+// transform the image slice at the group's first column, the row stride and the
+// number of complete octs, so each complete oct's samples go straight to the
+// image instead of to a result block that is scattered afterwards. Only the
+// trailing oct of a group of one to seven padded columns still goes through the
+// dense result block (spare) that the caller copies back column by column.
+func ForColumnOctsDst(data []float32, width, height, stride int, transform func(block, spare []float32, octs, height int, dst []float32, dstStride, dstOcts int)) {
+	if height <= 1 || width <= 0 {
+		return
+	}
+	span := group
+	if width < span {
+		span = width
+	}
+	size := ((span + 7) >> 3) * 8 * height
+	buf := planepool.AcquireFloatDirty(2 * size)
+	defer planepool.ReleaseFloat(buf)
+	for x0 := 0; x0 < width; x0 += group {
+		n := width - x0
+		if n > group {
+			n = group
 		}
+		octs := (n + 7) >> 3
+		whole := n &^ 7
+		block := buf[:octs*8*height]
+		spare := buf[octs*8*height : 2*octs*8*height]
+		gatherOcts(block, data, x0, n, whole, height, stride)
+		transform(block, spare, octs, height, data[x0:], stride, whole>>3)
 		if whole < n {
-			for y := 0; y < height; y++ {
-				copy(data[y*stride+x0+whole:y*stride+x0+n], out[whole*height+y*8:])
-			}
+			scatterPartial(data, spare, x0, n, whole, height, stride)
 		}
+	}
+}
+
+// gatherOcts fills a group's oct blocks from the image rows. The sixteen
+// contiguous columns of a source row are one 64-byte cache line, so a whole row
+// of octs moves in one pass; the trailing columns of a group occupy a full oct
+// whose unused lanes are zeroed.
+func gatherOcts(block, data []float32, x0, n, whole, height, stride int) {
+	if whole > 0 {
+		j2ksimd.GatherOctsF32(block, data[x0:], stride, whole>>3, height)
+	}
+	if whole < n {
+		for y := 0; y < height; y++ {
+			oct := block[whole*height+y*8:][:8]
+			copy(oct, data[y*stride+x0+whole:y*stride+x0+n])
+			clear(oct[n-whole:])
+		}
+	}
+}
+
+// scatterOcts writes a group's result block back into the image rows.
+func scatterOcts(data, out []float32, x0, n, whole, height, stride int) {
+	if whole > 0 {
+		j2ksimd.ScatterOctsF32(data[x0:], stride, out, whole>>3, height)
+	}
+	if whole < n {
+		scatterPartial(data, out, x0, n, whole, height, stride)
+	}
+}
+
+// scatterPartial copies the columns of a padded trailing oct that the image
+// actually holds.
+func scatterPartial(data, out []float32, x0, n, whole, height, stride int) {
+	for y := 0; y < height; y++ {
+		copy(data[y*stride+x0+whole:y*stride+x0+n], out[whole*height+y*8:])
 	}
 }
 

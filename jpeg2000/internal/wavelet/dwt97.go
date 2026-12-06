@@ -354,8 +354,8 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 		// oct block when AVX2 is available, four columns on a quad block
 		// otherwise. Every other shape keeps the scalar line loop.
 		if evenCol && height > 2 && j2ksimd.HasAVX2() {
-			waveletcol.ForColumnOcts(data, width, height, stride, func(block, out []float32, octs, height int) {
-				dwt97quad.Forward97Octs(block, out, octs, height)
+			waveletcol.ForColumnOctsDst(data, width, height, stride, func(block, spare []float32, octs, height int, dst []float32, dstStride, dstOcts int) {
+				dwt97quad.Forward97OctsDst(block, spare, octs, height, dst, dstStride, dstOcts)
 			})
 		} else if evenCol && height > 2 {
 			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {

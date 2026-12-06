@@ -206,3 +206,72 @@ func TestInverse97Cas0x8MatchesScalar(t *testing.T) {
 		}
 	}
 }
+
+// TestForward97Cas0x8DstMatchesBlock pins the fused eight-lane forward kernel.
+// It lifts one to three octs in place and writes the scaled coefficients
+// straight into destination rows instead of a dense result block, so its rows
+// must reproduce the block kernel's [L | H] output lane for lane, starting from
+// an oct offset inside the block, with both a dense row stride and row strides
+// that pad trailing columns. The guard check also fails on a single element
+// written outside the rows and columns the caller handed over.
+func TestForward97Cas0x8DstMatchesBlock(t *testing.T) {
+	const octsMax = 3
+	const guard = 0x7f7f7f7f // finite, and never a kernel result
+	heights := []int{2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257}
+	fills := dwt97Fills()
+	for _, height := range heights {
+		for _, fill := range fills {
+			block := make([]float32, octsMax*8*height)
+			for i := range block {
+				block[i] = fill.gen(i, octsMax*8*height)
+			}
+			want := make([]float32, octsMax*8*height)
+			for o := 0; o < octsMax; o++ {
+				in := append([]float32(nil), block[o*8*height:(o+1)*8*height]...)
+				j2ksimd.Forward97Cas0x8(in, 0, height, want[o*8*height:])
+			}
+			for _, octs := range []int{1, 2, 3} {
+				for _, baseOct := range []int{0, octsMax - octs} {
+					for _, pad := range []int{0, 1, 8} {
+						stride := 8*octs + pad
+						dst := make([]float32, (height+2)*stride)
+						for i := range dst {
+							dst[i] = math.Float32frombits(guard)
+						}
+						work := append([]float32(nil), block...)
+						j2ksimd.Forward97Cas0x8Dst(work, baseOct*8*height, octs, height, dst, stride)
+
+						ctx := "fwd8dst h=" + strconv.Itoa(height) + " fill=" + fill.name +
+							" octs=" + strconv.Itoa(octs) + " base=" + strconv.Itoa(baseOct) +
+							" stride=" + strconv.Itoa(stride)
+						for i := 0; i < height; i++ {
+							for o := 0; o < octs; o++ {
+								for l := 0; l < 8; l++ {
+									got := dst[i*stride+8*o+l]
+									w := want[(baseOct+o)*8*height+i*8+l]
+									if math.Float32bits(got) == math.Float32bits(w) ||
+										(got != got && w != w) {
+										continue
+									}
+									t.Fatalf("%s: row %d oct %d lane %d = %08x, want %08x",
+										ctx, i, o, l, math.Float32bits(got), math.Float32bits(w))
+								}
+							}
+						}
+						for i := 0; i < height+2; i++ {
+							first := 0
+							if i < height {
+								first = 8 * octs
+							}
+							for at := i*stride + first; at < (i+1)*stride; at++ {
+								if math.Float32bits(dst[at]) != guard {
+									t.Fatalf("%s: wrote outside the window: row %d, offset %d", ctx, i, at-i*stride)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

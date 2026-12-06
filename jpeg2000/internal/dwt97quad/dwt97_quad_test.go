@@ -233,7 +233,7 @@ func TestInverse97OctsMatchScalar(t *testing.T) {
 func TestForward97OctsMatchScalar(t *testing.T) {
 	rng := rand.New(rand.NewPCG(97, 22))
 	fills := []string{fillRandom, fillLarge, fillHuge, fillSubnormal, fillPattern}
-	widths := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 23, 24}
+	widths := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 23, 24, 31, 32, 33}
 	for _, eng := range engines97() {
 		for _, fill := range fills {
 			for _, width := range widths {
@@ -247,6 +247,15 @@ func TestForward97OctsMatchScalar(t *testing.T) {
 							dwt97quad.Forward97Octs(block, out, octs, height)
 						})
 					sameBits(t, got, want, eng.name+" forward oct fill "+fill)
+
+					// The fused driver lifts the octs in place and writes the
+					// scaled coefficients straight into the image rows.
+					fused := append([]float32(nil), src...)
+					waveletcol.ForColumnOctsDst(fused, width, height, width,
+						func(block, spare []float32, octs, height int, dst []float32, dstStride, dstOcts int) {
+							dwt97quad.Forward97OctsDst(block, spare, octs, height, dst, dstStride, dstOcts)
+						})
+					sameBits(t, fused, want, eng.name+" fused forward oct fill "+fill)
 				}
 			}
 		}
