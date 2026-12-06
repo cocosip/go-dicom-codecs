@@ -327,23 +327,15 @@ func codeblockWords(data []int32, kmax int, irreversible bool) ([]uint32, uint32
 // fillCodeblockWords writes the sign/magnitude words of one code block into dst
 // and returns the bitwise OR of their magnitudes.
 func fillCodeblockWords(dst []uint32, data []int32, kmax int, irreversible bool) uint32 {
-	cb := dst
-	shift := uint(31 - kmax)
-	var maxVal uint32
-	for i, v := range data {
-		sign := uint32(0)
-		mag := v
-		if mag < 0 {
-			sign = 0x80000000
-			mag = -mag
-		}
-		val := uint32(mag)
-		if !irreversible {
-			val <<= shift
-		}
-		cb[i] = sign | val
-		maxVal |= val
+	// The irreversible pass reads coefficients that are already in the 32-bit
+	// magnitude domain, so only the reversible one is shifted up. Folding both
+	// into one shift of zero keeps a single kernel for the two.
+	shift := uint(0)
+	if !irreversible {
+		shift = uint(31 - kmax)
 	}
+	var maxVal uint32
+	j2ksimd.CodeblockWords(dst[:len(data)], data, shift, &maxVal)
 	return maxVal
 }
 

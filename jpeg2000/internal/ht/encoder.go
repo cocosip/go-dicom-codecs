@@ -6,6 +6,7 @@ import (
 	"fmt"
 	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 	"math"
+	"math/bits"
 	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/internal/version"
@@ -13,6 +14,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/quant"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/rd"
@@ -412,16 +414,18 @@ func (e *Encoder) convertSamples(pixelData []byte, dcShift int32) error {
 			}
 		}
 	} else {
-		// Match the fo-dicom OpenJPH wrapper: each component restarts at
-		// the same row offset for greater-than-8-bit input.
-		for y := 0; y < p.Height; y++ {
-			for c := 0; c < p.Components; c++ {
-				for x := 0; x < p.Width; x++ {
-					i := y*p.Width + x
-					idx := i * 2
-					raw := int32(pixelData[idx]) | (int32(pixelData[idx+1]) << 8)
-					e.data[c][i] = normalizeInputSample(raw, p.BitDepth, p.IsSigned) - dcShift
-				}
+		// Match the fo-dicom OpenJPH wrapper: each component restarts at the
+		// same row offset for greater-than-8-bit input, so every component of a
+		// pixel receives the same sample. One sequential pass therefore reads
+		// each 16-bit word once and stores it to every plane, instead of
+		// sweeping the whole image once per component.
+		comps := p.Components
+		planes := e.data
+		for i := 0; i < numPixels; i++ {
+			raw := int32(binary.LittleEndian.Uint16(pixelData[i*2:]))
+			v := normalizeInputSample(raw, p.BitDepth, p.IsSigned) - dcShift
+			for c := 0; c < comps; c++ {
+				planes[c][i] = v
 			}
 		}
 	}
@@ -2303,29 +2307,13 @@ func maskAnyTrue(mask [][]bool) bool {
 
 // calculateMaxBitplane finds the highest bit-plane that contains a '1' bit
 func calculateMaxBitplane(data []int32) int {
-	maxAbs := int32(0)
-	for _, val := range data {
-		absVal := val
-		if absVal < 0 {
-			absVal = -absVal
-		}
-		if absVal > maxAbs {
-			maxAbs = absVal
-		}
-	}
-
+	maxAbs := j2ksimd.MaxAbs(data)
 	if maxAbs == 0 {
 		return -1
 	}
 
 	// Find highest bit set
-	bitplane := 0
-	for maxAbs > 0 {
-		maxAbs >>= 1
-		bitplane++
-	}
-
-	return bitplane - 1
+	return bits.Len32(uint32(maxAbs)) - 1
 }
 
 // Helper functions
