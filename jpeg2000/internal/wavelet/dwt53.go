@@ -3,6 +3,7 @@ package wavelet
 
 import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt53quad"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 
@@ -265,6 +266,11 @@ func Forward53_2D(data []int32, width, height, stride int) {
 	Forward53_2DWithParity(data, width, height, stride, true, true)
 }
 
+// fwd53RowMin is the shortest row the within-row AVX2 kernel is asked to lift.
+// Below it the vector groups never fill, so the scalar line transform is
+// cheaper.
+const fwd53RowMin = 16
+
 // Forward53_2DWithParity performs the forward 5/3 wavelet transform on a 2D image
 // evenRow/evenCol control parity for horizontal/vertical passes (cas=0 when true).
 // IMPORTANT: OpenJPEG does VERTICAL (columns) first, then HORIZONTAL (rows).
@@ -291,9 +297,18 @@ func Forward53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 	}
 
 	// Step 2: Transform rows (HORIZONTAL pass - OpenJPEG does this SECOND)
+	// The cas0 rows lift four samples per group with a within-row kernel; every
+	// other parity and rows too short to fill a group keep the scalar line
+	// transform, which also serves as the reference for the kernel's arithmetic.
 	if width > 1 {
+		rowKernel := evenRow && width >= fwd53RowMin && j2ksimd.HasAVX2()
 		for y := 0; y < height; y++ {
-			forward53_1D(data[y*stride:y*stride+width], scratch, evenRow)
+			row := data[y*stride : y*stride+width]
+			if rowKernel {
+				j2ksimd.Forward53Cas0Row(row, scratch)
+			} else {
+				forward53_1D(row, scratch, evenRow)
+			}
 		}
 	}
 }
