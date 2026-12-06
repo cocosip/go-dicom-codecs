@@ -134,3 +134,75 @@ func TestInverse97Cas0RowMatchesScalar(t *testing.T) {
 		}
 	}
 }
+
+// TestForward97Cas0x8MatchesScalar pins the eight-lane column kernel at the
+// block level: every lane is one column, and each column of an oct block must
+// reproduce the scalar line transform's [L | H] bit for bit, on both profiles.
+func TestForward97Cas0x8MatchesScalar(t *testing.T) {
+	fills := dwt97Fills()
+	profiles := dwt97Profiles()
+	heights := dwt97TestWidths()
+	for _, height := range heights {
+		for _, fill := range fills {
+			block := make([]float32, 8*height)
+			for i := range block {
+				block[i] = fill.gen(i, 8*height)
+			}
+			want := make([]float32, 8*height)
+			scratch := make([]float32, height)
+			line := make([]float32, height)
+			for _, pr := range profiles {
+				for l := 0; l < 8; l++ {
+					for y := 0; y < height; y++ {
+						line[y] = block[y*8+l]
+					}
+					forward97_1DFloat32(line, scratch, true, pr.p)
+					for y := 0; y < height; y++ {
+						want[y*8+l] = line[y]
+					}
+				}
+				got := append([]float32(nil), block...)
+				out := make([]float32, 8*height)
+				j2ksimd.Forward97Cas0x8(got, 0, height, out)
+
+				sameBits(t, "fwd8 h="+strconv.Itoa(height)+" fill="+fill.name+" "+pr.name, out, want)
+			}
+		}
+	}
+}
+
+// TestInverse97Cas0x8MatchesScalar is the inverse counterpart: the eight-lane
+// kernel's interleaved reconstruction must match the scalar line transform's
+// bit for bit, on both engines' high-pass scale.
+func TestInverse97Cas0x8MatchesScalar(t *testing.T) {
+	fills := dwt97Fills()
+	profiles := dwt97Profiles()
+	heights := dwt97TestWidths()
+	for _, height := range heights {
+		for _, fill := range fills {
+			block := make([]float32, 8*height)
+			for i := range block {
+				block[i] = fill.gen(i, 8*height)
+			}
+			want := make([]float32, 8*height)
+			scratch := make([]float32, height)
+			line := make([]float32, height)
+			for _, pr := range profiles {
+				for l := 0; l < 8; l++ {
+					for y := 0; y < height; y++ {
+						line[y] = block[y*8+l]
+					}
+					inverse97_1D(line, scratch, true, pr.p)
+					for y := 0; y < height; y++ {
+						want[y*8+l] = line[y]
+					}
+				}
+				got := append([]float32(nil), block...)
+				out := make([]float32, 8*height)
+				j2ksimd.Inverse97Cas0x8(got, 0, height, out, float32(K97), pr.p.HighScale)
+
+				sameBits(t, "inv8 h="+strconv.Itoa(height)+" fill="+fill.name+" "+pr.name, out, want)
+			}
+		}
+	}
+}

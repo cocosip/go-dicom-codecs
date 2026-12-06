@@ -146,6 +146,58 @@ func ForColumnQuads[V any](data []V, width, height, stride int, transform func(b
 	}
 }
 
+// ForColumnOcts gathers each group of columns into a block of eight-column octs
+// and hands the block, plus a scratch of the same shape for its result, to
+// transform. Sample y of the eight columns of oct o sits at
+// block[o*8*height+y*8+l], so a transform loads one sample across eight columns
+// with one 32-byte load. A whole row of octs is gathered in one pass, so the
+// sixteen contiguous columns of a source row are one 64-byte cache line. As
+// with ForColumnQuads the result has to land in the scratch because the lifting
+// reads a sample after it has emitted the row that would overwrite it. A
+// trailing group of one to seven columns still occupies a full oct: its unused
+// lanes are zeroed on the way in and its results are dropped on the way out.
+func ForColumnOcts(data []float32, width, height, stride int, transform func(block, out []float32, octs, height int)) {
+	if height <= 1 || width <= 0 {
+		return
+	}
+	span := group
+	if width < span {
+		span = width
+	}
+	size := ((span + 7) >> 3) * 8 * height
+	buf := planepool.AcquireFloatDirty(2 * size)
+	defer planepool.ReleaseFloat(buf)
+	for x0 := 0; x0 < width; x0 += group {
+		n := width - x0
+		if n > group {
+			n = group
+		}
+		octs := (n + 7) >> 3
+		block := buf[:octs*8*height]
+		out := buf[octs*8*height : 2*octs*8*height]
+		whole := n &^ 7
+		if whole > 0 {
+			j2ksimd.GatherOctsF32(block, data[x0:], stride, whole>>3, height)
+		}
+		if whole < n {
+			for y := 0; y < height; y++ {
+				oct := block[whole*height+y*8:][:8]
+				copy(oct, data[y*stride+x0+whole:y*stride+x0+n])
+				clear(oct[n-whole:])
+			}
+		}
+		transform(block, out, octs, height)
+		if whole > 0 {
+			j2ksimd.ScatterOctsF32(data[x0:], stride, out, whole>>3, height)
+		}
+		if whole < n {
+			for y := 0; y < height; y++ {
+				copy(data[y*stride+x0+whole:y*stride+x0+n], out[whole*height+y*8:])
+			}
+		}
+	}
+}
+
 // ForColumns applies transform to each column of a width-by-height region of
 // data whose rows are stride elements long, then writes the columns back.
 func ForColumns[V any](data []V, width, height, stride int, transform func(line []V)) {

@@ -350,9 +350,14 @@ func Forward97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 
 	// Transform columns (vertical pass).
 	if height > 1 {
-		// The cas0 branch runs four columns per instruction group on a gathered
-		// quad block. Every other shape keeps the scalar line loop.
-		if evenCol && height > 2 {
+		// The cas0 branch runs eight columns per instruction group on a gathered
+		// oct block when AVX2 is available, four columns on a quad block
+		// otherwise. Every other shape keeps the scalar line loop.
+		if evenCol && height > 2 && j2ksimd.HasAVX2() {
+			waveletcol.ForColumnOcts(data, width, height, stride, func(block, out []float32, octs, height int) {
+				dwt97quad.Forward97Octs(block, out, octs, height)
+			})
+		} else if evenCol && height > 2 {
 			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {
 				dwt97quad.Forward97Quads(block, out, quads, height)
 			})
@@ -423,9 +428,14 @@ func Inverse97_2DFloat32WithParity(data []float32, width, height, stride int, ev
 	}
 
 	if height > 1 {
-		// The cas0 branch runs four columns per instruction group on a gathered
-		// quad block. Every other shape keeps the scalar line loop.
-		if evenCol && height > 2 {
+		// The cas0 branch runs eight columns per instruction group on a gathered
+		// oct block when AVX2 is available, four columns on a quad block
+		// otherwise. Every other shape keeps the scalar line loop.
+		if evenCol && height > 2 && j2ksimd.HasAVX2() {
+			waveletcol.ForColumnOcts(data, width, height, stride, func(block, out []float32, octs, height int) {
+				dwt97quad.Inverse97Octs(block, out, octs, height, float32(K97), p.HighScale)
+			})
+		} else if evenCol && height > 2 {
 			waveletcol.ForColumnQuads(data, width, height, stride, func(block, out []float32, quads, height int) {
 				dwt97quad.Inverse97Quads(block, out, quads, height, float32(K97), p.HighScale)
 			})

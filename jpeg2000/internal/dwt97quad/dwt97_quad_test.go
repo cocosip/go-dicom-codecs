@@ -198,6 +198,61 @@ func TestForward97QuadsMatchScalar(t *testing.T) {
 	}
 }
 
+// TestInverse97OctsMatchScalar pins both engines' eight-lane inverse kernel and
+// the float32 oct gather against their scalar line transforms. Every sample of
+// every width and height must keep its exact bit pattern, including the odd
+// heights, the trailing columns of a group that fill fewer than eight lanes,
+// the second oct of a group, and the extreme magnitudes whose lane arithmetic
+// must round like the scalar code.
+func TestInverse97OctsMatchScalar(t *testing.T) {
+	rng := rand.New(rand.NewPCG(97, 21))
+	fills := []string{fillRandom, fillLarge, fillHuge, fillSubnormal, fillPattern}
+	widths := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 23, 24}
+	for _, eng := range engines97() {
+		for _, fill := range fills {
+			for _, width := range widths {
+				for height := 2; height <= 40; height++ {
+					src := fill97(fill, rng, width*height)
+					want := append([]float32(nil), src...)
+					got := append([]float32(nil), src...)
+					scalarInverseColumns(want, width, height, eng.inverse)
+					waveletcol.ForColumnOcts(got, width, height, width,
+						func(block, out []float32, octs, height int) {
+							dwt97quad.Inverse97Octs(block, out, octs, height, eng.lowScale, eng.highScale)
+						})
+					sameBits(t, got, want, eng.name+" inverse oct fill "+fill)
+				}
+			}
+		}
+	}
+}
+
+// TestForward97OctsMatchScalar pins both engines' eight-lane forward kernel and
+// the float32 oct gather against their scalar line transforms, including the
+// deinterleaved [L | H] output order.
+func TestForward97OctsMatchScalar(t *testing.T) {
+	rng := rand.New(rand.NewPCG(97, 22))
+	fills := []string{fillRandom, fillLarge, fillHuge, fillSubnormal, fillPattern}
+	widths := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 23, 24}
+	for _, eng := range engines97() {
+		for _, fill := range fills {
+			for _, width := range widths {
+				for height := 2; height <= 40; height++ {
+					src := fill97(fill, rng, width*height)
+					want := append([]float32(nil), src...)
+					got := append([]float32(nil), src...)
+					scalarForwardColumns(want, width, height, eng.forward)
+					waveletcol.ForColumnOcts(got, width, height, width,
+						func(block, out []float32, octs, height int) {
+							dwt97quad.Forward97Octs(block, out, octs, height)
+						})
+					sameBits(t, got, want, eng.name+" forward oct fill "+fill)
+				}
+			}
+		}
+	}
+}
+
 // referenceInverse97 runs the scalar rows pass and then the scalar columns pass,
 // which is the order both engines' float32 2D inverse uses.
 func referenceInverse97(data []float32, width, height int, line func([]float32, bool)) {
