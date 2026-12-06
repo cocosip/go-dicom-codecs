@@ -7,77 +7,74 @@ import (
 // TagTree represents a hierarchical data structure for encoding/decoding
 // inclusion and zero bitplane information in JPEG 2000 packet headers.
 // Implementation follows ISO/IEC 15444-1 Section B.10.2 and OpenJPEG's tgt.c
+//
+// Every level's node state lives in one backing slice: the per-level widths and
+// offsets are stored in front of the nodes, so a tree costs at most two
+// allocations however many levels it has and can be re-initialised in place.
 type TagTree struct {
-	width        int     // Width of the leaf level (number of code-blocks)
-	height       int     // Height of the leaf level
-	levels       int     // Number of levels in the tree
-	nodes        [][]int // Node values at each level [level][index]
-	levelWidths  []int   // Width of each level [level]
-	levelHeights []int   // Height of each level [level]
+	width  int // Width of the leaf level (number of code-blocks)
+	height int // Height of the leaf level
+	levels int // Number of levels in the tree
 
-	// Encoding state (matches OpenJPEG's opj_tgt_node_t)
-	low   [][]int  // Lower bound known so far [level][index]
-	known [][]bool // Whether exact value is known [level][index]
+	// data holds [level widths][level offsets][nodes][low][known]. The views
+	// below all point into it.
+	data  []int
+	nodes []int // Node values at each level (matches OpenJPEG's opj_tgt_node_t)
+	low   []int // Lower bound known so far
+	known []int // 1 once the exact value has been written
 }
 
-// NewTagTree creates a new tag tree with the given leaf dimensions
+// NewTagTree creates a new tag tree with the given leaf dimensions.
 func NewTagTree(width, height int) *TagTree {
+	tt := &TagTree{}
+	tt.init(width, height)
+	return tt
+}
+
+// init lays out the levels for the given leaf dimensions and resets every node,
+// reusing the backing array of a previously used tree when it is large enough.
+func (tt *TagTree) init(width, height int) {
 	if width <= 0 || height <= 0 {
 		width, height = 1, 1
 	}
+	tt.width, tt.height = width, height
 
-	tt := &TagTree{
-		width:  width,
-		height: height,
-	}
-
-	// Calculate number of levels needed
-	// Each level reduces dimensions by half (rounded up)
-	// Level 0 = leaf, Level N-1 = root (1x1)
-	levels := 0
-	w, h := width, height
-	for w > 1 || h > 1 {
-		levels++
+	// Each level reduces the dimensions by half (rounded up). Level 0 is the
+	// leaf level, the last level is the 1x1 root.
+	levels, nodeCount := 1, 0
+	for w, h := width, height; ; {
+		nodeCount += w * h
+		if w == 1 && h == 1 {
+			break
+		}
 		w = (w + 1) / 2
 		h = (h + 1) / 2
+		levels++
 	}
-	levels++ // Include root level
 	tt.levels = levels
 
-	// Pre-calculate dimensions for each level
-	tt.levelWidths = make([]int, levels)
-	tt.levelHeights = make([]int, levels)
+	need := 2*levels + 3*nodeCount
+	if cap(tt.data) < need {
+		tt.data = make([]int, need)
+	}
+	tt.data = tt.data[:need]
+	base := 2 * levels
+	tt.nodes = tt.data[base : base+nodeCount]
+	tt.low = tt.data[base+nodeCount : base+2*nodeCount]
+	tt.known = tt.data[base+2*nodeCount : base+3*nodeCount]
 
-	w, h = width, height
-	for i := 0; i < levels; i++ {
-		tt.levelWidths[i] = w
-		tt.levelHeights[i] = h
+	// Pre-calculate the width and the node offset of every level.
+	offset := 0
+	w, h := width, height
+	for level := 0; level < levels; level++ {
+		tt.data[level] = w
+		tt.data[levels+level] = offset
+		offset += w * h
 		w = (w + 1) / 2
 		h = (h + 1) / 2
 	}
 
-	// Allocate nodes and encoding state for each level
-	tt.nodes = make([][]int, levels)
-	tt.low = make([][]int, levels)
-	tt.known = make([][]bool, levels)
-
-	for i := 0; i < levels; i++ {
-		size := tt.levelWidths[i] * tt.levelHeights[i]
-		tt.nodes[i] = make([]int, size)
-		tt.low[i] = make([]int, size)
-		tt.known[i] = make([]bool, size)
-
-		// Initialize all node values to 999 (matches OpenJPEG's opj_tgt_reset)
-		// Initialize all low values to 0
-		// Initialize all known flags to false
-		for j := 0; j < size; j++ {
-			tt.nodes[i][j] = 999 // High initial value for SetValue to work
-			tt.low[i][j] = 0
-			tt.known[i][j] = false
-		}
-	}
-
-	return tt
+	tt.reset()
 }
 
 // BitReader interface for reading bits from packet header
@@ -99,16 +96,16 @@ func (tt *TagTree) Decode(br BitReader, x, y, threshold int) (int, error) {
 			x, y, tt.width, tt.height)
 	}
 
-	type nodePos struct {
-		level int
-		idx   int
+	type nodePos struct{ level, idx int }
+	var stackBuf [16]nodePos
+	stack := stackBuf[:0]
+	if tt.levels > len(stackBuf) {
+		stack = make([]nodePos, 0, tt.levels)
 	}
-	stack := make([]nodePos, 0, tt.levels)
 
 	px, py := x, y
 	for level := 0; level < tt.levels; level++ {
-		idx := py*tt.levelWidths[level] + px
-		stack = append(stack, nodePos{level: level, idx: idx})
+		stack = append(stack, nodePos{level: level, idx: py*tt.data[level] + px})
 		if level < tt.levels-1 {
 			px /= 2
 			py /= 2
@@ -118,32 +115,31 @@ func (tt *TagTree) Decode(br BitReader, x, y, threshold int) (int, error) {
 	low := 0
 	for i := len(stack) - 1; i >= 0; i-- {
 		node := stack[i]
-		level := node.level
-		idx := node.idx
+		off := tt.data[tt.levels+node.level] + node.idx
 
-		if low > tt.low[level][idx] {
-			tt.low[level][idx] = low
+		if low > tt.low[off] {
+			tt.low[off] = low
 		} else {
-			low = tt.low[level][idx]
+			low = tt.low[off]
 		}
 
-		for low < threshold && low < tt.nodes[level][idx] {
+		for low < threshold && low < tt.nodes[off] {
 			bit, err := br.ReadBit()
 			if err != nil {
-				return tt.nodes[level][idx], err
+				return tt.nodes[off], err
 			}
 			if bit != 0 {
-				tt.nodes[level][idx] = low
+				tt.nodes[off] = low
 			} else {
 				low++
 			}
 		}
 
-		tt.low[level][idx] = low
+		tt.low[off] = low
 	}
 
 	leaf := stack[0]
-	return tt.nodes[leaf.level][leaf.idx], nil
+	return tt.nodes[tt.data[tt.levels+leaf.level]+leaf.idx], nil
 }
 
 // Width returns the width of the tag tree (number of code-blocks in x direction)
@@ -170,13 +166,13 @@ func (tt *TagTree) GetValue(x, y int) int {
 	}
 
 	idx := y*tt.width + x
-	if idx >= len(tt.nodes[0]) {
+	if idx >= len(tt.nodes) {
 		return 0
 	}
 
 	// Return node value (used for both encoding and decoding after decode completes)
 	// During decoding, states will be copied to nodes by the decoder
-	return tt.nodes[0][idx]
+	return tt.nodes[idx]
 }
 
 // SetValue sets the value at position (x, y) and propagates to parent nodes
@@ -187,26 +183,29 @@ func (tt *TagTree) SetValue(x, y, value int) {
 	}
 
 	// Set value at leaf level and propagate upward
-	level := 0
 	px, py := x, y
 
-	for level < tt.levels {
-		idx := py*tt.levelWidths[level] + px
-		if idx >= len(tt.nodes[level]) {
+	for level := 0; level < tt.levels; level++ {
+		off := tt.data[tt.levels+level]
+		end := len(tt.nodes)
+		if level+1 < tt.levels {
+			end = tt.data[tt.levels+level+1]
+		}
+		idx := py*tt.data[level] + px
+		if idx >= end-off {
 			break
 		}
 
 		// Only update if new value is smaller (minimum propagation)
-		if tt.nodes[level][idx] > value {
-			tt.nodes[level][idx] = value
+		if tt.nodes[off+idx] > value {
+			tt.nodes[off+idx] = value
 		} else {
 			// Parent already has smaller or equal value, stop propagation
 			break
 		}
 
 		// Move to parent level
-		level++
-		if level < tt.levels {
+		if level+1 < tt.levels {
 			px = px / 2
 			py = py / 2
 		}
@@ -216,24 +215,22 @@ func (tt *TagTree) SetValue(x, y, value int) {
 // Reset resets all node states and values (for decoding a new packet or resetting the tree)
 // Matches OpenJPEG's opj_tgt_reset behavior
 func (tt *TagTree) Reset() {
-	for level := 0; level < tt.levels; level++ {
-		for i := range tt.nodes[level] {
-			tt.nodes[level][i] = 999 // Reset to high value
-			tt.low[level][i] = 0
-			tt.known[level][i] = false
-		}
-	}
+	tt.reset()
 }
 
 // ResetEncoding resets encoding state (low and known) for a new packet
 // This matches OpenJPEG's opj_tgt_reset
 func (tt *TagTree) ResetEncoding() {
-	for level := 0; level < tt.levels; level++ {
-		for i := range tt.low[level] {
-			tt.nodes[level][i] = 999 // Initialize to high value
-			tt.low[level][i] = 0
-			tt.known[level][i] = false
-		}
+	tt.reset()
+}
+
+// reset puts every node back to its initial state: value 999 (matches
+// OpenJPEG's opj_tgt_reset), low bound 0 and "not yet known".
+func (tt *TagTree) reset() {
+	for i := range tt.nodes {
+		tt.nodes[i] = 999
+		tt.low[i] = 0
+		tt.known[i] = 0
 	}
 }
 
@@ -247,19 +244,17 @@ func (tt *TagTree) Encode(bw BitWriter, x, y, threshold int) error {
 	}
 
 	// Build stack from leaf to root
-	type nodePos struct {
-		level int
-		x     int
-		y     int
-		idx   int
+	type nodePos struct{ level, idx int }
+	var stackBuf [16]nodePos
+	stack := stackBuf[:0]
+	if tt.levels > len(stackBuf) {
+		stack = make([]nodePos, 0, tt.levels)
 	}
-	stack := make([]nodePos, 0, tt.levels)
 
 	// Start at leaf
 	px, py := x, y
 	for level := 0; level < tt.levels; level++ {
-		idx := py*tt.levelWidths[level] + px
-		stack = append(stack, nodePos{level: level, x: px, y: py, idx: idx})
+		stack = append(stack, nodePos{level: level, idx: py*tt.data[level] + px})
 		if level < tt.levels-1 {
 			px = px / 2
 			py = py / 2
@@ -271,27 +266,26 @@ func (tt *TagTree) Encode(bw BitWriter, x, y, threshold int) error {
 	low := 0 // Start with low=0 at root
 	for i := len(stack) - 1; i >= 0; i-- {
 		node := stack[i]
-		level := node.level
-		idx := node.idx
+		off := tt.data[tt.levels+node.level] + node.idx
 
 		// Propagate low value from parent to child
 		// If parent's low is higher, update current node's low
-		if low > tt.low[level][idx] {
-			tt.low[level][idx] = low
+		if low > tt.low[off] {
+			tt.low[off] = low
 		} else {
-			low = tt.low[level][idx]
+			low = tt.low[off]
 		}
 
 		// Encode bits while low < threshold and low < node value
 		for low < threshold {
-			if low >= tt.nodes[level][idx] {
+			if low >= tt.nodes[off] {
 				// Value is exactly known
-				if !tt.known[level][idx] {
+				if tt.known[off] == 0 {
 					// Write 1 bit to indicate we've reached the exact value
 					if err := bw.WriteBit(1); err != nil {
 						return err
 					}
-					tt.known[level][idx] = true
+					tt.known[off] = 1
 				}
 				break
 			}
@@ -303,7 +297,7 @@ func (tt *TagTree) Encode(bw BitWriter, x, y, threshold int) error {
 		}
 
 		// Update low bound for current node
-		tt.low[level][idx] = low
+		tt.low[off] = low
 	}
 
 	return nil

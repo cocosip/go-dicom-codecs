@@ -62,30 +62,47 @@ func (pe *PacketEncoder) SetStreamedPacketBody(stream bool) {
 // This is needed when EncodePackets is called multiple times for rate-control refinement.
 func (pe *PacketEncoder) ResetState() {
 	pe.packets = nil
+	pe.forEachPrecinct(func(precinct *Precinct) {
+		// The tag trees keep their shape across passes and are reset by
+		// ResetEncoding at layer 0, so dropping them here would only force
+		// every precinct to build them again.
+		if precinct.InclTree != nil {
+			precinct.InclTree.ResetEncoding()
+		}
+		if precinct.ZBPTree != nil {
+			precinct.ZBPTree.ResetEncoding()
+		}
+		for _, cb := range precinct.CodeBlocks {
+			cb.Included = false
+			cb.NumLenBits = 0
+		}
+	})
+}
+
+// forEachPrecinct visits every precinct of the encoder in map order.
+func (pe *PacketEncoder) forEachPrecinct(visit func(*Precinct)) {
 	for _, resMap := range pe.precincts {
 		for _, precMap := range resMap {
 			for _, precincts := range precMap {
 				for _, precinct := range precincts {
-					if precinct == nil {
-						continue
-					}
-					// The tag trees keep their shape across passes and are reset
-					// by ResetEncoding at layer 0, so dropping them here would
-					// only force every precinct to build them again.
-					if precinct.InclTree != nil {
-						precinct.InclTree.ResetEncoding()
-					}
-					if precinct.ZBPTree != nil {
-						precinct.ZBPTree.ResetEncoding()
-					}
-					for _, cb := range precinct.CodeBlocks {
-						cb.Included = false
-						cb.NumLenBits = 0
+					if precinct != nil {
+						visit(precinct)
 					}
 				}
 			}
 		}
 	}
+}
+
+// releaseTagTrees returns every precinct's tag trees to the pool. Packets keep
+// no reference to a tree, so this can run as soon as the last packet of a tile
+// is written; a later encode acquires and resets the trees again.
+func (pe *PacketEncoder) releaseTagTrees() {
+	pe.forEachPrecinct(func(precinct *Precinct) {
+		releaseTagTree(precinct.InclTree)
+		releaseTagTree(precinct.ZBPTree)
+		precinct.InclTree, precinct.ZBPTree = nil, nil
+	})
 }
 
 // SetImageDimensions sets the tile bounds for progression ordering.
@@ -201,6 +218,7 @@ func (pe *PacketEncoder) EncodePacketsToLayer(maxLayers int) ([]Packet, error) {
 }
 
 func (pe *PacketEncoder) encodePacketsToLayer(maxLayers int) ([]Packet, error) {
+	defer pe.releaseTagTrees()
 	switch pe.progression {
 	case ProgressionLRCP:
 		return pe.encodeLRCP(maxLayers)

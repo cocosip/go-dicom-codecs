@@ -144,8 +144,10 @@ func (pe *PacketEncoder) preparePacketHeaderPrecinct(precinct *Precinct, layer i
 	if precinct.InclTree == nil || precinct.ZBPTree == nil ||
 		precinct.InclTree.Width() != precinct.NumCodeBlocksX ||
 		precinct.InclTree.Height() != precinct.NumCodeBlocksY {
-		precinct.InclTree = NewTagTree(precinct.NumCodeBlocksX, precinct.NumCodeBlocksY)
-		precinct.ZBPTree = NewTagTree(precinct.NumCodeBlocksX, precinct.NumCodeBlocksY)
+		releaseTagTree(precinct.InclTree)
+		releaseTagTree(precinct.ZBPTree)
+		precinct.InclTree = acquireTagTree(precinct.NumCodeBlocksX, precinct.NumCodeBlocksY)
+		precinct.ZBPTree = acquireTagTree(precinct.NumCodeBlocksX, precinct.NumCodeBlocksY)
 	}
 	if layer == 0 {
 		precinct.InclTree.ResetEncoding()
