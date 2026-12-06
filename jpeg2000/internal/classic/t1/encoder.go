@@ -39,6 +39,9 @@ type Encoder struct {
 	termall          bool // Terminate all passes
 	segmentation     bool // Use segmentation symbols
 	nmseDecFracBits  int  // Number of T1_NMSEDEC_FRACBITS already present in data
+	// nmseEnabled records whether the caller reads the per-pass NMSE sums. A
+	// single-layer encode discards them, so the passes skip the lookup tables.
+	nmseEnabled      bool
 	distortionWeight float64
 	distortionModel  struct {
 		enabled  bool
@@ -233,6 +236,7 @@ func (t1 *Encoder) Encode(data []int32, numPasses int, roishift int) ([]byte, er
 	}
 
 	t1.roishift = roishift
+	t1.nmseEnabled = false
 
 	t1.loadCoefficients(data)
 
@@ -374,6 +378,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	// The significance lookup table, its fractional shift and its bit-plane are
 	// fixed for the whole pass, so a coefficient costs one shift and one read.
 	sigTable := nmseSigTable(nmseBitplane)
+	nmse := t1.nmseEnabled
 	nmseShift &= 31
 	nmseBp := uint(nmseBitplane) & 31
 
@@ -432,7 +437,9 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 				if isSig == 0 {
 					continue
 				}
-				nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				if nmse {
+					nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				}
 				t1.encodeSignificant(fi, row, shift, value, raw)
 				// The row below becomes a candidate once this one counts as its
 				// significant neighbour.
@@ -457,6 +464,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
 	refTable := nmseRefTable(nmseBitplane)
+	nmse := t1.nmseEnabled
 	nmseShift &= 31
 	nmseBp := uint(nmseBitplane) & 31
 
@@ -494,7 +502,9 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 				} else if f>>shift&colNeighborMask != 0 {
 					ctx = ctxMagBase + 1
 				}
-				nmsedec += refTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				if nmse {
+					nmsedec += refTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				}
 				if raw {
 					mqe.BypassEncode(refBit)
 				} else {
@@ -527,6 +537,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
 	sigTable := nmseSigTable(nmseBitplane)
+	nmse := t1.nmseEnabled
 	nmseShift &= 31
 	nmseBp := uint(nmseBitplane) & 31
 
@@ -555,12 +566,19 @@ func (t1 *Encoder) encodeCleanupPass() int {
 			col := sdata[d : d+4 : d+4]
 			if full && f == 0 {
 				// The whole column is empty, so run-length coding may apply.
+				// Every row is tested unconditionally: the scan has no branch to
+				// mispredict, and one mask names the first significant row.
+				mag := [4]int32{
+					magnitude(col[0]), magnitude(col[1]),
+					magnitude(col[2]), magnitude(col[3]),
+				}
+				sigMask := uint32(mag[0]>>bitplane&1) |
+					uint32(mag[1]>>bitplane&1)<<1 |
+					uint32(mag[2]>>bitplane&1)<<2 |
+					uint32(mag[3]>>bitplane&1)<<3
 				firstSig := -1
-				for r := 0; r < 4 && firstSig == -1; r++ {
-					absVal := magnitude(col[r])
-					if (absVal>>bitplane)&1 != 0 {
-						firstSig = r
-					}
+				if sigMask != 0 {
+					firstSig = bits.TrailingZeros32(sigMask)
 				}
 				runLength := 0
 				if firstSig >= 0 {
@@ -578,8 +596,10 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				// The first coefficient of the run is significant by
 				// construction and carries no significance bit.
 				value := col[firstSig&3]
-				absVal := magnitude(value)
-				nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				absVal := mag[firstSig&3]
+				if nmse {
+					nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				}
 				t1.encodeSignificant(fi, firstSig, uint(3*firstSig), value, false)
 				candidates &= valid << uint((firstSig+1)*3)
 			}
@@ -598,7 +618,9 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				if isSig == 0 {
 					continue
 				}
-				nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				if nmse {
+					nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
+				}
 				t1.encodeSignificant(fi, row, shift, value, false)
 			}
 			// The cleanup pass leaves no visited bit behind.

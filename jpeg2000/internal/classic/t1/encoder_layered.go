@@ -42,6 +42,7 @@ func (t1 *Encoder) EncodeLayered(data []int32, numPasses int, roishift int, _ []
 
 	t1.cblkstyle = int(cblksty)
 	t1.roishift = roishift
+	t1.nmseEnabled = true
 
 	t1.loadCoefficients(data)
 

@@ -2,6 +2,7 @@ package rd
 
 import (
 	"math"
+	mrand "math/rand"
 	"testing"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
@@ -176,5 +177,47 @@ func TestThresholdUsesPassRateNotActualBytes(t *testing.T) {
 
 	if got := selected[0]; got != 1 {
 		t.Fatalf("selected passes = %d, want 1 when using OpenJPEG pass->rate slopes", got)
+	}
+}
+
+// TestPassTablesMatchSelectThreshold checks the packed-table selection used by
+// the layer allocator against the direct pass walk for the rate, zero-rate and
+// distortion patterns the bisection meets.
+func TestPassTablesMatchSelectThreshold(t *testing.T) {
+	rand := mrand.New(mrand.NewSource(1))
+	for trial := 0; trial < 200; trial++ {
+		numBlocks := 1 + rand.Intn(6)
+		passes := make([][]t2.PassData, numBlocks)
+		selected := make([]int, numBlocks)
+		for cb := range passes {
+			count := rand.Intn(12)
+			passes[cb] = make([]t2.PassData, count)
+			rate := 0
+			dist := 0.0
+			for i := range passes[cb] {
+				// Some passes add no bytes, which is the dr == 0 branch.
+				if rand.Intn(4) != 0 {
+					rate += rand.Intn(40)
+				}
+				dist += rand.Float64() * 50
+				passes[cb][i] = t2.PassData{Rate: rate, Distortion: dist}
+				if rand.Intn(5) == 0 {
+					passes[cb][i].Rate = 0
+					passes[cb][i].ActualBytes = rate
+				}
+			}
+			selected[cb] = rand.Intn(count + 1)
+		}
+		tables := newPassTables(passes)
+		out := make([]int, numBlocks)
+		for _, threshold := range []float64{0, 0.5, 1, 3, 12.5, 1e9} {
+			want := selectThreshold(passes, selected, threshold)
+			tables.selectThreshold(selected, out, threshold)
+			for cb := range want {
+				if out[cb] != want[cb] {
+					t.Fatalf("trial %d threshold %v block %d: got %d, want %d", trial, threshold, cb, out[cb], want[cb])
+				}
+			}
+		}
 	}
 }

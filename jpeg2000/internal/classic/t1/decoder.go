@@ -412,7 +412,6 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 		fbase := (s+1)*flagStride + 1
 		sflags := flags[fbase : fbase+width]
 		for x := 0; x < width; x++ {
-			fi := fbase + x
 			f := uint32(sflags[x])
 			eligible := valid &^ f
 			if f == 0 || eligible == 0 {
@@ -446,7 +445,7 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 				// whether or not it became significant.
 				sflags[x] |= uint64(center) << 14
 				if bit != 0 {
-					t1.setSignificant(fi, x, s, int(shift/3), raw)
+					t1.setSignificant(fbase+x, x, s, int(shift/3), raw)
 					// The row below becomes a candidate once this one counts as
 					// its significant neighbour.
 					candidates |= eligible & (center << 3)
@@ -555,7 +554,6 @@ func (t1 *Decoder) decodeCleanupPass() {
 		fbase := (s+1)*flagStride + 1
 		sflags := flags[fbase : fbase+width]
 		for x := 0; x < width; x++ {
-			fi := fbase + x
 			f := uint32(sflags[x])
 			// Every row still unseen in this bit-plane and not yet significant
 			// stays a candidate.
@@ -570,7 +568,7 @@ func (t1 *Decoder) decodeCleanupPass() {
 					continue
 				}
 				row := mqc.Decode(CTXUNI)<<1 | mqc.Decode(CTXUNI)
-				t1.setSignificant(fi, x, s, row, false)
+				t1.setSignificant(fbase+x, x, s, row, false)
 				candidates &= valid << uint((row+1)*3)
 			}
 			for candidates != 0 {
@@ -582,11 +580,14 @@ func (t1 *Decoder) decodeCleanupPass() {
 					bit = mqc.Decode(contextID)
 				}
 				if bit != 0 {
-					t1.setSignificant(fi, x, s, int(shift/3), false)
+					t1.setSignificant(fbase+x, x, s, int(shift/3), false)
 				}
 			}
-			// The cleanup pass leaves no visited bit behind.
-			sflags[x] &^= uint64(colVis)
+			// The cleanup pass leaves no visited bit behind; an untouched column
+			// has none to clear.
+			if f&colVis != 0 {
+				sflags[x] &^= uint64(colVis)
+			}
 		}
 	}
 }

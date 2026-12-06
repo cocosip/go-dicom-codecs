@@ -854,6 +854,18 @@ func (d *Decoder) getInterleavedPixelData() []byte {
 			}
 			return result
 		}
+		if d.components == 3 {
+			// The component planes are hoisted: indexing d.data per component
+			// reloads a slice header and checks the index for every sample.
+			red, green, blue := d.data[0], d.data[1], d.data[2]
+			for i := 0; i < numPixels; i++ {
+				out := result[i*3:]
+				out[0] = byte(clampSample(red[i], low, high) + offset)
+				out[1] = byte(clampSample(green[i], low, high) + offset)
+				out[2] = byte(clampSample(blue[i], low, high) + offset)
+			}
+			return result
+		}
 		for i := 0; i < numPixels; i++ {
 			out := result[i*d.components:]
 			for c := 0; c < d.components; c++ {
@@ -870,6 +882,19 @@ func (d *Decoder) getInterleavedPixelData() []byte {
 			v := uint16(clampSample(plane[i], low, high) + offset)
 			result[i*2] = byte(v)
 			result[i*2+1] = byte(v >> 8)
+		}
+		return result
+	}
+	if d.components == 3 {
+		red, green, blue := d.data[0], d.data[1], d.data[2]
+		for i := 0; i < numPixels; i++ {
+			out := result[i*6:]
+			v := uint16(clampSample(red[i], low, high) + offset)
+			out[0], out[1] = byte(v), byte(v>>8)
+			v = uint16(clampSample(green[i], low, high) + offset)
+			out[2], out[3] = byte(v), byte(v>>8)
+			v = uint16(clampSample(blue[i], low, high) + offset)
+			out[4], out[5] = byte(v), byte(v>>8)
 		}
 		return result
 	}

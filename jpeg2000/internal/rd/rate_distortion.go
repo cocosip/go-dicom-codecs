@@ -564,6 +564,7 @@ func AllocateLayersThresholdMeasured(passesPerBlock [][]t2.PassData, layerBudget
 	}
 
 	selected := make([]int, numBlocks)
+	tables := newPassTables(passesPerBlock)
 	minSlope, maxSlope := rdSlopeRange(passesPerBlock)
 	fullRate := 0.0
 	for i, passes := range passesPerBlock {
@@ -585,11 +586,16 @@ func AllocateLayersThresholdMeasured(passesPerBlock [][]t2.PassData, layerBudget
 			}
 			continue
 		}
+		// Two scratch selections ping-pong so the bisection allocates nothing
+		// and can still compare against the previous iteration.
+		cur := make([]int, numBlocks)
+		prev := make([]int, numBlocks)
 		if budget >= fullRate {
 			// A positive OpenJPEG rate target still applies the threshold rule.
 			// This retains all rate-bearing passes while excluding trailing passes
 			// with neither bytes nor distortion reduction.
-			copy(selected, selectThreshold(passesPerBlock, selected, 0))
+			tables.selectThreshold(selected, cur, 0)
+			copy(selected, cur)
 			for cb := range passesPerBlock {
 				alloc.CodeBlockPasses[cb][layer] = selected[cb]
 			}
@@ -600,16 +606,16 @@ func AllocateLayersThresholdMeasured(passesPerBlock [][]t2.PassData, layerBudget
 		thresh := 0.0
 		stableThresh := 0.0
 		lastLayerAllocationOK := false
-		lastCandidate := []int(nil)
 		for i := 0; i < 128; i++ {
 			newThresh := (lo + hi) * 0.5
 			if math.Abs(newThresh-thresh) <= 0.5*1e-5*thresh {
 				break
 			}
 			thresh = newThresh
-			candidate := selectThreshold(passesPerBlock, selected, thresh)
-			allocationSame := i != 0 && sameSelection(candidate, lastCandidate)
-			lastCandidate = candidate
+			tables.selectThreshold(selected, cur, thresh)
+			allocationSame := i != 0 && sameSelection(cur, prev)
+			cur, prev = prev, cur
+			candidate := prev
 
 			allocationOK := true
 			if allocationSame && !lastLayerAllocationOK {
@@ -639,8 +645,8 @@ func AllocateLayersThresholdMeasured(passesPerBlock [][]t2.PassData, layerBudget
 		if stableThresh != 0 {
 			goodThresh = stableThresh
 		}
-		best := selectThreshold(passesPerBlock, selected, goodThresh)
-		copy(selected, best)
+		tables.selectThreshold(selected, cur, goodThresh)
+		copy(selected, cur)
 		for cb := range passesPerBlock {
 			alloc.CodeBlockPasses[cb][layer] = selected[cb]
 			if layer > 0 && alloc.CodeBlockPasses[cb][layer] < alloc.CodeBlockPasses[cb][layer-1] {
@@ -731,6 +737,72 @@ func selectThreshold(passesPerBlock [][]t2.PassData, selected []int, threshold f
 		out[cb] = n
 	}
 	return out
+}
+
+// passTables holds every pass's cumulative rate and distortion as flat arrays.
+// The layer allocation scans all remaining passes for every candidate
+// threshold, and the pass fields cost a load plus a zero-rate branch each time;
+// the packed arrays keep the bisection down to two loads per pass. Each block's
+// slice starts with a zero entry so the baseline before the first pass is
+// addressed the same way as the baseline after it.
+type passTables struct {
+	rate [][]int
+	dist [][]float64
+}
+
+func newPassTables(passesPerBlock [][]t2.PassData) passTables {
+	t := passTables{
+		rate: make([][]int, len(passesPerBlock)),
+		dist: make([][]float64, len(passesPerBlock)),
+	}
+	for cb, passes := range passesPerBlock {
+		rate := make([]int, len(passes)+1)
+		dist := make([]float64, len(passes)+1)
+		for i, p := range passes {
+			bytes := p.Rate
+			if bytes == 0 {
+				bytes = p.ActualBytes
+			}
+			rate[i+1] = bytes
+			dist[i+1] = p.Distortion
+		}
+		t.rate[cb] = rate
+		t.dist[cb] = dist
+	}
+	return t
+}
+
+// selectThreshold mirrors selectThreshold over the packed pass tables, writing
+// the per-block pass counts into out instead of allocating them.
+func (t *passTables) selectThreshold(selected, out []int, threshold float64) {
+	const dblEpsilon = 2.220446049250313e-16
+	copy(out, selected)
+	for cb, rate := range t.rate {
+		dist := t.dist[cb]
+		n := selected[cb]
+		// n is the number of selected passes, so the baseline pass is the entry
+		// at index n; a selection moves the baseline to the pass just tested.
+		baseRate := rate[n]
+		baseDist := dist[n]
+		for passIdx := n; passIdx < len(rate)-1; passIdx++ {
+			nextRate := rate[passIdx+1]
+			nextDist := dist[passIdx+1]
+			dr := nextRate - baseRate
+			dd := nextDist - baseDist
+			if dr == 0 {
+				if dd != 0 {
+					n = passIdx + 1
+					baseRate, baseDist = nextRate, nextDist
+				}
+				continue
+			}
+			if threshold-dd/float64(dr) < dblEpsilon {
+				n = passIdx + 1
+				baseRate, baseDist = nextRate, nextDist
+			}
+		}
+		out[cb] = n
+	}
 }
 
 func selectionRate(passesPerBlock [][]t2.PassData, selected []int) float64 {
