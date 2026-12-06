@@ -139,6 +139,20 @@ table, the `jccolor.c` fixed-point coefficients, the `jcsample.c` alternating
 downsample bias, and an empty block past the last pixel column. The JPEG-LS
 encoders reproduce the reference bytes exactly on their mono fixtures.
 
+The JPEG 2000 lossless encoder also reproduces the reference codestream byte
+for byte on the benchmark lossless fixtures, apart from the main-header `COM`
+comment. With the reference's comment supplied as our own, the complete
+codestreams are identical on `mono12-detail`, `mono14` and `rgb8-odd`; with the
+default comment the streams differ only inside that `COM` segment.
+`TestInteropLosslessCodestreamMatchesReference` in `benchmarks/` obtains the
+reference stream from the native binary and checks both properties, so tile
+data, pass allocation, packet headers, `Psot` accounting and the MQ flush
+cannot drift silently. The comment is deliberately not copied: it names the
+encoder that produced the stream rather than describing the coded image, and
+the reference's text changes with its OpenJPEG version. Set
+`DICOM_NATIVE_BENCH` when the adapter is not in the default
+`.cache/benchmarks/native` location; the test skips when the binary is absent.
+
 Every JPEG decode row is byte-identical to the reference decoder as well
 (`max=0 mse=0.000`), including the lossy streams. What the earlier matrix
 reported was a reconstruction gap, not a stream difference, and closing it took
@@ -152,11 +166,20 @@ two green terms summed before their single shift.
 The remaining rows report different bytes without a decode failure, and both
 decoders agree on both streams in every one of them: JPEG-LS lossless
 `rgb8-odd` (76981 against 76553), JPEG-LS near-lossless `rgb8-odd` (35572
-against 34353), and the JPEG 2000 and HTJ2K rows, where the two encoders make
-different rate decisions. JPEG 2000 lossy compresses much less than the
-reference (46465 against 6100 bytes for `mono12-detail`) because the quality
-parameter maps differently; that is a coding choice to revisit, not an interop
-defect.
+against 34353), and the JPEG 2000 lossy and HTJ2K rows. JPEG 2000 lossy
+compresses much less than the reference (46465 against 6100 bytes for
+`mono12-detail`) because the quality parameter maps differently; that is a
+coding choice to revisit, not an interop defect.
+
+HTJ2K lossless differs in more than the `COM` comment. For `1.2.840.10008.1.2.4.201`
+the native adapter emits `LRCP` while this encoder emits `RPCL`; PS3.5 Section
+10.18.1 constrains the progression order only for the RPCL transfer syntax
+(`1.2.840.10008.1.2.4.202`), so both are permitted for `.201`. For `.202` the
+packet bodies and pass lengths match the reference, but the zero-bit-plane tag
+tree is written with fewer bits here: OpenJPH spends the full tag-tree path for
+sibling code blocks where this writer stops at the already-known node. The
+result is a small header-size difference (14 bytes on `mono12-smooth`) with
+identical decoded pixels.
 
 ## Performance acceptance baseline
 
