@@ -5,90 +5,6 @@ import (
 	"sort"
 )
 
-// encodePacketHeaderWithTagTree encodes a packet header using tag-tree encoding
-// This matches OpenJPEG's approach and achieves much better compression
-// encodePacketHeaderWithTagTree encodes a packet header using tag-tree encoding.
-// params: precinct - target precinct; layer - current layer; _ - reserved
-// returns: header bytes, block inclusions and error
-func (pe *PacketEncoder) encodePacketHeaderWithTagTree(precinct *Precinct, layer int, _ int) ([]byte, []CodeBlockIncl, error) {
-	cbIncls := make([]CodeBlockIncl, 0)
-	pe.ensurePrecinctTrees(precinct)
-	if layer == 0 {
-		precinct.InclTree.ResetEncoding()
-		precinct.ZBPTree.ResetEncoding()
-	}
-	for _, cb := range precinct.CodeBlocks {
-		if !cb.Included {
-			included, _, _ := pe.layerContribution(cb, layer)
-			if included {
-				precinct.InclTree.SetValue(cb.CBX, cb.CBY, layer)
-			}
-		}
-		if layer == 0 {
-			precinct.ZBPTree.SetValue(cb.CBX, cb.CBY, cb.ZeroBitPlanes)
-		}
-	}
-	bitBuf := newBioWriter()
-	if len(precinct.CodeBlocks) == 0 {
-		bitBuf.writeBit(0)
-		return bitBuf.flush(), cbIncls, nil
-	}
-	bitBuf.writeBit(1)
-	for _, cb := range precinct.CodeBlocks {
-		included, newPasses, layerData := pe.layerContribution(cb, layer)
-		firstIncl := !cb.Included && included
-		cbIncl := CodeBlockIncl{Included: included, FirstInclusion: firstIncl}
-		proceed, err := pe.writeInclusionAndZBP(bitBuf, precinct, cb, layer, included)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !proceed {
-			cbIncls = append(cbIncls, cbIncl)
-			continue
-		}
-		cbIncl.NumPasses = newPasses
-		if err := encodeNumPasses(bitBuf, newPasses); err != nil {
-			return nil, nil, fmt.Errorf("failed to encode number of passes: %w", err)
-		}
-		cbIncl.Data = layerData
-		cbIncl.DataLength = len(layerData)
-		cbIncl.PassLengths = pe.layerPassLengths(cb, layer)
-		cbIncl.UseTERMALL = cb.UseTERMALL
-		prevPasses, totalPasses := pe.computePrevAndTotalPasses(cb, layer, newPasses)
-		termAll := cb.UseTERMALL
-		passLens := buildPassLengths(cb.PassLengths, cb.Passes)
-		if termAll && (passLens == nil || totalPasses > len(passLens)) {
-			termAll = false
-		}
-		encodeCodeBlockLengths(bitBuf, cb, cbIncl.DataLength, prevPasses, newPasses, termAll, passLens)
-		cbIncls = append(cbIncls, cbIncl)
-	}
-	return bitBuf.flush(), cbIncls, nil
-}
-
-// ensurePrecinctTrees prepares precinct dimensions and tag trees.
-// params: precinct - target precinct
-// returns: none
-func (pe *PacketEncoder) ensurePrecinctTrees(precinct *Precinct) {
-	if precinct.NumCodeBlocksX == 0 || precinct.NumCodeBlocksY == 0 {
-		maxX, maxY := 0, 0
-		for _, cb := range precinct.CodeBlocks {
-			if cb.CBX+1 > maxX {
-				maxX = cb.CBX + 1
-			}
-			if cb.CBY+1 > maxY {
-				maxY = cb.CBY + 1
-			}
-		}
-		precinct.NumCodeBlocksX = maxX
-		precinct.NumCodeBlocksY = maxY
-	}
-	if precinct.InclTree == nil || precinct.ZBPTree == nil {
-		precinct.InclTree = NewTagTree(precinct.NumCodeBlocksX, precinct.NumCodeBlocksY)
-		precinct.ZBPTree = NewTagTree(precinct.NumCodeBlocksX, precinct.NumCodeBlocksY)
-	}
-}
-
 // layerContribution returns inclusion status, new passes and layer data for a block.
 // params: cb - code-block; layer - current layer
 // returns: included flag, new passes count, layer data bytes
@@ -141,15 +57,12 @@ func (pe *PacketEncoder) writeInclusionAndZBP(bw *bioWriter, precinct *Precinct,
 	return false, nil
 }
 
-// classicPacketHeaderWriter writes packet headers with the shared TagTree
+// encodePacketHeader writes one packet header with the shared TagTree
 // implementation, across all bands of a precinct. It writes a single
 // packet-present bit, then iterates bands in order.
-type classicPacketHeaderWriter struct{}
-
-// encode writes a packet header across all bands in precincts.
 // params: precincts - list of precincts; layer - current layer
 // returns: header bytes, block inclusions and error
-func (classicPacketHeaderWriter) encode(pe *PacketEncoder, precincts []*Precinct, layer int) ([]byte, []CodeBlockIncl, error) {
+func (pe *PacketEncoder) encodePacketHeader(precincts []*Precinct, layer int) ([]byte, []CodeBlockIncl, error) {
 	// One writer and one inclusion slice serve every packet of the tile: the
 	// bits are copied out on flush, so nothing keeps the scratch alive.
 	bitBuf := pe.headerBuffer()

@@ -12,7 +12,6 @@ type TagTree struct {
 	height       int     // Height of the leaf level
 	levels       int     // Number of levels in the tree
 	nodes        [][]int // Node values at each level [level][index]
-	states       [][]int // Node states (decoded value so far) [level][index]
 	levelWidths  []int   // Width of each level [level]
 	levelHeights []int   // Height of each level [level]
 
@@ -57,26 +56,22 @@ func NewTagTree(width, height int) *TagTree {
 		h = (h + 1) / 2
 	}
 
-	// Allocate nodes, states, and encoding state for each level
+	// Allocate nodes and encoding state for each level
 	tt.nodes = make([][]int, levels)
-	tt.states = make([][]int, levels)
 	tt.low = make([][]int, levels)
 	tt.known = make([][]bool, levels)
 
 	for i := 0; i < levels; i++ {
 		size := tt.levelWidths[i] * tt.levelHeights[i]
 		tt.nodes[i] = make([]int, size)
-		tt.states[i] = make([]int, size)
 		tt.low[i] = make([]int, size)
 		tt.known[i] = make([]bool, size)
 
 		// Initialize all node values to 999 (matches OpenJPEG's opj_tgt_reset)
-		// Initialize all states to 0 (no bits decoded yet)
 		// Initialize all low values to 0
 		// Initialize all known flags to false
 		for j := 0; j < size; j++ {
 			tt.nodes[i][j] = 999 // High initial value for SetValue to work
-			tt.states[i][j] = 0
 			tt.low[i][j] = 0
 			tt.known[i][j] = false
 		}
@@ -222,9 +217,8 @@ func (tt *TagTree) SetValue(x, y, value int) {
 // Matches OpenJPEG's opj_tgt_reset behavior
 func (tt *TagTree) Reset() {
 	for level := 0; level < tt.levels; level++ {
-		for i := range tt.states[level] {
+		for i := range tt.nodes[level] {
 			tt.nodes[level][i] = 999 // Reset to high value
-			tt.states[level][i] = 0
 			tt.low[level][i] = 0
 			tt.known[level][i] = false
 		}

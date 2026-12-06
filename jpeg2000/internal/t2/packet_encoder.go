@@ -31,10 +31,6 @@ type PacketEncoder struct {
 	// Output buffer
 	packets []Packet
 
-	// header encodes each packet header. The classic tag-tree writer and the
-	// HTJ2K writer use different algorithms and are selected by the caller.
-	header packetHeaderWriter
-
 	// streamBody leaves Packet.Body nil: the code-block contributions stay in
 	// CodeBlockIncls and callers stream them from there.
 	streamBody bool
@@ -53,14 +49,7 @@ func NewPacketEncoder(numComponents, numLayers, numResolutions int, progression 
 		numResolutions: numResolutions,
 		progression:    progression,
 		precincts:      make(map[int]map[int]map[int][]*Precinct),
-		header:         classicPacketHeaderWriter{},
 	}
-}
-
-// UseHTJ2KPacketHeaders switches this encoder to the HTJ2K packet header
-// writer. The classic writer stays the default.
-func (pe *PacketEncoder) UseHTJ2KPacketHeaders() {
-	pe.header = htj2kPacketHeaderWriter{}
 }
 
 // SetStreamedPacketBody leaves encoded packets' Body nil, so callers read the
@@ -503,7 +492,7 @@ func (pe *PacketEncoder) encodePacket(layer, resolution, component, precinctIdx 
 
 	// Encode packet header with tag-tree encoding (aligned with OpenJPEG)
 	// This properly handles PassLengths and TERMALL metadata for multi-layer encoding
-	header, cbIncls, err := pe.encodePacketHeaderWithTagTreeMulti(ordered, layer)
+	header, cbIncls, err := pe.encodePacketHeader(ordered, layer)
 	if err != nil {
 		return packet, fmt.Errorf("failed to encode packet header: %w", err)
 	}

@@ -42,8 +42,8 @@ func TestPacketHeaderEncoding(t *testing.T) {
 	precinct.InclTree = nil
 	precinct.ZBPTree = nil
 
-	// Encode with tag-tree method
-	headerNew, _, err := pe.encodePacketHeaderWithTagTree(precinct, 0, 0)
+	// Encode with the unified tag-tree writer
+	headerNew, _, err := pe.encodePacketHeader([]*Precinct{precinct}, 0)
 	if err != nil {
 		t.Fatalf("Tag-tree encoding failed: %v", err)
 	}
