@@ -410,9 +410,10 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 		}
 		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
+		sflags := flags[fbase : fbase+width]
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			f := uint32(flags[fi])
+			f := uint32(sflags[x])
 			eligible := valid &^ f
 			if f == 0 || eligible == 0 {
 				continue
@@ -424,9 +425,12 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 			candidates := eligible & (adjacent | (triplet << 3) | (triplet >> 3))
 			for candidates != 0 {
 				center := candidates & -candidates
-				shift := uint(bits.TrailingZeros32(center)) - 4
+				// The candidate mask only holds rows 0..3, so the shift is one
+				// of 0, 3, 6, 9; masking it lets the compiler skip the
+				// shift-count guard.
+				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
 				candidates ^= center
-				contextID := int(zeroTable[uint32(flags[fi])>>shift&511])
+				contextID := int(zeroTable[uint32(sflags[x])>>shift&511])
 				var bit int
 				if raw {
 					bit = mqc.RawDecode()
@@ -440,7 +444,7 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 				}
 				// A sample coded here counts as visited for the cleanup pass
 				// whether or not it became significant.
-				flags[fi] |= uint64(center) << 14
+				sflags[x] |= uint64(center) << 14
 				if bit != 0 {
 					t1.setSignificant(fi, x, s, int(shift/3), raw)
 					// The row below becomes a candidate once this one counts as
@@ -461,6 +465,11 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 	data := t1.data
 	mqc := t1.mqc
 	bitplane := t1.bitplane
+	// The two reconstruction rules are selected once per pass instead of once
+	// per refined sample, and the shift amounts fall out of the pass bit-plane.
+	reconstruct := t1.reconstruction
+	one := int32(1) << (uint(bitplane) & 31)
+	poshalf := one >> 1
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -469,22 +478,28 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 		}
 		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
+		// One slice per stripe bounds the column accesses, so the x loop needs no
+		// check for them; the coefficient window below does the same for samples.
+		sflags := flags[fbase : fbase+width]
 		dbase := decColumnBase(width, s, 0)
+		sdata := data[dbase : dbase+width<<2]
 		for x := 0; x < width; x++ {
-			fi := fbase + x
-			f := uint32(flags[fi])
+			f := uint32(sflags[x])
 			// A sample is refined when it is significant and no pass has handled
 			// it in this bit-plane yet.
 			candidates := valid & f & colSig &^ (f >> 14)
 			if candidates == 0 {
 				continue
 			}
-			d := dbase + x<<2
+			// Four samples of one column, with a constant slice length so the
+			// per-candidate load and store carry no bounds check.
+			d := x << 2
+			col := sdata[d : d+4 : d+4]
 			for candidates != 0 {
 				center := candidates & -candidates
-				shift := uint(bits.TrailingZeros32(center)) - 4
+				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
 				candidates ^= center
-				row := int(shift / 3)
+				row := int(shift/3) & 3
 				ctx := ctxMagBase
 				if f&(center<<15) != 0 {
 					ctx = ctxMagBase + 2
@@ -500,8 +515,22 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 						bit = mqc.Decode(ctx)
 					}
 				}
-				data[d+row] = t1.refineReconstructedValue(data[d+row], bitplane, bit)
-				flags[fi] |= uint64(center)<<14 | uint64(center)<<15
+				current := col[row]
+				if reconstruct {
+					if (bit != 0) != (current < 0) {
+						current += poshalf
+					} else {
+						current -= poshalf
+					}
+				} else if bit != 0 {
+					if current >= 0 {
+						current += one
+					} else {
+						current -= one
+					}
+				}
+				col[row] = current
+				sflags[x] |= uint64(center)<<14 | uint64(center)<<15
 			}
 		}
 	}
@@ -524,9 +553,10 @@ func (t1 *Decoder) decodeCleanupPass() {
 		full := rows == 4
 		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
+		sflags := flags[fbase : fbase+width]
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			f := uint32(flags[fi])
+			f := uint32(sflags[x])
 			// Every row still unseen in this bit-plane and not yet significant
 			// stays a candidate.
 			candidates := ^(f | (f >> 14)) & valid
@@ -544,9 +574,9 @@ func (t1 *Decoder) decodeCleanupPass() {
 				candidates &= valid << uint((row+1)*3)
 			}
 			for candidates != 0 {
-				shift := uint(bits.TrailingZeros32(candidates)) - 4
+				shift := (uint(bits.TrailingZeros32(candidates)) - 4) & 15
 				candidates &= candidates - 1
-				contextID := int(zeroTable[uint32(flags[fi])>>shift&511])
+				contextID := int(zeroTable[uint32(sflags[x])>>shift&511])
 				bit := mqc.TryDecode(contextID)
 				if bit < 0 {
 					bit = mqc.Decode(contextID)
@@ -555,12 +585,13 @@ func (t1 *Decoder) decodeCleanupPass() {
 					t1.setSignificant(fi, x, s, int(shift/3), false)
 				}
 			}
-			flags[fi] &^= uint64(colVis)
+			// The cleanup pass leaves no visited bit behind.
+			sflags[x] &^= uint64(colVis)
 		}
 	}
 }
 func reconstructSignificantValue(bitplane int, sign int) int32 {
-	one := int32(1) << uint(bitplane)
+	one := int32(1) << (uint(bitplane) & 31)
 	half := one >> 1
 	val := one | half
 	if sign != 0 {
@@ -570,33 +601,9 @@ func reconstructSignificantValue(bitplane int, sign int) int32 {
 }
 
 func refineReconstructedValue(current int32, bitplane int, bit int) int32 {
-	poshalf := (int32(1) << uint(bitplane)) >> 1
+	poshalf := (int32(1) << (uint(bitplane) & 31)) >> 1
 	if (bit != 0) != (current < 0) {
 		return current + poshalf
 	}
 	return current - poshalf
-}
-
-func (t1 *Decoder) reconstructSignificantValue(bitplane int, sign int) int32 {
-	if t1.reconstruction {
-		return reconstructSignificantValue(bitplane, sign)
-	}
-	val := int32(1) << uint(bitplane)
-	if sign != 0 {
-		return -val
-	}
-	return val
-}
-
-func (t1 *Decoder) refineReconstructedValue(current int32, bitplane int, bit int) int32 {
-	if t1.reconstruction {
-		return refineReconstructedValue(current, bitplane, bit)
-	}
-	if bit == 0 {
-		return current
-	}
-	if current >= 0 {
-		return current + (int32(1) << uint(bitplane))
-	}
-	return current - (int32(1) << uint(bitplane))
 }

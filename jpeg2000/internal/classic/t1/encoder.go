@@ -371,6 +371,11 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
+	// The significance lookup table, its fractional shift and its bit-plane are
+	// fixed for the whole pass, so a coefficient costs one shift and one read.
+	sigTable := nmseSigTable(nmseBitplane)
+	nmseShift &= 31
+	nmseBp := uint(nmseBitplane) & 31
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -380,9 +385,13 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		dbase := s * rowSamples
+		// One slice per stripe bounds the column accesses, so the x loop needs no
+		// check for them; the coefficient window below does the same for samples.
+		sflags := flags[fbase : fbase+width]
+		sdata := data[dbase : dbase+width<<2]
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			f := uint32(flags[fi])
+			f := uint32(sflags[x])
 			eligible := valid &^ f
 			if f == 0 || eligible == 0 {
 				continue
@@ -395,17 +404,20 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 			if candidates == 0 {
 				continue
 			}
-			d := dbase + x<<2
+			d := x << 2
+			// Four samples of one column, with a constant slice length so the
+			// per-candidate load carries no bounds check.
+			col := sdata[d : d+4 : d+4]
 			for candidates != 0 {
 				center := candidates & -candidates
 				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
-				row := int(shift / 3)
+				row := int(shift/3) & 3
 				candidates ^= center
 
-				value := data[d+row]
+				value := col[row]
 				absVal := magnitude(value)
 				isSig := int((absVal >> bitplane) & 1)
-				ctx := zeroTable[uint32(flags[fi])>>shift&511]
+				ctx := zeroTable[uint32(sflags[x])>>shift&511]
 				if raw {
 					mqe.BypassEncode(isSig)
 				} else {
@@ -416,11 +428,11 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 
 				// A coefficient coded here counts as visited for the following
 				// passes whether or not it became significant.
-				flags[fi] |= uint64(center) << 14
+				sflags[x] |= uint64(center) << 14
 				if isSig == 0 {
 					continue
 				}
-				nmsedec += nmseSig(absVal, nmseShift, nmseBitplane)
+				nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				t1.encodeSignificant(fi, row, shift, value, raw)
 				// The row below becomes a candidate once this one counts as its
 				// significant neighbour.
@@ -444,6 +456,9 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	mqe := t1.mqe
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
+	refTable := nmseRefTable(nmseBitplane)
+	nmseShift &= 31
+	nmseBp := uint(nmseBitplane) & 31
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -453,23 +468,25 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		dbase := s * rowSamples
+		sflags := flags[fbase : fbase+width]
+		sdata := data[dbase : dbase+width<<2]
 		for x := 0; x < width; x++ {
-			fi := fbase + x
-			f := uint32(flags[fi])
+			f := uint32(sflags[x])
 			// A coefficient is refined when it is significant and no earlier
 			// pass of this bit-plane handled it.
 			candidates := valid & f & colSig &^ (f >> 14)
 			if candidates == 0 {
 				continue
 			}
-			d := dbase + x<<2
+			d := x << 2
+			col := sdata[d : d+4 : d+4]
 			for candidates != 0 {
 				center := candidates & -candidates
 				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
-				row := int(shift / 3)
+				row := int(shift/3) & 3
 				candidates ^= center
 
-				absVal := magnitude(data[d+row])
+				absVal := magnitude(col[row])
 				refBit := int((absVal >> bitplane) & 1)
 				ctx := ctxMagBase
 				if f&(center<<15) != 0 {
@@ -477,7 +494,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 				} else if f>>shift&colNeighborMask != 0 {
 					ctx = ctxMagBase + 1
 				}
-				nmsedec += nmseRef(absVal, nmseShift, nmseBitplane)
+				nmsedec += refTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				if raw {
 					mqe.BypassEncode(refBit)
 				} else {
@@ -488,7 +505,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 
 				// A refined coefficient keeps its magnitude state for every
 				// later bit-plane.
-				flags[fi] |= uint64(center) << 15
+				sflags[x] |= uint64(center) << 15
 			}
 		}
 	}
@@ -509,6 +526,9 @@ func (t1 *Encoder) encodeCleanupPass() int {
 	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
+	sigTable := nmseSigTable(nmseBitplane)
+	nmseShift &= 31
+	nmseBp := uint(nmseBitplane) & 31
 
 	for s := 0; s < stripes; s++ {
 		rows := height - s<<2
@@ -519,22 +539,25 @@ func (t1 *Encoder) encodeCleanupPass() int {
 		valid := colSig & (uint32(1)<<uint(rows*3+2) - 1)
 		fbase := (s+1)*flagStride + 1
 		dbase := s * rowSamples
+		sflags := flags[fbase : fbase+width]
+		sdata := data[dbase : dbase+width<<2]
 		for x := 0; x < width; x++ {
 			fi := fbase + x
-			f := uint32(flags[fi])
+			f := uint32(sflags[x])
 			// Every row still unseen in this bit-plane and not yet significant
 			// stays a candidate.
 			candidates := ^(f | (f >> 14)) & valid
 			if candidates == 0 {
-				flags[fi] &^= uint64(colVis)
+				sflags[x] &^= uint64(colVis)
 				continue
 			}
-			d := dbase + x<<2
+			d := x << 2
+			col := sdata[d : d+4 : d+4]
 			if full && f == 0 {
 				// The whole column is empty, so run-length coding may apply.
 				firstSig := -1
 				for r := 0; r < 4 && firstSig == -1; r++ {
-					absVal := magnitude(data[d+r])
+					absVal := magnitude(col[r])
 					if (absVal>>bitplane)&1 != 0 {
 						firstSig = r
 					}
@@ -554,32 +577,32 @@ func (t1 *Encoder) encodeCleanupPass() int {
 
 				// The first coefficient of the run is significant by
 				// construction and carries no significance bit.
-				value := data[d+firstSig]
+				value := col[firstSig&3]
 				absVal := magnitude(value)
-				nmsedec += nmseSig(absVal, nmseShift, nmseBitplane)
+				nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				t1.encodeSignificant(fi, firstSig, uint(3*firstSig), value, false)
 				candidates &= valid << uint((firstSig+1)*3)
 			}
 			for candidates != 0 {
 				shift := (uint(bits.TrailingZeros32(candidates)) - 4) & 15
-				row := int(shift / 3)
+				row := int(shift/3) & 3
 				candidates &= candidates - 1
 
-				value := data[d+row]
+				value := col[row]
 				absVal := magnitude(value)
 				isSig := int((absVal >> bitplane) & 1)
-				ctx := zeroTable[uint32(flags[fi])>>shift&511]
+				ctx := zeroTable[uint32(sflags[x])>>shift&511]
 				if !mqe.TryEncode(isSig, int(ctx)) {
 					mqe.Encode(isSig, int(ctx))
 				}
 				if isSig == 0 {
 					continue
 				}
-				nmsedec += nmseSig(absVal, nmseShift, nmseBitplane)
+				nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				t1.encodeSignificant(fi, row, shift, value, false)
 			}
 			// The cleanup pass leaves no visited bit behind.
-			flags[fi] &^= uint64(colVis)
+			sflags[x] &^= uint64(colVis)
 		}
 	}
 

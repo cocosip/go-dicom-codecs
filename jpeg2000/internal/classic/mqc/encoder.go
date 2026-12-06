@@ -74,42 +74,35 @@ func (mqe *MQEncoder) Encode(bit int, contextID int) {
 	qe := uint32(entry) & 0xFFFF
 	a := mqe.a - qe
 
+	// The common decision is an MPS that leaves the interval normalised, so it
+	// writes the two state fields and returns without touching the bit counter.
+	if bit == int(cx>>7) && a&0x8000 != 0 {
+		mqe.a = a
+		mqe.c += qe
+		return
+	}
+
+	// Every other decision renormalises at least once. The interval, code
+	// register, and bit counter stay in locals through the renormalisation loop
+	// instead of being stored and loaded again per shift.
+	c, ct := mqe.c, mqe.ct
 	if bit != int(cx>>7) {
 		// Encoding LPS (Least Probable Symbol).
 		if a < qe {
-			mqe.c += qe
+			c += qe
 		} else {
 			a = qe
 		}
 		*context = uint8(entry >> 24)
-		mqe.a = a
-		mqe.renormEnc()
-		return
-	}
-
-	// Encoding MPS (Most Probable Symbol).
-	if a&0x8000 != 0 {
-		// The interval stays normalised, so neither the context nor the bit
-		// counter moves and no byte can leave.
-		mqe.c += qe
-		mqe.a = a
-		return
-	}
-	// Conditional exchange (ISO/IEC 15444-1 C.2.4), then renormalise.
-	if a < qe {
-		a = qe
 	} else {
-		mqe.c += qe
+		// Conditional exchange (ISO/IEC 15444-1 C.2.4), then renormalise.
+		if a < qe {
+			a = qe
+		} else {
+			c += qe
+		}
+		*context = uint8(entry >> 16)
 	}
-	*context = uint8(entry >> 16)
-	mqe.a = a
-	mqe.renormEnc()
-}
-
-// renormEnc shifts the interval back into range, emitting a byte whenever the
-// pending bit counter runs out.
-func (mqe *MQEncoder) renormEnc() {
-	a, c, ct := mqe.a, mqe.c, mqe.ct
 	for a < 0x8000 {
 		a <<= 1
 		c <<= 1

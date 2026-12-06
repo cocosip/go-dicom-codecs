@@ -267,7 +267,9 @@ func (mqc *MQDecoder) Decode(contextID int) int {
 // renormd renormalises the code register, refilling it when the pending bits
 // run out.
 func (mqc *MQDecoder) renormd() {
-	shift := bits.LeadingZeros32(mqc.a) - 16
+	// a is in (0, 0x8000) here, so the leading zeros number bounds the shift to
+	// 1..15; masking it lets the compiler drop the shift-count guard.
+	shift := (bits.LeadingZeros32(mqc.a) - 16) & 31
 	mqc.a <<= shift
 	if available := mqc.ct - shift; available >= 0 {
 		mqc.c <<= shift
@@ -282,11 +284,11 @@ func (mqc *MQDecoder) renormd() {
 func (mqc *MQDecoder) refill(shift int) int {
 	remaining := shift
 	for remaining > mqc.ct {
-		mqc.c <<= uint(mqc.ct)
+		mqc.c <<= uint(mqc.ct) & 63
 		remaining -= mqc.ct
 		mqc.bytein()
 	}
-	mqc.c <<= uint(remaining)
+	mqc.c <<= uint(remaining) & 63
 	mqc.ct -= remaining
 	return remaining
 }
@@ -347,7 +349,7 @@ func (mqc *MQDecoder) RawDecode() int {
 		}
 	}
 	mqc.ct--
-	return int((mqc.c >> uint(mqc.ct)) & 0x01)
+	return int((mqc.c >> (uint(mqc.ct) & 63)) & 0x01)
 }
 
 // ResetContext resets a context to initial state

@@ -214,7 +214,8 @@ func (t1 *Decoder) setSignificant(fi, column, stripe, row int, raw bool) {
 		sign = mqc.RawDecode()
 	} else {
 		word := t1.flags[fi]
-		shift := uint(3 * row)
+		// row is 0..3, so the shift is one of 0, 3, 6, 9.
+		shift := uint(3*row) & 15
 		significance := stripeCardinal(uint32(word) >> shift)
 		signs := stripeCardinal(uint32(word >> (32 + shift)))
 		entry := stripeSignContexts[significance|signs<<4]
@@ -230,6 +231,16 @@ func (t1 *Decoder) setSignificant(fi, column, stripe, row int, raw bool) {
 	if sign != 0 {
 		mask |= 1 << 32
 	}
-	t1.data[decColumnBase(t1.width, stripe, column)+row] = t1.reconstructSignificantValue(t1.bitplane, sign)
+	// A newly significant sample reconstructs at the bit-plane's center (OpenJPEG
+	// rule) or at the bit-plane itself, so the mode is read once per sample
+	// rather than through a per-sample helper call.
+	value := int32(1) << (uint(t1.bitplane) & 31)
+	if t1.reconstruction {
+		value |= value >> 1
+	}
+	if sign != 0 {
+		value = -value
+	}
+	t1.data[decColumnBase(t1.width, stripe, column)+row] = value
 	markStripeSignificant(t1.flags, t1.width+2, fi, row, mask)
 }

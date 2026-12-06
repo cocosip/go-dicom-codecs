@@ -97,22 +97,20 @@ func (t1 *Encoder) nmseScale() (shift uint, bitplane int) {
 	return 0, bitplane
 }
 
-// nmseSig returns the significance NMSE reduction of one coefficient, given the
-// per-pass scale from nmseScale.
-func nmseSig(absVal int32, shift uint, bitplane int) int {
-	x := uint32(absVal) << (shift & 31)
+// nmseSigTable returns the significance lookup table for a pass's bit-plane. The
+// zero-bit-plane table is separate so the per-sample lookup carries no branch;
+// the caller only has to shift by the bit-plane, which is zero in that case.
+func nmseSigTable(bitplane int) *[1 << t1NMSEDecBits]int {
 	if bitplane > 0 {
-		return lutNMSEDecSig[(x>>(uint(bitplane)&31))&((1<<t1NMSEDecBits)-1)]
+		return &lutNMSEDecSig
 	}
-	return lutNMSEDecSig0[x&((1<<t1NMSEDecBits)-1)]
+	return &lutNMSEDecSig0
 }
 
-// nmseRef returns the refinement NMSE reduction of one coefficient, given the
-// per-pass scale from nmseScale.
-func nmseRef(absVal int32, shift uint, bitplane int) int {
-	x := uint32(absVal) << (shift & 31)
+// nmseRefTable returns the refinement lookup table for a pass's bit-plane.
+func nmseRefTable(bitplane int) *[1 << t1NMSEDecBits]int {
 	if bitplane > 0 {
-		return lutNMSEDecRef[(x>>(uint(bitplane)&31))&((1<<t1NMSEDecBits)-1)]
+		return &lutNMSEDecRef
 	}
-	return lutNMSEDecRef0[x&((1<<t1NMSEDecBits)-1)]
+	return &lutNMSEDecRef0
 }
