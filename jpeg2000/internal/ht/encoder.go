@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/internal/version"
+	j2kstream "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
@@ -73,6 +74,47 @@ type Encoder struct {
 	numTiles          int
 	planesPooled      bool // data holds planes borrowed from planepool
 	transformedPooled bool // the quantized tile planes are borrowed from planepool
+}
+
+// htPlan is the HTJ2K variation of the shared codestream syntax: the RSIZ
+// capability word, cblksty 0x40, EnableMCT as the colour transform rule and
+// the HT subband mapping. The CAP segment is added per encoder in header().
+var htPlan = j2kstream.Plan{
+	RSIZ:           0x4000,
+	CodeBlockStyle: 0x40,
+	ColorTransform: func(p *j2kparams.EncodeParams) bool { return p.EnableMCT },
+	SubbandIndex:   j2kstream.SubbandIndex,
+}
+
+// header returns the shared marker-writer state for this encoder.
+func (e *Encoder) header() j2kstream.Header {
+	plan := htPlan
+	plan.ExtraHeader = e.writeCAP
+	return j2kstream.Header{
+		Params:       e.params,
+		ROIShifts:    e.roiShifts,
+		ROIStyles:    e.roiStyles,
+		Plan:         plan,
+		Quantization: e.quantizationInfo,
+	}
+}
+
+// tilePlan returns the shared tile-part assembly state for this encoder.
+func (e *Encoder) tilePlan() j2kstream.TilePlan {
+	return j2kstream.TilePlan{
+		Header:         e.header(),
+		RateControlled: func() bool { return e.params.NumLayers > 1 || e.params.TargetRatio > 0 },
+		OriginalBytes: func() int {
+			p := e.params
+			return p.Width * p.Height * p.Components * (p.InputBitsAllocated / 8)
+		},
+		Transform:                 e.transformTile,
+		BuildPacketEncoder:        e.buildTilePacketEncoder,
+		Release:                   e.releaseTransformedData,
+		ApplyGlobalRateDistortion: e.applyRateDistortionGlobal,
+		PacketsToBytes:            e.packetsToBytes,
+		WriteTile:                 e.writeTile,
+	}
 }
 
 // NewEncoder creates a new JPEG 2000 encoder
@@ -406,49 +448,11 @@ func (e *Encoder) buildCodestream() ([]byte, error) {
 
 	buf := &bytes.Buffer{}
 
-	// Write SOC (Start of Codestream)
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerSOC); err != nil {
+	// SOC through MCT/MCC. The segment order is shared with the baseline
+	// writer; CAP enters through the plan.
+	if err := j2kstream.WriteMainHeader(buf, e.header()); err != nil {
 		return nil, err
 	}
-
-	// Write SIZ (Image and Tile Size)
-	if err := e.writeSIZ(buf); err != nil {
-		return nil, fmt.Errorf("failed to write SIZ: %w", err)
-	}
-	if err := e.writeCAP(buf); err != nil {
-		return nil, fmt.Errorf("failed to write CAP: %w", err)
-	}
-
-	// Write COD (Coding Style Default)
-	if err := e.writeCOD(buf); err != nil {
-		return nil, fmt.Errorf("failed to write COD: %w", err)
-	}
-
-	// Write QCD (Quantization Default)
-	if err := e.writeQCD(buf); err != nil {
-		return nil, fmt.Errorf("failed to write QCD: %w", err)
-	}
-
-	// Write version COM marker (similar to OpenJPEG)
-	if err := e.writeVersionCOM(buf); err != nil {
-		return nil, fmt.Errorf("failed to write version COM: %w", err)
-	}
-
-	// Write RGN (ROI) if present
-	if err := e.writeRGN(buf); err != nil {
-		return nil, fmt.Errorf("failed to write RGN: %w", err)
-	}
-
-	// Write COM (private ROI metadata) if ROI is enabled
-	if err := e.writeCOM(buf); err != nil {
-		return nil, fmt.Errorf("failed to write COM: %w", err)
-	}
-
-	// Write MCT/MCC (Part 2-style) if provided
-	if err := e.writeMCTAndMCC(buf); err != nil {
-		return nil, fmt.Errorf("failed to write MCT/MCC: %w", err)
-	}
-
 	e.mainHeaderBytes = buf.Len()
 
 	// The TLM only records tile-part lengths, so reserve it here and patch it
@@ -555,9 +559,9 @@ func (e *Encoder) determineMCTBindingOrder(bindings []j2kparams.MCTBindingParams
 		order[i] = i
 	}
 	if len(mcoOrder) > 0 {
-		allowed := mccIndicesForBindings(bindings, components)
-		if validMCOOrder(mcoOrder, allowed) {
-			if mapped := bindingOrderForMCO(bindings, components, mcoOrder); len(mapped) == len(bindings) {
+		allowed := j2kstream.MCCIndicesForBindings(bindings, components)
+		if j2kstream.ValidMCOOrder(mcoOrder, allowed) {
+			if mapped := j2kstream.BindingOrderForMCO(bindings, components, mcoOrder); len(mapped) == len(bindings) {
 				order = mapped
 			}
 		}
@@ -677,385 +681,6 @@ func mctFixedMul(a, b int32) int32 {
 	return int32(temp >> 13)
 }
 
-// writeMCTAndMCC writes Part 2 MCT/MCC/MCO markers using OpenJPEG layout.
-func (e *Encoder) writeMCTAndMCC(buf *bytes.Buffer) error {
-	p := e.params
-	var bindings []j2kparams.MCTBindingParams
-	if len(p.MCTBindings) > 0 {
-		bindings = p.MCTBindings
-	} else if p.MCTMatrix != nil && len(p.MCTMatrix) == p.Components {
-		compIDs := make([]uint16, p.Components)
-		for i := range compIDs {
-			compIDs[i] = uint16(i)
-		}
-		b := j2kparams.MCTBindingParams{
-			ComponentIDs: compIDs,
-			Matrix:       p.MCTMatrix,
-			Inverse:      p.InverseMCTMatrix,
-			Offsets:      p.MCTOffsets,
-			ElementType:  p.MCTMatrixElementType,
-		}
-		if p.MCTReversible {
-			b.MCOPrecision = 1
-		}
-		bindings = []j2kparams.MCTBindingParams{b}
-	} else {
-		return nil
-	}
-	type mctRecord struct {
-		index       uint8
-		elementType codestream.MCTElementType
-		arrayType   codestream.MCTArrayType
-		data        []byte
-	}
-	type mccRecord struct {
-		index       uint8
-		compIDs     []uint16
-		reversible  bool
-		decoIndex   uint8
-		offsetIndex uint8
-	}
-	var mctRecords []mctRecord
-	var mccRecords []mccRecord
-	nextID := uint8(1)
-	for _, b := range bindings {
-		compIDs := b.ComponentIDs
-		if len(compIDs) == 0 && p.Components > 0 {
-			compIDs = make([]uint16, p.Components)
-			for i := range compIDs {
-				compIDs[i] = uint16(i)
-			}
-		}
-		if len(compIDs) == 0 {
-			continue
-		}
-		et := mapMCTElementType(b.ElementType)
-		inv := b.Inverse
-		if inv == nil || len(inv) != len(compIDs) {
-			inv = identityMatrix(len(compIDs))
-		}
-		data, err := encodeMCTMatrix(inv, et)
-		if err != nil {
-			return err
-		}
-		decoIndex := nextID
-		nextID++
-		mctRecords = append(mctRecords, mctRecord{
-			index:       decoIndex,
-			elementType: et,
-			arrayType:   codestream.MCTArrayDecorrelate,
-			data:        data,
-		})
-		offsetIndex := uint8(0)
-		if b.Offsets != nil && len(b.Offsets) == len(compIDs) {
-			offsetIndex = nextID
-			nextID++
-			offsetData, err := encodeMCTOffsets(b.Offsets, et)
-			if err != nil {
-				return err
-			}
-			mctRecords = append(mctRecords, mctRecord{
-				index:       offsetIndex,
-				elementType: et,
-				arrayType:   codestream.MCTArrayOffset,
-				data:        offsetData,
-			})
-		}
-		mccIndex := nextID
-		nextID++
-		reversible := (b.MCOPrecision & 0x1) != 0
-		mccRecords = append(mccRecords, mccRecord{
-			index:       mccIndex,
-			compIDs:     compIDs,
-			reversible:  reversible,
-			decoIndex:   decoIndex,
-			offsetIndex: offsetIndex,
-		})
-	}
-	if len(mctRecords) == 0 || len(mccRecords) == 0 {
-		return nil
-	}
-	for _, rec := range mctRecords {
-		if err := writeMCTRecord(buf, rec.index, rec.arrayType, rec.elementType, rec.data); err != nil {
-			return err
-		}
-	}
-	for _, rec := range mccRecords {
-		if err := writeMCCRecord(buf, rec.index, rec.compIDs, rec.reversible, rec.decoIndex, rec.offsetIndex); err != nil {
-			return err
-		}
-	}
-	order := make([]uint8, len(mccRecords))
-	for i, rec := range mccRecords {
-		order[i] = rec.index
-	}
-	if len(p.MCORecordOrder) > 0 && validMCOOrder(p.MCORecordOrder, order) {
-		order = p.MCORecordOrder
-	}
-	return writeMCORecord(buf, order)
-}
-
-func mapMCTElementType(t uint8) codestream.MCTElementType {
-	if t == 0 {
-		return codestream.MCTElementInt32
-	}
-	return codestream.MCTElementFloat32
-}
-
-func identityMatrix(size int) [][]float64 {
-	mat := make([][]float64, size)
-	for i := 0; i < size; i++ {
-		mat[i] = make([]float64, size)
-		mat[i][i] = 1
-	}
-	return mat
-}
-
-func encodeMCTMatrix(matrix [][]float64, et codestream.MCTElementType) ([]byte, error) {
-	if len(matrix) == 0 {
-		return nil, fmt.Errorf("empty MCT matrix")
-	}
-	rows := len(matrix)
-	cols := len(matrix[0])
-	for _, row := range matrix {
-		if len(row) != cols {
-			return nil, fmt.Errorf("non-rectangular MCT matrix")
-		}
-	}
-	if rows != cols {
-		return nil, fmt.Errorf("non-square MCT matrix")
-	}
-	elemSize := mctElementSize(et)
-	if elemSize == 0 {
-		return nil, fmt.Errorf("unsupported MCT element type %d", et)
-	}
-	buf := &bytes.Buffer{}
-	buf.Grow(rows * cols * elemSize)
-	for r := 0; r < rows; r++ {
-		for c := 0; c < cols; c++ {
-			switch et {
-			case codestream.MCTElementInt16:
-				_ = binary.Write(buf, binary.BigEndian, int16(matrix[r][c]))
-			case codestream.MCTElementInt32:
-				_ = binary.Write(buf, binary.BigEndian, int32(matrix[r][c]))
-			case codestream.MCTElementFloat32:
-				_ = binary.Write(buf, binary.BigEndian, math.Float32bits(float32(matrix[r][c])))
-			case codestream.MCTElementFloat64:
-				_ = binary.Write(buf, binary.BigEndian, math.Float64bits(matrix[r][c]))
-			}
-		}
-	}
-	return buf.Bytes(), nil
-}
-
-func encodeMCTOffsets(offsets []int32, et codestream.MCTElementType) ([]byte, error) {
-	if len(offsets) == 0 {
-		return nil, fmt.Errorf("empty MCT offsets")
-	}
-	elemSize := mctElementSize(et)
-	if elemSize == 0 {
-		return nil, fmt.Errorf("unsupported MCT element type %d", et)
-	}
-	buf := &bytes.Buffer{}
-	buf.Grow(len(offsets) * elemSize)
-	for _, off := range offsets {
-		switch et {
-		case codestream.MCTElementInt16:
-			_ = binary.Write(buf, binary.BigEndian, int16(off))
-		case codestream.MCTElementInt32:
-			_ = binary.Write(buf, binary.BigEndian, off)
-		case codestream.MCTElementFloat32:
-			_ = binary.Write(buf, binary.BigEndian, math.Float32bits(float32(off)))
-		case codestream.MCTElementFloat64:
-			_ = binary.Write(buf, binary.BigEndian, math.Float64bits(float64(off)))
-		}
-	}
-	return buf.Bytes(), nil
-}
-
-func writeMCTRecord(buf *bytes.Buffer, index uint8, arrayType codestream.MCTArrayType, elementType codestream.MCTElementType, data []byte) error {
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerMCT); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(8+len(data))); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(0)); err != nil {
-		return err
-	}
-	imct := uint16(index) | (uint16(arrayType) << 8) | (uint16(elementType) << 10)
-	if err := binary.Write(buf, binary.BigEndian, imct); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(0)); err != nil {
-		return err
-	}
-	_, err := buf.Write(data)
-	return err
-}
-
-func writeMCCRecord(buf *bytes.Buffer, index uint8, compIDs []uint16, reversible bool, decoIndex, offsetIndex uint8) error {
-	if len(compIDs) == 0 {
-		return fmt.Errorf("empty MCC component list")
-	}
-	compBytes := 1
-	for _, id := range compIDs {
-		if id > 255 {
-			compBytes = 2
-			break
-		}
-	}
-	payload := &bytes.Buffer{}
-	_ = binary.Write(payload, binary.BigEndian, uint16(0)) // Zmcc
-	payload.WriteByte(index)                               // Imcc
-	_ = binary.Write(payload, binary.BigEndian, uint16(0)) // Ymcc
-	_ = binary.Write(payload, binary.BigEndian, uint16(1)) // Qmcc
-	payload.WriteByte(1)                                   // Xmcci
-
-	nmcci := uint16(len(compIDs))
-	if compBytes == 2 {
-		nmcci |= 0x8000
-	}
-	_ = binary.Write(payload, binary.BigEndian, nmcci)
-	for _, id := range compIDs {
-		if compBytes == 1 {
-			payload.WriteByte(uint8(id))
-		} else {
-			_ = binary.Write(payload, binary.BigEndian, id)
-		}
-	}
-	mmcci := uint16(len(compIDs))
-	if compBytes == 2 {
-		mmcci |= 0x8000
-	}
-	_ = binary.Write(payload, binary.BigEndian, mmcci)
-	for _, id := range compIDs {
-		if compBytes == 1 {
-			payload.WriteByte(uint8(id))
-		} else {
-			_ = binary.Write(payload, binary.BigEndian, id)
-		}
-	}
-	tmcc := uint32(decoIndex) | (uint32(offsetIndex) << 8)
-	if reversible {
-		tmcc |= 0x1 << 16
-	}
-	payload.WriteByte(byte((tmcc >> 16) & 0xFF))
-	payload.WriteByte(byte((tmcc >> 8) & 0xFF))
-	payload.WriteByte(byte(tmcc & 0xFF))
-
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerMCC); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(payload.Len()+2)); err != nil {
-		return err
-	}
-	_, err := buf.Write(payload.Bytes())
-	return err
-}
-
-func writeMCORecord(buf *bytes.Buffer, order []uint8) error {
-	if len(order) == 0 {
-		return nil
-	}
-	if len(order) > 255 {
-		return fmt.Errorf("too many MCO stages: %d", len(order))
-	}
-	payload := &bytes.Buffer{}
-	payload.WriteByte(uint8(len(order)))
-	for _, id := range order {
-		payload.WriteByte(id)
-	}
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerMCO); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(payload.Len()+2)); err != nil {
-		return err
-	}
-	_, err := buf.Write(payload.Bytes())
-	return err
-}
-
-func validMCOOrder(order []uint8, allowed []uint8) bool {
-	if len(order) != len(allowed) {
-		return false
-	}
-	allow := make(map[uint8]struct{}, len(allowed))
-	for _, id := range allowed {
-		allow[id] = struct{}{}
-	}
-	for _, id := range order {
-		if _, ok := allow[id]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func mccIndicesForBindings(bindings []j2kparams.MCTBindingParams, components int) []uint8 {
-	if len(bindings) == 0 {
-		return nil
-	}
-	nextID := uint8(1)
-	indices := make([]uint8, len(bindings))
-	for i, b := range bindings {
-		compIDs := b.ComponentIDs
-		if len(compIDs) == 0 && components > 0 {
-			compIDs = make([]uint16, components)
-			for j := range compIDs {
-				compIDs[j] = uint16(j)
-			}
-		}
-		nextID++ // decorrelation index
-		if b.Offsets != nil && len(b.Offsets) == len(compIDs) {
-			nextID++ // offset index
-		}
-		indices[i] = nextID
-		nextID++ // MCC index
-	}
-	return indices
-}
-
-func bindingOrderForMCO(bindings []j2kparams.MCTBindingParams, components int, order []uint8) []int {
-	if len(bindings) == 0 || len(order) == 0 {
-		return nil
-	}
-	nextID := uint8(1)
-	mccIdx := make([]uint8, len(bindings))
-	for i, b := range bindings {
-		compIDs := b.ComponentIDs
-		if len(compIDs) == 0 && components > 0 {
-			compIDs = make([]uint16, components)
-			for j := range compIDs {
-				compIDs[j] = uint16(j)
-			}
-		}
-		nextID++ // decorrelation index
-		if b.Offsets != nil && len(b.Offsets) == len(compIDs) {
-			nextID++ // offset index
-		}
-		mccIdx[i] = nextID
-		nextID++ // MCC index
-	}
-	result := make([]int, 0, len(bindings))
-	used := make([]bool, len(bindings))
-	for _, id := range order {
-		for i, idx := range mccIdx {
-			if idx == id && !used[i] {
-				result = append(result, i)
-				used[i] = true
-				break
-			}
-		}
-	}
-	for i := range bindings {
-		if !used[i] {
-			result = append(result, i)
-		}
-	}
-	return result
-}
-
 // resolveROI normalizes ROI inputs (legacy ROI or ROIConfig) into internal slices.
 func (e *Encoder) resolveROI() error {
 	e.roiShifts = nil
@@ -1102,93 +727,6 @@ func (e *Encoder) resolveROI() error {
 	return nil
 }
 
-// writeSIZ writes the SIZ (Image and Tile Size) segment
-func (e *Encoder) writeSIZ(buf *bytes.Buffer) error {
-	p := e.params
-
-	sizData := &bytes.Buffer{}
-
-	rsiz := uint16(0x4000)
-	if err := binary.Write(sizData, binary.BigEndian, rsiz); err != nil {
-		return err
-	}
-
-	// Xsiz, Ysiz - Image size
-	if err := binary.Write(sizData, binary.BigEndian, uint32(p.Width)); err != nil {
-		return err
-	}
-	if err := binary.Write(sizData, binary.BigEndian, uint32(p.Height)); err != nil {
-		return err
-	}
-
-	// XOsiz, YOsiz - Image offset
-	if err := binary.Write(sizData, binary.BigEndian, uint32(0)); err != nil {
-		return err
-	}
-	if err := binary.Write(sizData, binary.BigEndian, uint32(0)); err != nil {
-		return err
-	}
-
-	// XTsiz, YTsiz - Tile size
-	tileWidth := p.TileWidth
-	tileHeight := p.TileHeight
-	if tileWidth == 0 {
-		tileWidth = p.Width
-	}
-	if tileHeight == 0 {
-		tileHeight = p.Height
-	}
-	if err := binary.Write(sizData, binary.BigEndian, uint32(tileWidth)); err != nil {
-		return err
-	}
-	if err := binary.Write(sizData, binary.BigEndian, uint32(tileHeight)); err != nil {
-		return err
-	}
-
-	// XTOsiz, YTOsiz - Tile offset
-	if err := binary.Write(sizData, binary.BigEndian, uint32(0)); err != nil {
-		return err
-	}
-	if err := binary.Write(sizData, binary.BigEndian, uint32(0)); err != nil {
-		return err
-	}
-
-	// Csiz - Number of components
-	if err := binary.Write(sizData, binary.BigEndian, uint16(p.Components)); err != nil {
-		return err
-	}
-
-	// Component information
-	ssiz := uint8(p.BitDepth - 1)
-	if p.IsSigned {
-		ssiz |= 0x80
-	}
-	for i := 0; i < p.Components; i++ {
-		if err := binary.Write(sizData, binary.BigEndian, ssiz); err != nil {
-			return err
-		}
-		if err := binary.Write(sizData, binary.BigEndian, uint8(1)); err != nil {
-			return err
-		}
-		if err := binary.Write(sizData, binary.BigEndian, uint8(1)); err != nil {
-			return err
-		}
-	}
-
-	// Write marker and length
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerSIZ); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(sizData.Len()+2)); err != nil {
-		return err
-	}
-	if _, err := buf.Write(sizData.Bytes()); err != nil {
-		return err
-	}
-
-	return nil
-}
-
 func (e *Encoder) writeCAP(buf *bytes.Buffer) error {
 	capData := &bytes.Buffer{}
 	capability := capabilityFlags(e.quantizationInfo(), e.params.Lossless)
@@ -1208,7 +746,7 @@ func (e *Encoder) writeCAP(buf *bytes.Buffer) error {
 	return err
 }
 
-func capabilityFlags(info quantizationInfo, lossless bool) uint16 {
+func capabilityFlags(info j2kstream.QuantizationInfo, lossless bool) uint16 {
 	magb := magnitudeBits(info)
 	bp := 0
 	switch {
@@ -1225,23 +763,23 @@ func capabilityFlags(info quantizationInfo, lossless bool) uint16 {
 	return capability
 }
 
-func magnitudeBits(info quantizationInfo) int {
+func magnitudeBits(info j2kstream.QuantizationInfo) int {
 	magb := 0
-	if info.style == 0 {
-		for _, exponent := range info.expn {
-			magb = max(magb, exponent+info.guardBits-1)
+	if info.Style == 0 {
+		for _, exponent := range info.Expn {
+			magb = max(magb, exponent+info.GuardBits-1)
 		}
 		return magb
 	}
 
-	numDecompositions := (len(info.expn) - 1) / 3
-	for index, exponent := range info.expn {
+	numDecompositions := (len(info.Expn) - 1) / 3
+	for index, exponent := range info.Expn {
 		level := 0
 		if index > 0 {
 			level = (index - 1) / 3
 		}
 		nb := numDecompositions - level
-		magb = max(magb, exponent+info.guardBits-nb)
+		magb = max(magb, exponent+info.GuardBits-nb)
 	}
 	return magb
 }
@@ -1307,100 +845,7 @@ func (e *Encoder) fillTLM(tlm, tileParts []byte) error {
 }
 
 func (e *Encoder) usesColorTransform() bool {
-	return e.params.EnableMCT
-}
-
-// writeCOD writes the COD (Coding Style Default) segment
-func (e *Encoder) writeCOD(buf *bytes.Buffer) error {
-	p := e.params
-
-	codData := &bytes.Buffer{}
-
-	// Scod - Coding style parameters
-	// Bit 0: Precinct defined (1 if custom precinct sizes are used)
-	scod := uint8(0)
-	if p.PrecinctWidth > 0 || p.PrecinctHeight > 0 {
-		scod |= 0x01 // Enable precinct sizes
-	}
-	if err := binary.Write(codData, binary.BigEndian, scod); err != nil {
-		return err
-	}
-
-	// SGcod - Progression order and layers
-	if err := binary.Write(codData, binary.BigEndian, p.ProgressionOrder); err != nil {
-		return err
-	}
-	if err := binary.Write(codData, binary.BigEndian, uint16(p.NumLayers)); err != nil {
-		return err
-	}
-
-	// MCT - Multiple component transformation (1 for RGB, 0 for grayscale)
-	mct := uint8(0)
-	if e.usesColorTransform() {
-		mct = 1
-	}
-	if err := binary.Write(codData, binary.BigEndian, mct); err != nil {
-		return err
-	}
-
-	// SPcod - Decomposition levels and code-block size
-	if err := binary.Write(codData, binary.BigEndian, uint8(p.NumLevels)); err != nil {
-		return err
-	}
-
-	// Code-block size (log2(width) - 2, log2(height) - 2)
-	cbWidthExp := uint8(log2(p.CodeBlockWidth) - 2)
-	cbHeightExp := uint8(log2(p.CodeBlockHeight) - 2)
-	if err := binary.Write(codData, binary.BigEndian, cbWidthExp); err != nil {
-		return err
-	}
-	if err := binary.Write(codData, binary.BigEndian, cbHeightExp); err != nil {
-		return err
-	}
-
-	codeBlockStyle := uint8(0x40)
-	if err := binary.Write(codData, binary.BigEndian, codeBlockStyle); err != nil {
-		return err
-	}
-
-	// Transformation (0 = 9/7 irreversible, 1 = 5/3 reversible)
-	transform := uint8(1)
-	if !p.Lossless {
-		transform = 0
-	}
-	if err := binary.Write(codData, binary.BigEndian, transform); err != nil {
-		return err
-	}
-
-	// Write precinct sizes if enabled (Scod bit 0 = 1)
-	if scod&0x01 != 0 {
-		// One precinct size per resolution level (numLevels + 1)
-		numResolutions := p.NumLevels + 1
-		for r := 0; r < numResolutions; r++ {
-			// Calculate precinct size for this resolution level
-			// Default precinct size is 2^15 (32768) if not specified
-			ppx, ppy := e.getPrecinctSizeExponents(r)
-
-			// Pack PPx and PPy into single byte: PPy (high 4 bits) | PPx (low 4 bits)
-			ppxppy := (ppy << 4) | ppx
-			if err := binary.Write(codData, binary.BigEndian, ppxppy); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Write marker and length
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerCOD); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(codData.Len()+2)); err != nil {
-		return err
-	}
-	if _, err := buf.Write(codData.Bytes()); err != nil {
-		return err
-	}
-
-	return nil
+	return htPlan.ColorTransform(e.params)
 }
 
 // getPrecinctSize returns the actual precinct dimensions (in pixels) for a given resolution level
@@ -1551,421 +996,59 @@ func ceilDivPow2(n, pow int) int {
 // PPx and PPy are stored as log2 values (e.g., PPx=7 means width=2^7=128)
 // ISO/IEC 15444-1 specifies that precinct sizes should be adjusted per resolution level
 func (e *Encoder) getPrecinctSizeExponents(resolutionLevel int) (ppx, ppy uint8) {
-	p := e.params
-
-	// Default precinct size is 2^15 (32768) if not specified
-	precinctWidth := p.PrecinctWidth
-	precinctHeight := p.PrecinctHeight
-
-	if precinctWidth == 0 {
-		precinctWidth = 1 << 15 // 32768
-	}
-	if precinctHeight == 0 {
-		precinctHeight = 1 << 15 // 32768
-	}
-
-	// Calculate exponents (log2)
-	ppx = uint8(log2(precinctWidth))
-	ppy = uint8(log2(precinctHeight))
-
-	customPrecincts := p.PrecinctWidth > 0 || p.PrecinctHeight > 0
-	if customPrecincts {
-		// OpenJPEG scales precinct sizes down by 2 for each lower resolution.
-		shift := p.NumLevels - resolutionLevel
-		if shift < 0 {
-			shift = 0
-		}
-		if shift > 0 {
-			ppxInt := int(ppx) - shift
-			if ppxInt < 0 {
-				ppxInt = 0
-			}
-			ppyInt := int(ppy) - shift
-			if ppyInt < 0 {
-				ppyInt = 0
-			}
-			ppx = uint8(ppxInt)
-			ppy = uint8(ppyInt)
-		}
-	}
-
-	// PPx and PPy must be at least 0 (meaning 2^0 = 1 pixel minimum)
-	// and at most 15 (meaning 2^15 = 32768 pixels maximum)
-	if ppx > 15 {
-		ppx = 15
-	}
-	if ppy > 15 {
-		ppy = 15
-	}
-
-	return ppx, ppy
+	return j2kstream.PrecinctSizeExponents(e.params, resolutionLevel)
 }
 
-type quantizationInfo struct {
-	style     int
-	guardBits int
-	expn      []int
-	steps     []uint16
-}
-
-func (e *Encoder) quantizationInfo() quantizationInfo {
+func (e *Encoder) quantizationInfo() j2kstream.QuantizationInfo {
 	if e.qcdReady {
-		return quantizationInfo{
-			style:     e.qcdStyle,
-			guardBits: e.qcdGuard,
-			expn:      e.qcdExpn,
-			steps:     e.qcdSteps,
+		return j2kstream.QuantizationInfo{
+			Style:     e.qcdStyle,
+			GuardBits: e.qcdGuard,
+			Expn:      e.qcdExpn,
+			Steps:     e.qcdSteps,
 		}
 	}
 
 	p := e.params
-	info := quantizationInfo{}
+	info := j2kstream.QuantizationInfo{}
 
 	quantParams := quant.CalculateHTQuantizationParams(p.NumLevels, p.BitDepth, p.Lossless, e.usesColorTransform())
-	info.style = quantParams.Style
-	info.guardBits = quantParams.GuardBits
-	info.steps = quantParams.EncodedSteps
+	info.Style = quantParams.Style
+	info.GuardBits = quantParams.GuardBits
+	info.Steps = quantParams.EncodedSteps
 	if p.Lossless {
-		info.expn = make([]int, len(info.steps))
-		for i, step := range info.steps {
-			info.expn[i] = int(step >> 3)
+		info.Expn = make([]int, len(info.Steps))
+		for i, step := range info.Steps {
+			info.Expn[i] = int(step >> 3)
 		}
 	} else {
-		info.expn = make([]int, len(info.steps))
-		for i, step := range info.steps {
-			info.expn[i] = int(step >> 11)
+		info.Expn = make([]int, len(info.Steps))
+		for i, step := range info.Steps {
+			info.Expn[i] = int(step >> 11)
 		}
 	}
 
 	e.qcdReady = true
-	e.qcdStyle = info.style
-	e.qcdGuard = info.guardBits
-	e.qcdExpn = info.expn
-	e.qcdSteps = info.steps
+	e.qcdStyle = info.Style
+	e.qcdGuard = info.GuardBits
+	e.qcdExpn = info.Expn
+	e.qcdSteps = info.Steps
 
 	return info
 }
 
-func subbandIndex(numLevels, res, band int) int {
-	if res < 0 || res > numLevels {
-		return -1
-	}
-	if res == 0 {
-		if band != 0 {
-			return -1
-		}
-		return 0
-	}
-	if band < 1 || band > 3 {
-		return -1
-	}
-	return 1 + (res-1)*3 + (band - 1)
-}
-
 func (e *Encoder) bandNumbps(res, band int) int {
-	info := e.quantizationInfo()
-	idx := subbandIndex(e.params.NumLevels, res, band)
-	if idx < 0 || idx >= len(info.expn) {
-		return 0
-	}
-	return info.expn[idx] + info.guardBits - 1
-}
-
-// writeQCD writes the QCD (Quantization Default) segment
-func (e *Encoder) writeQCD(buf *bytes.Buffer) error {
-	info := e.quantizationInfo()
-
-	qcdData := &bytes.Buffer{}
-
-	if e.params.Lossless {
-		// Lossless mode: no quantization (style 0)
-		// Sqcd - bits 0-4: quantization type, bits 5-7: guard bits
-		// Match OpenJPEG: qntsty + (numgbits << 5)
-		sqcd := uint8(info.guardBits << 5)
-		if err := binary.Write(qcdData, binary.BigEndian, sqcd); err != nil {
-			return err
-		}
-
-		// SPqcd - Quantization step size for each subband
-		// For lossless: exponent only (8 bits), no mantissa
-		// Values are shifted left by 3 bits when encoded
-		for _, expn := range info.expn {
-			if err := binary.Write(qcdData, binary.BigEndian, uint8(expn<<3)); err != nil {
-				return err
-			}
-		}
-	} else {
-		// Lossy mode: scalar expounded quantization (style 2)
-		// Sqcd - bits 0-4: quantization type (2 = scalar expounded), bits 5-7: guard bits
-		sqcd := uint8((info.guardBits << 5) | (info.style & 0x1F))
-		if err := binary.Write(qcdData, binary.BigEndian, sqcd); err != nil {
-			return err
-		}
-
-		// SPqcd - Quantization step sizes for each subband
-		// For scalar expounded: 16-bit value per subband (5-bit exponent, 11-bit mantissa)
-		for _, encodedStep := range info.steps {
-			_ = binary.Write(qcdData, binary.BigEndian, encodedStep)
-		}
-	}
-
-	// Write marker and length
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerQCD); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(qcdData.Len()+2)); err != nil {
-		return err
-	}
-	if _, err := buf.Write(qcdData.Bytes()); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// writeRGN writes ROI (Region of Interest) marker segments (main header) if ROI is enabled.
-// Baseline: MaxShift, one RGN per component, Crgn fits in 1 byte.
-func (e *Encoder) writeRGN(buf *bytes.Buffer) error {
-	if len(e.roiShifts) == 0 {
-		return nil
-	}
-
-	for comp := 0; comp < e.params.Components; comp++ {
-		shift := 0
-		if comp < len(e.roiShifts) {
-			shift = e.roiShifts[comp]
-		}
-		if shift <= 0 {
-			continue
-		}
-
-		style := byte(0)
-		if comp < len(e.roiStyles) {
-			style = e.roiStyles[comp]
-		}
-
-		segment := &bytes.Buffer{}
-		// Lrgn = 5 (length includes itself)
-		_ = binary.Write(segment, binary.BigEndian, uint16(5))
-		segment.WriteByte(byte(comp))  // Crgn
-		segment.WriteByte(style)       // Srgn: 0 = MaxShift, 1 = General Scaling
-		segment.WriteByte(byte(shift)) // SPrgn
-
-		if err := binary.Write(buf, binary.BigEndian, codestream.MarkerRGN); err != nil {
-			return err
-		}
-		if _, err := buf.Write(segment.Bytes()); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return j2kstream.BandNumbps(e.quantizationInfo(), e.params.NumLevels, res, band, htPlan.SubbandIndex)
 }
 
 // DefaultComment returns the COM marker text written when EncodeParams.Comment
 // is empty.
 func DefaultComment() string { return version.Comment() }
 
-// writeVersionCOM writes a COM (Comment) marker with version information.
-// This matches OpenJPEG's behavior of including a version string.
-func (e *Encoder) writeVersionCOM(buf *bytes.Buffer) error {
-	text := e.params.Comment
-	if text == "" {
-		text = DefaultComment()
-	}
-	// The COM length is a 16-bit field covering itself and Rcom.
-	if len(text) > 65531 {
-		return fmt.Errorf("comment is too long for a COM segment")
-	}
-
-	data := &bytes.Buffer{}
-
-	// Rcom = 0x0001 (Binary data, Latin alphabet)
-	if err := binary.Write(data, binary.BigEndian, uint16(0x0001)); err != nil {
-		return err
-	}
-
-	// Comment text
-	data.WriteString(text)
-
-	// Write marker and length
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerCOM); err != nil {
-		return err
-	}
-	if err := binary.Write(buf, binary.BigEndian, uint16(data.Len()+2)); err != nil {
-		return err
-	}
-	if _, err := buf.Write(data.Bytes()); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// writeCOM writes a COM (Comment) marker with private ROI metadata.
-// This allows the decoder to reconstruct ROI geometry without external parameters.
-// Format: Magic("JP2ROI") + Version(1) + ROI count + ROI geometries
-func (e *Encoder) writeCOM(buf *bytes.Buffer) error {
-	// Only write COM if we have ROI configuration
-	if e.params.ROIConfig == nil || e.params.ROIConfig.IsEmpty() {
-		return nil
-	}
-
-	data := &bytes.Buffer{}
-
-	// Magic string: "JP2ROI" (6 bytes)
-	data.WriteString("JP2ROI")
-
-	// Version: 1 (1 byte)
-	data.WriteByte(1)
-
-	// Number of ROI regions (2 bytes)
-	_ = binary.Write(data, binary.BigEndian, uint16(len(e.params.ROIConfig.ROIs)))
-
-	// Encode each ROI region
-	for _, roi := range e.params.ROIConfig.ROIs {
-		// Shape type: 0=Rectangle, 1=Polygon, 2=Mask (1 byte)
-		var shapeType byte
-		if roi.Rect != nil {
-			shapeType = 0
-		} else if len(roi.Polygon) > 0 {
-			shapeType = 1
-		} else if roi.MaskData != nil {
-			shapeType = 2
-		}
-		data.WriteByte(shapeType)
-
-		// Number of components (1 byte)
-		numComps := len(roi.Components)
-		if numComps == 0 {
-			numComps = e.params.Components // All components
-		}
-		data.WriteByte(byte(numComps))
-
-		// Component indices
-		if len(roi.Components) > 0 {
-			for _, comp := range roi.Components {
-				data.WriteByte(byte(comp))
-			}
-		} else {
-			// All components
-			for c := 0; c < e.params.Components; c++ {
-				data.WriteByte(byte(c))
-			}
-		}
-
-		// Geometry data based on shape type
-		switch shapeType {
-		case 0: // Rectangle
-			_ = binary.Write(data, binary.BigEndian, uint32(roi.Rect.X0))
-			_ = binary.Write(data, binary.BigEndian, uint32(roi.Rect.Y0))
-			_ = binary.Write(data, binary.BigEndian, uint32(roi.Rect.X0+roi.Rect.Width))
-			_ = binary.Write(data, binary.BigEndian, uint32(roi.Rect.Y0+roi.Rect.Height))
-		case 1: // Polygon
-			_ = binary.Write(data, binary.BigEndian, uint16(len(roi.Polygon)))
-			for _, pt := range roi.Polygon {
-				_ = binary.Write(data, binary.BigEndian, uint32(pt.X))
-				_ = binary.Write(data, binary.BigEndian, uint32(pt.Y))
-			}
-		case 2: // Mask (don't store raw mask, too large - store dimensions only as placeholder)
-			_ = binary.Write(data, binary.BigEndian, uint32(roi.MaskWidth))
-			_ = binary.Write(data, binary.BigEndian, uint32(roi.MaskHeight))
-			// Note: Actual mask data not stored in COM (too large)
-			// Decoder needs external mask or should use rectangle/polygon instead
-		}
-	}
-
-	// Write COM marker
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerCOM); err != nil {
-		return err
-	}
-
-	// Write length (2 bytes for length itself + 2 bytes for Rcom + data)
-	length := uint16(2 + 2 + data.Len())
-	if err := binary.Write(buf, binary.BigEndian, length); err != nil {
-		return err
-	}
-
-	// Write Rcom (Registration value): 0x0001 for binary data (ISO/IEC 8859-15)
-	// We use 0x0000 for private binary format
-	if err := binary.Write(buf, binary.BigEndian, uint16(0x0000)); err != nil {
-		return err
-	}
-
-	// Write data
-	if _, err := buf.Write(data.Bytes()); err != nil {
-		return err
-	}
-
-	return nil
-}
-
 // writeTileRGN writes ROI marker segments in tile-part header.
 // This allows tile-specific ROI information (optional enhancement).
 func (e *Encoder) writeTileRGN(buf *bytes.Buffer) error {
-	// For now, write the same RGN as main header
-	// In the future, this could support tile-specific ROI regions
-	if len(e.roiShifts) == 0 {
-		return nil
-	}
-
-	for comp := 0; comp < e.params.Components; comp++ {
-		shift := 0
-		if comp < len(e.roiShifts) {
-			shift = e.roiShifts[comp]
-		}
-		if shift <= 0 {
-			continue
-		}
-
-		style := byte(0)
-		if comp < len(e.roiStyles) {
-			style = e.roiStyles[comp]
-		}
-
-		segment := &bytes.Buffer{}
-		// Lrgn = 5 (length includes itself)
-		_ = binary.Write(segment, binary.BigEndian, uint16(5))
-		segment.WriteByte(byte(comp))  // Crgn
-		segment.WriteByte(style)       // Srgn: 0 = MaxShift, 1 = General Scaling
-		segment.WriteByte(byte(shift)) // SPrgn
-
-		if err := binary.Write(buf, binary.BigEndian, codestream.MarkerRGN); err != nil {
-			return err
-		}
-		if _, err := buf.Write(segment.Bytes()); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-type tileEncoding struct {
-	idx       int
-	width     int
-	height    int
-	packetEnc *t2.PacketEncoder
-	blocks    []*t2.PrecinctCodeBlock
-}
-
-func (e *Encoder) tileBounds(tileIdx, tileWidth, tileHeight, numTilesX int) (int, int, int, int) {
-	tileX := tileIdx % numTilesX
-	tileY := tileIdx / numTilesX
-
-	x0 := tileX * tileWidth
-	y0 := tileY * tileHeight
-	x1 := x0 + tileWidth
-	y1 := y0 + tileHeight
-
-	if x1 > e.params.Width {
-		x1 = e.params.Width
-	}
-	if y1 > e.params.Height {
-		y1 = e.params.Height
-	}
-
-	return x0, y0, x1, y1
+	return j2kstream.WriteRGN(buf, e.header())
 }
 
 // tileGrid returns the tile geometry and tile count of the codestream.
@@ -2009,107 +1092,15 @@ func (e *Encoder) usesGlobalRateDistortion() bool {
 
 // writeTiles writes all tile data
 func (e *Encoder) writeTiles(buf *bytes.Buffer) error {
-	tileWidth, tileHeight, numTilesX, numTiles := e.tileGrid()
-	e.numTiles = numTiles
-
-	if e.usesGlobalRateDistortion() {
-		return e.writeTilesWithGlobalRateDistortion(buf, tileWidth, tileHeight, numTilesX, numTiles)
-	}
-
-	// Write each tile
-	for tileIdx := 0; tileIdx < numTiles; tileIdx++ {
-		if err := e.writeTile(buf, tileIdx, tileWidth, tileHeight, numTilesX); err != nil {
-			return fmt.Errorf("failed to write tile %d: %w", tileIdx, err)
-		}
-	}
-
-	return nil
-}
-
-// writeTilesWithGlobalRateDistortion performs global PCRD allocation across tiles.
-func (e *Encoder) writeTilesWithGlobalRateDistortion(buf *bytes.Buffer, tileWidth, tileHeight, numTilesX, numTiles int) error {
-	tileEncodings := make([]tileEncoding, 0, numTiles)
-	allBlocks := make([]*t2.PrecinctCodeBlock, 0)
-	packetEncs := make([]*t2.PacketEncoder, 0, numTiles)
-
-	for tileIdx := 0; tileIdx < numTiles; tileIdx++ {
-		x0, y0, x1, y1 := e.tileBounds(tileIdx, tileWidth, tileHeight, numTilesX)
-		actualWidth := x1 - x0
-		actualHeight := y1 - y0
-
-		transformedData := e.transformTile(x0, y0, actualWidth, actualHeight)
-
-		packetEnc, blocks := e.buildTilePacketEncoder(transformedData, actualWidth, actualHeight)
-		e.releaseTransformedData(transformedData)
-		tileEncodings = append(tileEncodings, tileEncoding{
-			idx:       tileIdx,
-			width:     actualWidth,
-			height:    actualHeight,
-			packetEnc: packetEnc,
-			blocks:    blocks,
-		})
-		allBlocks = append(allBlocks, blocks...)
-		packetEncs = append(packetEncs, packetEnc)
-	}
-
-	if e.params.NumLayers > 1 || e.params.TargetRatio > 0 {
-		origBytes := e.params.Width * e.params.Height * e.params.Components * (e.params.InputBitsAllocated / 8)
-		e.applyRateDistortionGlobal(allBlocks, packetEncs, origBytes, numTiles)
-	}
-
-	for _, tile := range tileEncodings {
-		tileBytes := []byte{0x00}
-		if tile.packetEnc != nil {
-			tile.packetEnc.ResetState()
-			packets, err := tile.packetEnc.EncodePackets()
-			if err == nil {
-				tileBytes = e.packetsToBytes(packets)
-			}
-		}
-
-		tileHeader := &bytes.Buffer{}
-		if err := e.writeTileRGN(tileHeader); err != nil {
-			return fmt.Errorf("failed to write tile-part RGN: %w", err)
-		}
-
-		if err := binary.Write(buf, binary.BigEndian, codestream.MarkerSOT); err != nil {
-			return err
-		}
-		_ = binary.Write(buf, binary.BigEndian, uint16(10)) // Lsot
-
-		_ = binary.Write(buf, binary.BigEndian, uint16(tile.idx)) // Isot
-		tilePartLength := len(tileBytes) + tileHeader.Len() + 14  // SOT(12) + header + SOD(2) + data
-		_ = binary.Write(buf, binary.BigEndian, uint32(tilePartLength))
-		_ = binary.Write(buf, binary.BigEndian, uint8(0)) // TPsot
-		_ = binary.Write(buf, binary.BigEndian, uint8(1)) // TNsot
-
-		if _, err := buf.Write(tileHeader.Bytes()); err != nil {
-			return err
-		}
-
-		if err := binary.Write(buf, binary.BigEndian, codestream.MarkerSOD); err != nil {
-			return err
-		}
-
-		if _, err := buf.Write(tileBytes); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	_, _, _, e.numTiles = j2kstream.TileGrid(e.params)
+	return j2kstream.WriteTiles(buf, e.tilePlan())
 }
 
 // writeTile writes a single tile
-func (e *Encoder) writeTile(buf *bytes.Buffer, tileIdx, tileWidth, tileHeight, numTilesX int) error {
-	// Calculate tile bounds
-	x0, y0, x1, y1 := e.tileBounds(tileIdx, tileWidth, tileHeight, numTilesX)
-
-	actualWidth := x1 - x0
-	actualHeight := y1 - y0
-
-	transformedData := e.transformTile(x0, y0, actualWidth, actualHeight)
+func (e *Encoder) writeTile(buf *bytes.Buffer, tileIdx, x0, y0, width, height int) error {
+	transformedData := e.transformTile(x0, y0, width, height)
 	defer e.releaseTransformedData(transformedData)
-	return e.writeHTJ2KTileParts(buf, tileIdx, e.encodeTilePackets(transformedData, actualWidth, actualHeight))
+	return e.writeHTJ2KTileParts(buf, tileIdx, e.encodeTilePackets(transformedData, width, height))
 }
 
 func (e *Encoder) writeHTJ2KTileParts(buf *bytes.Buffer, tileIdx int, packets []t2.Packet) error {
@@ -2252,7 +1243,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 			wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.OpenJPH97)
 		}
 		transformed[c] = quant.ApplyIrreversibleQuantization(
-			tileData[c], width, subbands, quantization.steps, quantization.guardBits,
+			tileData[c], width, subbands, quantization.Steps, quantization.GuardBits,
 		)
 	}
 	e.transformedPooled = true
@@ -2266,7 +1257,7 @@ func irreversibleSubbands(numLevels, width, height, x0, y0 int) []quant.Subband 
 	for res := 0; res <= numLevels; res++ {
 		for _, b := range bandInfosForResolution(width, height, x0, y0, numLevels, res) {
 			subbands = append(subbands, quant.Subband{
-				Index:   subbandIndex(numLevels, res, b.band),
+				Index:   j2kstream.SubbandIndex(numLevels, res, b.band),
 				Band:    b.band,
 				OffsetX: b.offsetX,
 				OffsetY: b.offsetY,
@@ -2449,99 +1440,8 @@ func (e *Encoder) packetsToBytes(packets []t2.Packet) []byte {
 	return buf.Bytes()
 }
 
-// estimateFixedOverhead builds main header segments to estimate constant bytes (excluding tile packet data).
-func (e *Encoder) estimateFixedOverhead() int {
-	buf := &bytes.Buffer{}
-	// SOC
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerSOC); err != nil {
-		return buf.Len()
-	}
-	// SIZ, COD, QCD, RGN, COM
-	if err := e.writeSIZ(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeCOD(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeQCD(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeRGN(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeCOM(buf); err != nil {
-		return buf.Len()
-	}
-	// Assume single tile overhead: SOT(12) + SOD(2) without data
-	// We still include tile-part RGN if ROI present
-	tile := &bytes.Buffer{}
-	if err := binary.Write(tile, binary.BigEndian, codestream.MarkerSOT); err != nil {
-		return buf.Len()
-	}
-	_ = binary.Write(tile, binary.BigEndian, uint16(10))
-	_ = binary.Write(tile, binary.BigEndian, uint16(0))
-	_ = binary.Write(tile, binary.BigEndian, uint32(14))
-	_ = binary.Write(tile, binary.BigEndian, uint8(0))
-	_ = binary.Write(tile, binary.BigEndian, uint8(1))
-	if err := e.writeTileRGN(tile); err != nil {
-		return buf.Len()
-	}
-	if err := binary.Write(tile, binary.BigEndian, codestream.MarkerSOD); err != nil {
-		return buf.Len()
-	}
-	// Append tile overhead
-	buf.Write(tile.Bytes())
-	// EOC
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerEOC); err != nil {
-		return buf.Len()
-	}
-	// Byte-stuffing applies to packet data; headers here are marker-coded, do not stuff
-	return buf.Len()
-}
-
 func (e *Encoder) estimateFixedOverheadForTiles(numTiles int) int {
-	if numTiles <= 1 {
-		return e.estimateFixedOverhead()
-	}
-	buf := &bytes.Buffer{}
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerSOC); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeSIZ(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeCOD(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeQCD(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeRGN(buf); err != nil {
-		return buf.Len()
-	}
-	if err := e.writeCOM(buf); err != nil {
-		return buf.Len()
-	}
-	for tile := 0; tile < numTiles; tile++ {
-		tileHeader := &bytes.Buffer{}
-		if err := e.writeTileRGN(tileHeader); err != nil {
-			return buf.Len()
-		}
-		_ = binary.Write(buf, binary.BigEndian, codestream.MarkerSOT)
-		_ = binary.Write(buf, binary.BigEndian, uint16(10))
-		_ = binary.Write(buf, binary.BigEndian, uint16(tile))
-		_ = binary.Write(buf, binary.BigEndian, uint32(14+tileHeader.Len()))
-		_ = binary.Write(buf, binary.BigEndian, uint8(0))
-		_ = binary.Write(buf, binary.BigEndian, uint8(1))
-		buf.Write(tileHeader.Bytes())
-		if err := binary.Write(buf, binary.BigEndian, codestream.MarkerSOD); err != nil {
-			return buf.Len()
-		}
-	}
-	if err := binary.Write(buf, binary.BigEndian, codestream.MarkerEOC); err != nil {
-		return buf.Len()
-	}
-	return buf.Len()
+	return e.header().EstimateFixedOverheadForTiles(numTiles)
 }
 
 func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, origBytes int, numTiles int) {
@@ -3432,15 +2332,6 @@ func calculateMaxBitplane(data []int32) int {
 
 func isPowerOfTwo(n int) bool {
 	return n > 0 && (n&(n-1)) == 0
-}
-
-func log2(n int) int {
-	result := 0
-	for n > 1 {
-		n >>= 1
-		result++
-	}
-	return result
 }
 
 // applyDCLevelShift applies DC level shift for unsigned data
