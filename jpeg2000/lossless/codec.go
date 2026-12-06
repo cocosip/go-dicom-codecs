@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dicomcodec"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dicomparams"
 	"github.com/cocosip/go-dicom/pkg/dicom/codec"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 )
@@ -54,10 +56,10 @@ func (c *Codec) DefaultParameters() codec.Parameters {
 
 // Encode encodes pixel data to JPEG 2000 Lossless format
 func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newPixelData codec.FrameSink, parameters codec.Parameters) error {
-	frameInfo, err := c.validateLosslessEncodeInputs(oldPixelData, newPixelData)
-	if err != nil {
+	if err := dicomcodec.RequirePixelData(oldPixelData, newPixelData); err != nil {
 		return err
 	}
+	frameInfo := oldPixelData.FrameInfo()
 	losslessParams, err := c.extractLosslessParameters(parameters)
 	if err != nil {
 		return err
@@ -66,16 +68,17 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		return fmt.Errorf("invalid JPEG2000 lossless parameters: %w", err)
 	}
 	encParams := c.configureLosslessEncodeParams(frameInfo, losslessParams)
-	c.extractLosslessMCTParameters(encParams, losslessParams)
-	encoder := jpeg2000.NewEncoder(encParams)
-	return c.encodeLosslessAllFrames(ctx, oldPixelData, newPixelData, encoder)
-}
-
-func (c *Codec) validateLosslessEncodeInputs(oldPixelData codec.FrameSource, newPixelData codec.FrameSink) (codec.FrameInfo, error) {
-	if oldPixelData == nil || newPixelData == nil {
-		return codec.FrameInfo{}, fmt.Errorf("source and destination PixelData cannot be nil")
+	if losslessParams.AllowMCT {
+		dicomcodec.ApplyMCTParams(encParams, losslessParams)
 	}
-	return oldPixelData.FrameInfo(), nil
+	encoder := jpeg2000.NewEncoder(encParams)
+	return dicomcodec.EncodeFrames(ctx, oldPixelData, newPixelData, func(frameIndex int, frameData []byte) ([]byte, error) {
+		encoded, err := encoder.Encode(frameData)
+		if err != nil {
+			return nil, fmt.Errorf("JPEG 2000 encode failed for frame %d: %w", frameIndex, err)
+		}
+		return encoded, nil
+	})
 }
 
 func (c *Codec) extractLosslessParameters(parameters codec.Parameters) (*JPEG2000LosslessParameters, error) {
@@ -84,7 +87,7 @@ func (c *Codec) extractLosslessParameters(parameters codec.Parameters) (*JPEG200
 	}
 	losslessParams, ok := parameters.(*JPEG2000LosslessParameters)
 	if !ok || losslessParams == nil {
-		return nil, fmt.Errorf("%w: JPEG 2000 Lossless requires *JPEG2000LosslessParameters, got %T", codec.ErrInvalidParameters, parameters)
+		return nil, fmt.Errorf("%w: JPEG 2000 Lossless requires *JPEG2000LosslessParameters, got %s", codec.ErrInvalidParameters, dicomparams.ParameterTypeName(parameters))
 	}
 	return losslessParams, nil
 }
@@ -110,12 +113,12 @@ func (c *Codec) configureLosslessEncodeParams(frameInfo codec.FrameInfo, lossles
 	encParams.AppendLosslessLayer = losslessParams.AppendLosslessLayer
 	encParams.Comment = losslessParams.Comment
 	if targetRatio > 0 && encParams.NumLayers <= 1 {
-		encParams.NumLayers = layersFromRateLevels(losslessParams.Rate, losslessParams.RateLevels)
+		encParams.NumLayers = dicomparams.LayersFromRateLevels(losslessParams.Rate, losslessParams.RateLevels)
 	}
 	if targetRatio > 0 && losslessParams.AppendLosslessLayer {
 		encParams.NumLayers++
 	}
-	encParams.LayerRates = layerRates(
+	encParams.LayerRates = dicomparams.LayerRates(
 		losslessParams.Rate,
 		losslessParams.RateLevels,
 		int(frameInfo.BitDepth.BitsStored),
@@ -125,125 +128,18 @@ func (c *Codec) configureLosslessEncodeParams(frameInfo codec.FrameInfo, lossles
 	return encParams
 }
 
-func (c *Codec) extractLosslessMCTParameters(encParams *jpeg2000.EncodeParams, parameters *JPEG2000LosslessParameters) {
-	if !parameters.AllowMCT {
-		return
-	}
-	getter := parameters
-	if v := getter.GetParameter("mctMatrix"); v != nil {
-		if m, ok := v.([][]float64); ok {
-			encParams.MCTMatrix = m
-		}
-	}
-	if v := getter.GetParameter("inverseMctMatrix"); v != nil {
-		if m, ok := v.([][]float64); ok {
-			encParams.InverseMCTMatrix = m
-		}
-	}
-	if v := getter.GetParameter("mctOffsets"); v != nil {
-		if m, ok := v.([]int32); ok {
-			encParams.MCTOffsets = m
-		}
-	}
-	if v := getter.GetParameter("mctNormScale"); v != nil {
-		switch x := v.(type) {
-		case float64:
-			encParams.MCTNormScale = x
-		case float32:
-			encParams.MCTNormScale = float64(x)
-		}
-	}
-	if v := getter.GetParameter("mctAssocType"); v != nil {
-		if t, ok := v.(uint8); ok {
-			encParams.MCTAssocType = t
-		}
-	}
-	if v := getter.GetParameter("mctMatrixElementType"); v != nil {
-		if t, ok := v.(uint8); ok {
-			encParams.MCTMatrixElementType = t
-		}
-	}
-	if v := getter.GetParameter("mcoPrecision"); v != nil {
-		if t, ok := v.(uint8); ok {
-			encParams.MCOPrecision = t
-		}
-	}
-	if v := getter.GetParameter("mcoRecordOrder"); v != nil {
-		if arr, ok := v.([]uint8); ok {
-			encParams.MCORecordOrder = arr
-		}
-	}
-	if v := getter.GetParameter("mctBindings"); v != nil {
-		if arr, ok := v.([]jpeg2000.MCTBindingParams); ok {
-			encParams.MCTBindings = arr
-		}
-	}
-}
-
-func (c *Codec) encodeLosslessAllFrames(ctx context.Context, oldPixelData codec.FrameSource, newPixelData codec.FrameSink, encoder *jpeg2000.Encoder) error {
-	frameCount := oldPixelData.FrameCount()
-	if frameCount == 0 {
-		return fmt.Errorf("source pixel data is empty (no frames)")
-	}
-	for frameIndex := 0; frameIndex < frameCount; frameIndex++ {
-		frameData, err := oldPixelData.Frame(ctx, frameIndex)
-		if err != nil {
-			return fmt.Errorf("failed to get frame %d: %w", frameIndex, err)
-		}
-		if len(frameData) == 0 {
-			return fmt.Errorf("frame %d pixel data is empty", frameIndex)
-		}
-		encoded, err := encoder.Encode(frameData)
-		if err != nil {
-			return fmt.Errorf("JPEG 2000 encode failed for frame %d: %w", frameIndex, err)
-		}
-		if err := newPixelData.AddFrame(ctx, encoded); err != nil {
-			return fmt.Errorf("failed to add encoded frame %d: %w", frameIndex, err)
-		}
-	}
-	return nil
-}
-
 // Decode decodes JPEG 2000 Lossless data to uncompressed pixel data
 func (c *Codec) Decode(ctx context.Context, oldPixelData codec.FrameSource, newPixelData codec.FrameSink, _ codec.Parameters) error {
-	if oldPixelData == nil || newPixelData == nil {
-		return fmt.Errorf("source and destination PixelData cannot be nil")
+	if err := dicomcodec.RequirePixelData(oldPixelData, newPixelData); err != nil {
+		return err
 	}
-
-	// Process all frames
-	frameCount := oldPixelData.FrameCount()
-	if frameCount == 0 {
-		return fmt.Errorf("source pixel data is empty (no frames)")
-	}
-
-	for frameIndex := 0; frameIndex < frameCount; frameIndex++ {
-		// Get encoded frame data
-		frameData, err := oldPixelData.Frame(ctx, frameIndex)
-		if err != nil {
-			return fmt.Errorf("failed to get frame %d: %w", frameIndex, err)
-		}
-
-		if len(frameData) == 0 {
-			return fmt.Errorf("frame %d pixel data is empty", frameIndex)
-		}
-
-		// Create decoder
+	return dicomcodec.DecodeFrames(ctx, oldPixelData, newPixelData, dicomparams.Lossless, func(frameIndex int, frameData []byte) ([]byte, func(), error) {
 		decoder := jpeg2000.NewDecoder()
-
-		// Decode
 		if err := decoder.Decode(frameData); err != nil {
-			return fmt.Errorf("JPEG 2000 decode failed for frame %d: %w", frameIndex, err)
+			return nil, nil, fmt.Errorf("JPEG 2000 decode failed for frame %d: %w", frameIndex, err)
 		}
-
-		// Add decoded frame to destination
-		pixels := decoder.GetPixelData()
-		decoder.Release()
-		if err := newPixelData.AddFrame(ctx, pixels); err != nil {
-			return fmt.Errorf("failed to add decoded frame %d: %w", frameIndex, err)
-		}
-	}
-
-	return nil
+		return decoder.GetPixelData(), decoder.Release, nil
+	})
 }
 
 // RegisterJPEG2000LosslessCodec registers the JPEG 2000 Lossless codec with the global registry
@@ -280,46 +176,4 @@ func rateToTargetRatio(rate, bitsStored, bitsAllocated int) float64 {
 		return float64(rate)
 	}
 	return float64(rate) * float64(bitsStored) / float64(bitsAllocated)
-}
-
-func layersFromRateLevels(rate int, levels []int) int {
-	if rate <= 0 || len(levels) == 0 {
-		return 1
-	}
-	layers := 1
-	for _, v := range levels {
-		if v > rate {
-			layers++
-		}
-	}
-	if layers < 1 {
-		return 1
-	}
-	return layers
-}
-
-func layerRates(rate int, levels []int, bitsStored, bitsAllocated int, appendLossless bool) []float64 {
-	if rate <= 0 {
-		return nil
-	}
-	rates := make([]float64, 0, len(levels)+2)
-	for _, v := range levels {
-		if v > rate {
-			rates = append(rates, float64(v))
-			continue
-		}
-		break
-	}
-	if bitsAllocated <= 0 {
-		bitsAllocated = bitsStored
-	}
-	if bitsStored <= 0 || bitsAllocated <= 0 {
-		rates = append(rates, float64(rate))
-	} else {
-		rates = append(rates, float64(rate)*float64(bitsStored)/float64(bitsAllocated))
-	}
-	if appendLossless {
-		rates = append(rates, 0)
-	}
-	return rates
 }

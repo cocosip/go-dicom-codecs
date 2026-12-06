@@ -59,7 +59,6 @@ func TestValidate(t *testing.T) {
 		Rate:      -1,
 		NumLevels: 10,
 		NumLayers: 0,
-		params:    make(map[string]interface{}),
 	}
 
 	if err := params.Validate(); err != nil {

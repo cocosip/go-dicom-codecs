@@ -2,6 +2,8 @@ package htj2k
 
 import (
 	"testing"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dicomparams"
 )
 
 func TestNewHTJ2KParameters(t *testing.T) {
@@ -275,7 +277,7 @@ func TestNearestPowerOf2(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run("", func(t *testing.T) {
-			got := nearestPowerOf2(tt.input)
+			got := dicomparams.NearestPowerOf2(tt.input)
 			if got != tt.want {
 				t.Errorf("nearestPowerOf2(%d) = %d, want %d", tt.input, got, tt.want)
 			}

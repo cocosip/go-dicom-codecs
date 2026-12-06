@@ -6,9 +6,10 @@ import (
 	"fmt"
 	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dicomcodec"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dicomparams"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht"
 	"github.com/cocosip/go-dicom/pkg/dicom/codec"
-	"github.com/cocosip/go-dicom/pkg/dicom/pixel"
 	"github.com/cocosip/go-dicom/pkg/dicom/transfer"
 )
 
@@ -92,15 +93,15 @@ func (c *Codec) resolveParameters(parameters codec.Parameters) (*Parameters, err
 	}
 	params, ok := parameters.(*Parameters)
 	if !ok || params == nil {
-		return nil, fmt.Errorf("%w: HTJ2K requires *Parameters, got %T", codec.ErrInvalidParameters, parameters)
+		return nil, fmt.Errorf("%w: HTJ2K requires *Parameters, got %s", codec.ErrInvalidParameters, dicomparams.ParameterTypeName(parameters))
 	}
 	return params, nil
 }
 
 // Encode encodes pixel data to HTJ2K format
 func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newPixelData codec.FrameSink, parameters codec.Parameters) error {
-	if oldPixelData == nil || newPixelData == nil {
-		return fmt.Errorf("source and destination PixelData cannot be nil")
+	if err := dicomcodec.RequirePixelData(oldPixelData, newPixelData); err != nil {
+		return err
 	}
 
 	// Get frame info
@@ -130,43 +131,23 @@ func (c *Codec) Encode(ctx context.Context, oldPixelData codec.FrameSource, newP
 	// Create encoder with HTJ2K enabled
 	encoder := ht.NewEncoder(encParams)
 
-	// Process all frames
-	frameCount := oldPixelData.FrameCount()
-	if frameCount == 0 {
-		return fmt.Errorf("source pixel data is empty (no frames)")
-	}
-	for frameIndex := 0; frameIndex < frameCount; frameIndex++ {
-		// Get frame data
-		frameData, err := oldPixelData.Frame(ctx, frameIndex)
-		if err != nil {
-			return fmt.Errorf("failed to get frame %d: %w", frameIndex, err)
-		}
-
-		if len(frameData) == 0 {
-			return fmt.Errorf("frame %d pixel data is empty", frameIndex)
-		}
+	return dicomcodec.EncodeFrames(ctx, oldPixelData, newPixelData, func(frameIndex int, frameData []byte) ([]byte, error) {
 		frameData = prepareFrameForEncode(frameData, frameInfo)
 		// Encode using full JPEG 2000 pipeline (DWT + HTJ2K block coding + T2)
 		encoded, err := encoder.Encode(frameData)
 		if err != nil {
-			return fmt.Errorf("HTJ2K encode failed for frame %d: %w", frameIndex, err)
+			return nil, fmt.Errorf("HTJ2K encode failed for frame %d: %w", frameIndex, err)
 		}
 		if len(encoded) >= len(frameData) {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"HTJ2K encode failed for frame %d: output size %d is not smaller than source size %d",
 				frameIndex,
 				len(encoded),
 				len(frameData),
 			)
 		}
-
-		// Add encoded frame to destination
-		if err := newPixelData.AddFrame(ctx, encoded); err != nil {
-			return fmt.Errorf("failed to add encoded frame %d: %w", frameIndex, err)
-		}
-	}
-
-	return nil
+		return encoded, nil
+	})
 }
 
 func validateHTJ2KEncodeFrameInfo(frameInfo codec.FrameInfo) error {
@@ -221,91 +202,13 @@ func encodeParams(frameInfo codec.FrameInfo, params *Parameters, lossless, expli
 }
 
 func prepareFrameForEncode(frameData []byte, frameInfo codec.FrameInfo) []byte {
-	var (
-		converted []byte
-		err       error
-	)
-	switch frameInfo.PhotometricInterpretation.Value {
-	case pixel.YbrFull.Value:
-		converted, err = convertFoDicomYBRFullToRGB(frameData)
-	case pixel.YbrFull422.Value:
-		converted, err = convertFoDicomYBRFull422ToRGB(frameData, int(frameInfo.Width))
-	default:
-		return frameData
-	}
-	if err != nil {
-		return frameData
-	}
-	return converted
-}
-
-func convertFoDicomYBRFullToRGB(data []byte) ([]byte, error) {
-	if len(data)%3 != 0 {
-		return nil, fmt.Errorf("invalid YBR_FULL length %d", len(data))
-	}
-	converted := make([]byte, len(data))
-	for offset := 0; offset < len(data); offset += 3 {
-		y := float64(data[offset])
-		cb := float64(data[offset+1])
-		cr := float64(data[offset+2])
-		converted[offset] = foDicomYBRByte(y + 1.4020*(cr-128) + 0.5)
-		converted[offset+1] = foDicomYBRByte(y - 0.3441*(cb-128) - 0.7141*(cr-128) + 0.5)
-		converted[offset+2] = foDicomYBRByte(y + 1.7720*(cb-128) + 0.5)
-	}
-	return converted, nil
-}
-
-func convertFoDicomYBRFull422ToRGB(data []byte, width int) ([]byte, error) {
-	if width <= 0 {
-		return nil, fmt.Errorf("width must be positive")
-	}
-	if len(data)%4 != 0 {
-		return nil, fmt.Errorf("invalid YBR_FULL_422 length %d", len(data))
-	}
-	converted := make([]byte, len(data)/4*6)
-	for input, output, column := 0, 0, 0; input < len(data); {
-		y1 := float64(data[input])
-		y2 := float64(data[input+1])
-		cb := float64(data[input+2])
-		cr := float64(data[input+3])
-		input += 4
-
-		converted[output] = foDicomYBRByte(y1 + 1.4020*(cr-128) + 0.5)
-		converted[output+1] = foDicomYBRByte(y1 - 0.3441*(cb-128) - 0.7141*(cr-128) + 0.5)
-		converted[output+2] = foDicomYBRByte(y1 + 1.7720*(cb-128) + 0.5)
-		output += 3
-		column++
-		if column == width {
-			column = 0
-			continue
-		}
-
-		converted[output] = foDicomYBRByte(y2 + 1.4020*(cr-128) + 0.5)
-		converted[output+1] = foDicomYBRByte(y2 - 0.3441*(cb-128) - 0.7141*(cr-128) + 0.5)
-		converted[output+2] = foDicomYBRByte(y2 + 1.7720*(cb-128) + 0.5)
-		output += 3
-		column++
-		if column == width {
-			column = 0
-		}
-	}
-	return converted, nil
-}
-
-func foDicomYBRByte(value float64) byte {
-	if value < 0 {
-		return 0
-	}
-	if value > 255 {
-		return 255
-	}
-	return byte(value)
+	return dicomcodec.PrepareFrameForEncode(frameData, frameInfo)
 }
 
 // Decode decodes HTJ2K data to uncompressed pixel data
 func (c *Codec) Decode(ctx context.Context, oldPixelData codec.FrameSource, newPixelData codec.FrameSink, parameters codec.Parameters) error {
-	if oldPixelData == nil || newPixelData == nil {
-		return fmt.Errorf("source and destination PixelData cannot be nil")
+	if err := dicomcodec.RequirePixelData(oldPixelData, newPixelData); err != nil {
+		return err
 	}
 
 	// Get decoding parameters
@@ -319,38 +222,16 @@ func (c *Codec) Decode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		return fmt.Errorf("invalid HTJ2K parameters: %w", err)
 	}
 
-	// Process all frames
-	frameCount := oldPixelData.FrameCount()
-	if frameCount == 0 {
-		return fmt.Errorf("source pixel data is empty (no frames)")
-	}
-	for frameIndex := 0; frameIndex < frameCount; frameIndex++ {
-		// Get encoded frame data
-		frameData, err := oldPixelData.Frame(ctx, frameIndex)
-		if err != nil {
-			return fmt.Errorf("failed to get frame %d: %w", frameIndex, err)
-		}
-
-		if len(frameData) == 0 {
-			return fmt.Errorf("frame %d pixel data is empty", frameIndex)
-		}
-
+	return dicomcodec.DecodeFrames(ctx, oldPixelData, newPixelData, dicomparams.HTJ2K, func(frameIndex int, frameData []byte) ([]byte, func(), error) {
 		// Create JPEG 2000 decoder
 		decoder := ht.NewDecoder()
 
 		// Decode using full JPEG 2000 pipeline (T2 + HTJ2K block decoding + Inverse DWT)
 		if err := decoder.Decode(frameData); err != nil {
-			return fmt.Errorf("HTJ2K decode failed for frame %d: %w", frameIndex, err)
+			return nil, nil, fmt.Errorf("HTJ2K decode failed for frame %d: %w", frameIndex, err)
 		}
-
-		// Add decoded frame to destination
-		if err := newPixelData.AddFrame(ctx, decoder.GetPixelData()); err != nil {
-			return fmt.Errorf("failed to add decoded frame %d: %w", frameIndex, err)
-		}
-		decoder.Release()
-	}
-
-	return nil
+		return decoder.GetPixelData(), decoder.Release, nil
+	})
 }
 
 // RegisterHTJ2KCodecs registers all HTJ2K codecs with the global registry
