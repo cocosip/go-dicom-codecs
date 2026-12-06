@@ -179,22 +179,42 @@ func (m *msWriter) reset() {
 	m.tmp = 0
 }
 
-func (m *msWriter) encode(cwd uint32, cwdLen int) {
-	m.tmp |= uint64(cwd) << uint(m.usedBits)
-	m.usedBits += cwdLen
-	if m.usedBits < 32 {
-		return
+// encodeQuad writes the four magnitude-sign fields of one quad. Sample i
+// contributes uq or uq-1 bits, depending on whether its expected-significance
+// bit is clear, and only the samples the significance mask names are written.
+//
+// The residual magnitude of a sample carries at most eQ bits and the field is
+// uq bits wide, so the (1<<width)-1 mask only ever clears one bit: the top
+// residual bit of a sample whose missing-MSB flag is set. Clearing that bit
+// unconditionally is a no-op for every other sample, which turns the per-sample
+// mask into one quad-invariant value. uq is never below one, so no width can be
+// negative, and the shift counts are masked so the Go shift guard stays out of
+// the loop.
+func (m *msWriter) encodeQuad(rho, uq, tuple int, s []uint32) {
+	s = s[:4]
+	tmp, used, buf := m.tmp, m.usedBits, m.buf
+	clears := [2]uint32{0, uint32(1) << (uint(uq-1) & 31)}
+	for r := uint(rho); r != 0; r &= r - 1 {
+		i := bits.TrailingZeros8(uint8(r))
+		bit := (tuple >> i) & 1
+		tmp |= uint64(s[i&3]&^clears[bit]) << (uint(used) & 63)
+		used += uq - bit
+		if used >= 32 {
+			// A 0xFF byte changes the capacity of the byte that follows it, so
+			// only a span without one can be copied out four bytes at a time.
+			word := uint32(tmp)
+			if m.maxBits == 8 && (^word-0x01010101)&word&0x80808080 == 0 {
+				buf = append(buf, byte(word), byte(word>>8), byte(word>>16), byte(word>>24))
+				tmp >>= 32
+				used -= 32
+			} else {
+				m.buf, m.tmp, m.usedBits = buf, tmp, used
+				m.flushBytes()
+				buf, tmp, used = m.buf, m.tmp, m.usedBits
+			}
+		}
 	}
-	// A 0xFF byte changes the capacity of the byte that follows it, so only a
-	// span without one can be copied out four bytes at a time.
-	word := uint32(m.tmp)
-	if m.maxBits == 8 && (^word-0x01010101)&word&0x80808080 == 0 {
-		m.buf = append(m.buf, byte(word), byte(word>>8), byte(word>>16), byte(word>>24))
-		m.tmp >>= 32
-		m.usedBits -= 32
-		return
-	}
-	m.flushBytes()
+	m.buf, m.tmp, m.usedBits = buf, tmp, used
 }
 
 // flushBytes emits every whole byte the accumulator holds. A byte that follows
@@ -353,14 +373,23 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 	for x := 0; x < h.width; x += 4 {
 		pair := h.quadPairAt(x, 0)
 		rho0, eQMax0, rho1, eQMax1 := 0, 0, 0, 0
+		eps0, eps1 := 0, 0
 		if pair {
-			rho0, rho1, eQMax0, eQMax1 = h.prepareQuadPair(cb, p, x, 0, eQ[:], s)
+			rho0, rho1, eQMax0, eQMax1, eps0, eps1 = h.prepareQuadPair(cb, p, x, 0, eQ[:], s)
 		} else {
 			rho0, eQMax0 = h.prepareQuad(cb, p, x, 0, 0, eQ[:], s)
 		}
 		uq0 := maxInt(eQMax0, 1)
 		u0 := uq0 - 1
-		eps0 := expectedSignificantBits(eQ[:4], eQMax0, u0)
+		// The extractor reports the samples whose exponent equals the quad
+		// maximum; the encoder only codes them when the u offset is positive.
+		if pair {
+			if u0 <= 0 {
+				eps0 = 0
+			}
+		} else {
+			eps0 = expectedSignificantBits(eQ[:4], eQMax0, u0)
+		}
 		eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[1])))
 		lep++
 		eVal[lep] = uint8(eQ[3])
@@ -372,7 +401,7 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 		if cq0 == 0 {
 			mel.encode(rho0 != 0)
 		}
-		encodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
+		ms.encodeQuad(rho0, uq0, tuple0, s[:4])
 
 		codeword := uint32(tuple0 >> 8)
 		codewordLen := (tuple0 >> 4) & 7
@@ -384,7 +413,13 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 			cq1 := (rho0 >> 1) | (rho0 & 1)
 			uq1 := maxInt(eQMax1, 1)
 			u1 = uq1 - 1
-			eps1 := expectedSignificantBits(eQ[4:8], eQMax1, u1)
+			if pair {
+				if u1 <= 0 {
+					eps1 = 0
+				}
+			} else {
+				eps1 = expectedSignificantBits(eQ[4:8], eQMax1, u1)
+			}
 			eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[5])))
 			lep++
 			eVal[lep] = uint8(eQ[7])
@@ -398,7 +433,7 @@ func (h *Encoder) encodeInitialRows(cb []uint32, p uint, mel *melWriter, vlc *vl
 			if cq1 == 0 {
 				mel.encode(rho1 != 0)
 			}
-			encodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
+			ms.encodeQuad(rho1, uq1, tuple1, s[4:8])
 		}
 
 		if u0 > 0 && u1 > 0 {
@@ -427,8 +462,9 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 		for x := 0; x < h.width; x += 4 {
 			pair := h.quadPairAt(x, y)
 			rho0, eQMax0, rho1, eQMax1 := 0, 0, 0, 0
+			eps0, eps1 := 0, 0
 			if pair {
-				rho0, rho1, eQMax0, eQMax1 = h.prepareQuadPair(cb, p, x, y, eQ[:], s)
+				rho0, rho1, eQMax0, eQMax1, eps0, eps1 = h.prepareQuadPair(cb, p, x, y, eQ[:], s)
 			} else {
 				rho0, eQMax0 = h.prepareQuad(cb, p, x, y, 0, eQ[:], s)
 			}
@@ -438,7 +474,13 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 			}
 			uq0 := maxInt(eQMax0, kappa)
 			u0 := uq0 - kappa
-			eps0 := expectedSignificantBits(eQ[:4], eQMax0, u0)
+			if pair {
+				if u0 <= 0 {
+					eps0 = 0
+				}
+			} else {
+				eps0 = expectedSignificantBits(eQ[:4], eQMax0, u0)
+			}
 			eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[1])))
 			lep++
 			maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
@@ -452,7 +494,7 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 			if cq0 == 0 {
 				mel.encode(rho0 != 0)
 			}
-			encodeMagSgn(ms, rho0, uq0, tuple0, s[:4])
+			ms.encodeQuad(rho0, uq0, tuple0, s[:4])
 
 			codeword := uint32(tuple0 >> 8)
 			codewordLen := (tuple0 >> 4) & 7
@@ -468,7 +510,13 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 				cq1 |= ((rho0 & 4) >> 1) | ((rho0 & 8) >> 2)
 				uq1 := maxInt(eQMax1, kappa)
 				u1 = uq1 - kappa
-				eps1 := expectedSignificantBits(eQ[4:8], eQMax1, u1)
+				if pair {
+					if u1 <= 0 {
+						eps1 = 0
+					}
+				} else {
+					eps1 = expectedSignificantBits(eQ[4:8], eQMax1, u1)
+				}
 				eVal[lep] = uint8(maxInt(int(eVal[lep]), int(eQ[5])))
 				lep++
 				maxE = maxInt(int(eVal[lep]), int(eVal[lep+1])) - 1
@@ -484,7 +532,7 @@ func (h *Encoder) encodeSubsequentRows(cb []uint32, p uint, mel *melWriter, vlc 
 				if cq1 == 0 {
 					mel.encode(rho1 != 0)
 				}
-				encodeMagSgn(ms, rho1, uq1, tuple1, s[4:8])
+				ms.encodeQuad(rho1, uq1, tuple1, s[4:8])
 			}
 
 			uvlc, uvlcLen := uvlcPair(false, u0, u1)
@@ -555,13 +603,15 @@ func (h *Encoder) quadPairAt(x, y int) bool {
 }
 
 // prepareQuadPair runs the vector extractor for the two quads at (x, y). Its
-// result packs both significance masks and both exponent maxima; the exponents
-// and residual magnitudes land in eQ and s.
-func (h *Encoder) prepareQuadPair(cb []uint32, p uint, x, y int, eQ []int32, s []uint32) (rho0, rho1, eQMax0, eQMax1 int) {
+// result packs both significance masks, both exponent maxima and the two
+// expected-significance masks; the exponents and residual magnitudes land in eQ
+// and s. The returned masks still need the caller's u offset gating.
+func (h *Encoder) prepareQuadPair(cb []uint32, p uint, x, y int, eQ []int32, s []uint32) (rho0, rho1, eQMax0, eQMax1, eps0, eps1 int) {
 	base := y*h.width + x
 	packed := j2ksimd.PrepareQuadPair(cb, base, base+h.width, int(p), eQ[:8], s[:8])
 	return int(packed & 0xF), int(packed>>4) & 0xF,
-		int(packed>>8) & 0xFF, int(packed>>16) & 0xFF
+		int(packed>>8) & 0xFF, int(packed>>16) & 0xFF,
+		int(packed>>24) & 0xF, int(packed>>28) & 0xF
 }
 
 func expectedSignificantBits(eQ []int32, eQMax int, u int) int {
@@ -688,19 +738,6 @@ func initEncoderVLCTable(src []VLCEntry, dst *[2048]uint16) {
 		if best != nil {
 			dst[i] = uint16(best.Cwd)<<8 | uint16(best.CwdLen)<<4 | uint16(best.EK)
 		}
-	}
-}
-
-func encodeMagSgn(ms *msWriter, rho, uq, tuple int, s []uint32) {
-	for i := 0; i < 4; i++ {
-		if rho&(1<<uint(i)) == 0 {
-			continue
-		}
-		m := uq - ((tuple >> uint(i)) & 1)
-		if m < 0 {
-			m = 0
-		}
-		ms.encode(s[i]&((1<<uint(m))-1), m)
 	}
 }
 

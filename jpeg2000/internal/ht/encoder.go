@@ -241,8 +241,12 @@ func (e *Encoder) prepareIrreversibleData() [][]float32 {
 	for component := range e.data {
 		src := e.data[component]
 		dst := planepool.AcquireFloatDirty(len(src))
-		for i, sample := range src {
-			dst[i] = float32(sample-levelShift) * scale
+		done := 0
+		if j2ksimd.HasAVX2() {
+			done = j2ksimd.ConvertInt32ToFloat32(dst, src, levelShift, scale)
+		}
+		for i := done; i < len(src); i++ {
+			dst[i] = float32(src[i]-levelShift) * scale
 		}
 		data[component] = dst
 	}
@@ -402,16 +406,17 @@ func (e *Encoder) convertSamples(pixelData []byte, dcShift int32) error {
 		plane := e.data[0]
 		pix := pixelData[:len(plane)*2]
 		mask := int32(1)<<uint(p.BitDepth) - 1
+		shift := uint(0)
 		if p.IsSigned {
-			shift := uint(32 - p.BitDepth)
-			for i := range plane {
-				raw := int32(binary.LittleEndian.Uint16(pix[i*2:])) & mask
-				plane[i] = (raw << shift >> shift) - dcShift
-			}
-		} else {
-			for i := range plane {
-				plane[i] = int32(binary.LittleEndian.Uint16(pix[i*2:]))&mask - dcShift
-			}
+			shift = uint(32 - p.BitDepth)
+		}
+		done := 0
+		if j2ksimd.HasAVX2() {
+			done = j2ksimd.ConvertMono16(plane, pix, mask, dcShift, shift)
+		}
+		for i := done; i < len(plane); i++ {
+			raw := int32(binary.LittleEndian.Uint16(pix[i*2:])) & mask
+			plane[i] = (raw << shift >> shift) - dcShift
 		}
 	} else {
 		// Match the fo-dicom OpenJPH wrapper: each component restarts at the

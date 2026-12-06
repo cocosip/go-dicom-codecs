@@ -61,13 +61,28 @@ TEXT ·PrepareQuadPair(SB), NOSPLIT, $0-100
 	VMOVDQU Y4, (DI)
 
 	// Horizontal maxima: each 128-bit half ends up holding its quad's maximum.
+	// The exponent copy in Y9 stays live for the equal-to-maximum mask below.
+	VMOVDQA Y4, Y9
 	VPSHUFD $0x4E, Y4, Y6
 	VPMAXSD Y6, Y4, Y4
 	VPSHUFD $0xB1, Y4, Y6
 	VPMAXSD Y6, Y4, Y4
+	VPCMPEQD Y4, Y9, Y9
+	VPAND Y7, Y9, Y9
 	VPEXTRD $0, X4, AX
 	VEXTRACTI128 $1, Y4, X6
 	VPEXTRD $0, X6, R10
+
+	// Expected-significance bits: the significant samples whose exponent equals
+	// their quad's maximum, reduced to one nibble per quad.
+	VPAND ·kBits<>(SB), Y9, Y9
+	VEXTRACTI128 $1, Y9, X6
+	VPOR X6, X9, X9
+	VPSHUFD $0x4E, X9, X6
+	VPOR X6, X9, X9
+	VPSHUFD $0xB1, X9, X6
+	VPOR X6, X9, X9
+	VPEXTRD $0, X9, R12
 
 	// Significance bits, one lane mask per sample, reduced to eight bits:
 	// bits 0..3 are rho0 and bits 4..7 are rho1.
@@ -82,8 +97,10 @@ TEXT ·PrepareQuadPair(SB), NOSPLIT, $0-100
 
 	SHLL $8, AX
 	SHLL $16, R10
+	SHLL $24, R12
 	ORL R11, AX
 	ORL R10, AX
+	ORL R12, AX
 	MOVL AX, ret+96(FP)
 	RET
 

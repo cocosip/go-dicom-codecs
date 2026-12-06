@@ -12,7 +12,7 @@ func TestPrepareQuadPairMatchesScalar(t *testing.T) {
 	if !HasAVX2() {
 		t.Skip("AVX2 kernel is not available on this CPU")
 	}
-	ref := func(cb []uint32, top, below, shift int) (rho uint32, eQ [8]int32, s [8]uint32) {
+	ref := func(cb []uint32, top, below, shift int) (packed, rho uint32, eQ [8]int32, s [8]uint32) {
 		for i := 0; i < 8; i++ {
 			row := top
 			if i&1 != 0 {
@@ -34,7 +34,16 @@ func TestPrepareQuadPairMatchesScalar(t *testing.T) {
 				eMax[i/4] = uint32(eQ[i])
 			}
 		}
-		return rho | eMax[0]<<8 | eMax[1]<<16, eQ, s
+		// Expected-significance bits: the significant samples whose exponent
+		// equals their quad's maximum.
+		var eps [2]uint32
+		for i := 0; i < 8; i++ {
+			if rho&(1<<uint(i)) != 0 && uint32(eQ[i]) == eMax[i/4] {
+				eps[i/4] |= 1 << uint(i%4)
+			}
+		}
+		packed = rho | eMax[0]<<8 | eMax[1]<<16 | eps[0]<<24 | eps[1]<<28
+		return packed, rho, eQ, s
 	}
 
 	state := uint32(0x12345678)
@@ -57,12 +66,12 @@ func TestPrepareQuadPairMatchesScalar(t *testing.T) {
 			}
 			for top := 0; top+8 <= len(block); top++ {
 				below := top + 4
-				wantRho, wantEQ, wantS := ref(block, top, below, shift)
+				wantPacked, wantRho, wantEQ, wantS := ref(block, top, below, shift)
 				var eQ [8]int32
 				var s [8]uint32
-				gotRho := PrepareQuadPair(block, top, below, shift, eQ[:], s[:])
-				if gotRho != wantRho {
-					t.Fatalf("shift=%d top=%d: packed=%08x, want %08x", shift, top, gotRho, wantRho)
+				gotPacked := PrepareQuadPair(block, top, below, shift, eQ[:], s[:])
+				if gotPacked != wantPacked {
+					t.Fatalf("shift=%d top=%d: packed=%08x, want %08x", shift, top, gotPacked, wantPacked)
 				}
 				for i := range eQ {
 					if eQ[i] != wantEQ[i] {

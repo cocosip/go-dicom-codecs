@@ -1,0 +1,16 @@
+//go:build !amd64 || purego
+
+package j2ksimd
+
+// ConvertInt32ToFloat32 normalizes an int32 plane into float32 samples:
+// dst[i] = float32(src[i]-levelShift) * scale. Every encoder sample fits in 16
+// bits, so the integer-to-float conversion is exact. It returns the number of
+// samples it wrote, always a multiple of eight, so the caller can finish the
+// tail; src must hold at least len(dst) samples.
+func ConvertInt32ToFloat32(dst []float32, src []int32, levelShift int32, scale float32) int {
+	done := len(dst) &^ 7
+	for i := 0; i < done; i++ {
+		dst[i] = float32(src[i]-levelShift) * scale
+	}
+	return done
+}
