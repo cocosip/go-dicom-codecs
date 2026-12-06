@@ -63,7 +63,7 @@ func profiles() []profile {
 			[]string{fixtureMono12Smooth, fixtureMono16Signed}, []string{"ref-htj2k-lossless"}, 0},
 		{familyHTJ2K, profileHTJ2KRPCL, "reversible=5/3; levels=5; block=64x64; progression=RPCL", htj2k.NewLosslessRPCLCodec(), nil,
 			[]string{fixtureMono12Smooth}, []string{"ref-htj2k-lossless-rpcl"}, 0},
-		{familyHTJ2K, "htj2k-lossy", "irreversible=9/7; levels=5; block=64x64; progression=RPCL; go-quality=80", htj2k.NewCodec(80), nil,
+		{familyHTJ2K, profileHTJ2KLossy, "irreversible=9/7; levels=5; block=64x64; progression=RPCL; go-quality=80", htj2k.NewCodec(80), nil,
 			[]string{fixtureMono12Smooth}, []string{"ref-htj2k-lossy"}, -1},
 	}
 }

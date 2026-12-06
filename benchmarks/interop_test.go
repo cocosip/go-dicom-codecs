@@ -50,7 +50,7 @@ var frozenDecode = []frozenRecord{
 	{"ref-j2k91", profileJ2KLossy, false, "ad39d8f2921ac3588857eb87f7b609a844d4bfd09e18b74eb2f872e2ec7333c8"},
 	{"ref-htj2k-lossless", profileHTJ2KLossless, false, "d0a8050a7038980ddbde26faceec668e698ff8828734ec6873c200a36e6b9785"},
 	{"ref-htj2k-lossless-rpcl", profileHTJ2KRPCL, false, "d0a8050a7038980ddbde26faceec668e698ff8828734ec6873c200a36e6b9785"},
-	{"ref-htj2k-lossy", "htj2k-lossy", false, "347a869c0d051d458d9adc9ce53f76341dd585e73f0d37082c1fc67c97c4e8c6"},
+	{"ref-htj2k-lossy", profileHTJ2KLossy, false, "347a869c0d051d458d9adc9ce53f76341dd585e73f0d37082c1fc67c97c4e8c6"},
 }
 
 // frozenEncode covers the codestream this module writes for each profile,
@@ -81,7 +81,7 @@ var frozenEncode = []frozenRecord{
 	{fixtureMono12Smooth, profileHTJ2KLossless, true, "2984f7b5219e25afe4c852595825bc1cf84e7c712c03748fc9a82c9a0964bd0d"},
 	{fixtureMono16Signed, profileHTJ2KLossless, true, "e0a1b7846695a98f3a2f6cb9b48b083334535f2270f723d53d3c0b788ca5eb5e"},
 	{fixtureMono12Smooth, profileHTJ2KRPCL, true, "2984f7b5219e25afe4c852595825bc1cf84e7c712c03748fc9a82c9a0964bd0d"},
-	{fixtureMono12Smooth, "htj2k-lossy", true, "59d8fdf2e932f033943888f92d2fa093b9cfa126ccb3f0c7313e2734183b1e95"},
+	{fixtureMono12Smooth, profileHTJ2KLossy, true, "59d8fdf2e932f033943888f92d2fa093b9cfa126ccb3f0c7313e2734183b1e95"},
 }
 
 // losslessProfiles reconstruct exactly; a round trip must be bit-identical.

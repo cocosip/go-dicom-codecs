@@ -17,6 +17,7 @@ const (
 	profileJ2KLossless    = "j2k-lossless"
 	profileJ2KLossy       = "j2k-lossy"
 	profileHTJ2KLossless  = "htj2k-lossless"
+	profileHTJ2KLossy     = "htj2k-lossy"
 	profileHTJ2KRPCL      = "htj2k-rpcl"
 
 	fixtureMono8Flat    = "mono8-flat"
