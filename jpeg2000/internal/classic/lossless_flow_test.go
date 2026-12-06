@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/quant"
 )
 
 func TestLosslessMultiLayerCODDoesNotEnableTERMALL(t *testing.T) {
@@ -91,19 +92,6 @@ func TestLossyQCDMatchesFoDicomDefaultSteps(t *testing.T) {
 	}
 }
 
-func TestLossyQuantizationRoundsAfterT1FractionalScaling(t *testing.T) {
-	params := DefaultEncodeParams(1, 1, 1, 8, false)
-	params.Lossless = false
-	enc := NewEncoder(params)
-	out := make([]int32, 1)
-
-	enc.quantizeSubbandFloat([]float32{0.49}, out, 0, 0, 1, 1, 1, 1.0)
-
-	if got, want := out[0], int32(31); got != want {
-		t.Fatalf("quantized coefficient = %d, want %d like OpenJPEG lrintf((coeff/step)*64)", got, want)
-	}
-}
-
 func TestLossyDistortionWeightUsesRuntimeStepAndDWTNorm(t *testing.T) {
 	params := DefaultEncodeParams(64, 64, 1, 8, false)
 	params.Lossless = false
@@ -125,8 +113,8 @@ func TestLossyDistortionWeightUsesRuntimeStepAndDWTNorm(t *testing.T) {
 		t.Fatalf("passes = %d, want 1", len(passes))
 	}
 
-	quantParams := CalculateDefaultQuantizationParams(params.NumLevels, params.BitDepth)
-	steps := RuntimeQuantizationSteps(quantParams.EncodedSteps, params.NumLevels, params.BitDepth)
+	quantParams := quant.CalculateDefaultQuantizationParams(params.NumLevels, params.BitDepth)
+	steps := quant.RuntimeQuantizationSteps(quantParams.EncodedSteps, params.NumLevels, params.BitDepth)
 	step := steps[subbandIndexForResolutionBand(params.NumLevels, 4, 1)]
 	want := 8192.0 * blockDistortionWeight(false, params.NumLevels-4, 1, step)
 

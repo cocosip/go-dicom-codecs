@@ -1,27 +1,27 @@
 package ht
 
 import (
-	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	j2kparams "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 	"math"
 	"sync"
 
 	"github.com/cocosip/go-dicom-codecs/internal/version"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/ht/block"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/quant"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/rd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 )
-
 
 type blockEncoder interface {
 	Encode(coeffs []int32, numPasses int, roiShift int) ([]byte, error)
 }
-
 
 // DefaultEncodeParams returns default encoding parameters for lossless encoding
 func DefaultEncodeParams(width, height, components, bitDepth int, isSigned bool) *j2kparams.EncodeParams {
@@ -57,21 +57,21 @@ func DefaultEncodeParams(width, height, components, bitDepth int, isSigned bool)
 
 // Encoder implements JPEG 2000 encoding
 type Encoder struct {
-	params                  *j2kparams.EncodeParams
-	data                    [][]int32 // [component][pixel]
-	irreversibleData        [][]float32
-	roiShifts               []int
-	RoiRects                [][]j2kparams.RoiRect // per-component rectangles
-	roiStyles               []byte      // per-component Srgn value: 0=MaxShift, 1=GeneralScaling
-	roiMasks                []*j2kparams.Mask  // per-component ROI mask (full-res)
-	qcdReady                bool
-	qcdStyle                int
-	qcdGuard                int
-	qcdExpn                 []int
-	qcdSteps                []uint16
-	mainHeaderBytes  int
-	numTiles         int
-	planesPooled     bool // data holds planes borrowed from planepool
+	params            *j2kparams.EncodeParams
+	data              [][]int32 // [component][pixel]
+	irreversibleData  [][]float32
+	roiShifts         []int
+	RoiRects          [][]j2kparams.RoiRect // per-component rectangles
+	roiStyles         []byte                // per-component Srgn value: 0=MaxShift, 1=GeneralScaling
+	roiMasks          []*j2kparams.Mask     // per-component ROI mask (full-res)
+	qcdReady          bool
+	qcdStyle          int
+	qcdGuard          int
+	qcdExpn           []int
+	qcdSteps          []uint16
+	mainHeaderBytes   int
+	numTiles          int
+	planesPooled      bool // data holds planes borrowed from planepool
 	transformedPooled bool // the quantized tile planes are borrowed from planepool
 }
 
@@ -1093,7 +1093,7 @@ func (e *Encoder) resolveROI() error {
 		for c := 0; c < e.params.Components; c++ {
 			e.roiShifts[c] = e.params.ROI.Shift
 			e.roiStyles[c] = 0
-			e.RoiRects[c] = []j2kparams.RoiRect{j2kparams.NewRoiRect(e.params.ROI.X0, e.params.ROI.Y0, e.params.ROI.X0 + e.params.ROI.Width, e.params.ROI.Y0 + e.params.ROI.Height)}
+			e.RoiRects[c] = []j2kparams.RoiRect{j2kparams.NewRoiRect(e.params.ROI.X0, e.params.ROI.Y0, e.params.ROI.X0+e.params.ROI.Width, e.params.ROI.Y0+e.params.ROI.Height)}
 			e.roiMasks[c] = j2kparams.NewMask(e.params.Width, e.params.Height)
 			e.roiMasks[c].SetRect(e.params.ROI.X0, e.params.ROI.Y0, e.params.ROI.X0+e.params.ROI.Width, e.params.ROI.Y0+e.params.ROI.Height)
 		}
@@ -1621,7 +1621,7 @@ func (e *Encoder) quantizationInfo() quantizationInfo {
 	p := e.params
 	info := quantizationInfo{}
 
-	quantParams := calculateHTQuantizationParams(p.NumLevels, p.BitDepth, p.Lossless, e.usesColorTransform())
+	quantParams := quant.CalculateHTQuantizationParams(p.NumLevels, p.BitDepth, p.Lossless, e.usesColorTransform())
 	info.style = quantParams.Style
 	info.guardBits = quantParams.GuardBits
 	info.steps = quantParams.EncodedSteps
@@ -2122,7 +2122,7 @@ func (e *Encoder) writeHTJ2KTileParts(buf *bytes.Buffer, tileIdx int, packets []
 		if packets[i].ResolutionLevel < 0 || packets[i].ResolutionLevel >= partCount {
 			return fmt.Errorf("packet resolution %d is outside HTJ2K tile-part range", packets[i].ResolutionLevel)
 		}
-		partData[packets[i].ResolutionLevel] += len(packets[i].Header) + packetPayloadLen(packets[i])
+		partData[packets[i].ResolutionLevel] += len(packets[i].Header) + rd.PacketLen(packets[i])
 	}
 
 	tileHeader := &bytes.Buffer{}
@@ -2246,17 +2246,36 @@ func (e *Encoder) transformTile(x0, y0, width, height int) [][]int32 {
 func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width, height, x0, y0 int) [][]int32 {
 	transformed := make([][]int32, len(tileData))
 	quantization := e.quantizationInfo()
+	subbands := irreversibleSubbands(e.params.NumLevels, width, height, x0, y0)
 	for c := 0; c < len(tileData); c++ {
 		if e.params.NumLevels > 0 {
 			wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.OpenJPH97)
 		}
-		transformed[c] = applyIrreversibleQuantization(
-			tileData[c], width, height, x0, y0, e.params.NumLevels,
-			quantization.steps, quantization.guardBits,
+		transformed[c] = quant.ApplyIrreversibleQuantization(
+			tileData[c], width, subbands, quantization.steps, quantization.guardBits,
 		)
 	}
 	e.transformedPooled = true
 	return transformed
+}
+
+// irreversibleSubbands lists the subband rectangles in OpenJPEG subband order
+// so the per-band QCD state can be indexed.
+func irreversibleSubbands(numLevels, width, height, x0, y0 int) []quant.Subband {
+	subbands := make([]quant.Subband, 0, 3*numLevels+1)
+	for res := 0; res <= numLevels; res++ {
+		for _, b := range bandInfosForResolution(width, height, x0, y0, numLevels, res) {
+			subbands = append(subbands, quant.Subband{
+				Index:   subbandIndex(numLevels, res, b.band),
+				Band:    b.band,
+				OffsetX: b.offsetX,
+				OffsetY: b.offsetY,
+				Width:   b.width,
+				Height:  b.height,
+			})
+		}
+	}
+	return subbands
 }
 
 type bandInfo struct {
@@ -2414,7 +2433,7 @@ func (e *Encoder) packetsToBytes(packets []t2.Packet) []byte {
 	// OpenJPEG applies bit-stuffing only to packet headers (handled during header encoding).
 	total := 0
 	for i := range packets {
-		total += len(packets[i].Header) + packetPayloadLen(packets[i])
+		total += len(packets[i].Header) + rd.PacketLen(packets[i])
 	}
 	buf := bytes.NewBuffer(make([]byte, 0, total))
 	for i := range packets {
@@ -2576,7 +2595,7 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 					break
 				}
 				for _, p := range packets {
-					pktBytes += PacketPayloadLen(p.Header) + packetPayloadLen(p)
+					pktBytes += len(p.Header) + rd.PacketLen(p)
 				}
 			}
 			if pktBytes == 0 {
@@ -2649,22 +2668,22 @@ func (e *Encoder) computeRDBudget(targetBudget, totalRate float64) float64 {
 	return budget
 }
 
-func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t2.PassData, blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, numLayers int, budget float64) *LayerAllocation {
+func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t2.PassData, blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, numLayers int, budget float64) *rd.LayerAllocation {
 	if len(e.params.LayerRates) > 0 {
 		layerBudgets := e.layerBudgets(budget)
-		var measurer PacketRateMeasurer
+		var measurer rd.PacketRateMeasurer
 		if len(packetEncs) > 0 {
 			measurer = func(layer int, selected []int, committed [][]int) (int, error) {
-				return MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
+				return rd.MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
 			}
 		}
-		return AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, measurer)
+		return rd.AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, measurer)
 	}
 	if e.params.UsePCRDOpt && e.params.TargetRatio > 8.0 {
-		layerBudgets := ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
-		return AllocateLayersWithLambda(passesPerBlock, numLayers, layerBudgets, e.params.LambdaTolerance)
+		layerBudgets := rd.ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
+		return rd.AllocateLayersWithLambda(passesPerBlock, numLayers, layerBudgets, e.params.LambdaTolerance)
 	}
-	return AllocateLayersRateDistortionPasses(passesPerBlock, numLayers, budget)
+	return rd.AllocateLayersRateDistortionPasses(passesPerBlock, numLayers, budget)
 }
 
 func (e *Encoder) layerBudgets(fullBudget float64) []float64 {
@@ -2712,7 +2731,7 @@ func (e *Encoder) layerBudgets(fullBudget float64) []float64 {
 	return budgets
 }
 
-func (e *Encoder) finalizeRDCodeBlockLayers(cb *t2.PrecinctCodeBlock, idx, numLayers int, alloc *LayerAllocation, appendLossless bool) {
+func (e *Encoder) finalizeRDCodeBlockLayers(cb *t2.PrecinctCodeBlock, idx, numLayers int, alloc *rd.LayerAllocation, appendLossless bool) {
 	if len(cb.Passes) == 0 || cb.CompleteData == nil {
 		return
 	}
@@ -2736,7 +2755,7 @@ func (e *Encoder) initRDPassLengths(cb *t2.PrecinctCodeBlock) {
 	}
 }
 
-func (e *Encoder) allocateRDLayerData(cb *t2.PrecinctCodeBlock, idx, numLayers int, alloc *LayerAllocation) {
+func (e *Encoder) allocateRDLayerData(cb *t2.PrecinctCodeBlock, idx, numLayers int, alloc *rd.LayerAllocation) {
 	prevEnd := 0
 	for layer := 0; layer < numLayers; layer++ {
 		passCount := alloc.GetPassesForLayer(idx, layer)
@@ -2853,7 +2872,7 @@ func (e *Encoder) collectPassesAndRate(blocks []*t2.PrecinctCodeBlock) ([][]t2.P
 	return passesPerBlock, totalRate
 }
 
-func (e *Encoder) computeBudgetAndAlloc(passesPerBlock [][]t2.PassData, numLayers int, totalRate float64, origBytes int) (float64, *LayerAllocation) {
+func (e *Encoder) computeBudgetAndAlloc(passesPerBlock [][]t2.PassData, numLayers int, totalRate float64, origBytes int) (float64, *rd.LayerAllocation) {
 	budget := totalRate
 	if e.params.TargetRatio > 0 && origBytes > 0 {
 		effectiveTargetRatio := e.params.TargetRatio
@@ -2865,17 +2884,17 @@ func (e *Encoder) computeBudgetAndAlloc(passesPerBlock [][]t2.PassData, numLayer
 			budget = target
 		}
 	}
-	var alloc *LayerAllocation
+	var alloc *rd.LayerAllocation
 	if e.params.UsePCRDOpt {
-		layerBudgets := ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
-		alloc = AllocateLayersWithLambda(passesPerBlock, numLayers, layerBudgets, e.params.LambdaTolerance)
+		layerBudgets := rd.ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
+		alloc = rd.AllocateLayersWithLambda(passesPerBlock, numLayers, layerBudgets, e.params.LambdaTolerance)
 	} else {
-		alloc = AllocateLayersRateDistortionPasses(passesPerBlock, numLayers, budget)
+		alloc = rd.AllocateLayersRateDistortionPasses(passesPerBlock, numLayers, budget)
 	}
 	return budget, alloc
 }
 
-func (e *Encoder) enforceGlobalBudget(alloc *LayerAllocation, passesPerBlock [][]t2.PassData, numLayers int, totalRate, budget float64) {
+func (e *Encoder) enforceGlobalBudget(alloc *rd.LayerAllocation, passesPerBlock [][]t2.PassData, numLayers int, totalRate, budget float64) {
 	for idx, passes := range passesPerBlock {
 		fullBytes := passBytes(passes, len(passes))
 		if fullBytes == 0 {
@@ -2910,7 +2929,7 @@ func (e *Encoder) enforceGlobalBudget(alloc *LayerAllocation, passesPerBlock [][
 	}
 }
 
-func (e *Encoder) finalizeBlock(cb *t2.PrecinctCodeBlock, numLayers int, alloc *LayerAllocation, idx int, appendLossless bool) {
+func (e *Encoder) finalizeBlock(cb *t2.PrecinctCodeBlock, numLayers int, alloc *rd.LayerAllocation, idx int, appendLossless bool) {
 	if len(cb.Passes) == 0 || cb.CompleteData == nil {
 		return
 	}
@@ -3072,6 +3091,7 @@ func (e *Encoder) getSubbandsForResolution(data []int32, width, height, resoluti
 		},
 	}
 }
+
 type codeBlockInfo struct {
 	compIdx  int
 	data     []int32

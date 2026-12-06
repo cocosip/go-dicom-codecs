@@ -1,10 +1,10 @@
-package classic
+package rd
 
 import (
 	"math"
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
 )
 
 // TestAllocateLayersSimple tests the simple layer allocation algorithm
@@ -175,14 +175,14 @@ func TestAllocateLayersRateDistortion(t *testing.T) {
 func TestAllocateLayersRateDistortionPasses(t *testing.T) {
 	tests := []struct {
 		name           string
-		passesPerBlock [][]t1.PassData
+		passesPerBlock [][]t2.PassData
 		numLayers      int
 		targetBudget   float64
 		expectValid    bool
 	}{
 		{
 			name: "Single block, single layer, no budget",
-			passesPerBlock: [][]t1.PassData{
+			passesPerBlock: [][]t2.PassData{
 				{
 					{PassIndex: 0, Rate: 10, ActualBytes: 10, Distortion: 100.0},
 					{PassIndex: 1, Rate: 20, ActualBytes: 20, Distortion: 150.0},
@@ -195,7 +195,7 @@ func TestAllocateLayersRateDistortionPasses(t *testing.T) {
 		},
 		{
 			name: "Single block, three layers, no budget",
-			passesPerBlock: [][]t1.PassData{
+			passesPerBlock: [][]t2.PassData{
 				{
 					{PassIndex: 0, Rate: 5, ActualBytes: 5, Distortion: 80.0},
 					{PassIndex: 1, Rate: 10, ActualBytes: 10, Distortion: 120.0},
@@ -211,7 +211,7 @@ func TestAllocateLayersRateDistortionPasses(t *testing.T) {
 		},
 		{
 			name: "Single block with budget constraint",
-			passesPerBlock: [][]t1.PassData{
+			passesPerBlock: [][]t2.PassData{
 				{
 					{PassIndex: 0, Rate: 10, ActualBytes: 10, Distortion: 100.0},
 					{PassIndex: 1, Rate: 20, ActualBytes: 20, Distortion: 180.0},
@@ -225,7 +225,7 @@ func TestAllocateLayersRateDistortionPasses(t *testing.T) {
 		},
 		{
 			name: "Multiple blocks with budget",
-			passesPerBlock: [][]t1.PassData{
+			passesPerBlock: [][]t2.PassData{
 				// Block 0: high distortion reduction per byte (good ROI)
 				{
 					{PassIndex: 0, Rate: 5, ActualBytes: 5, Distortion: 100.0},
@@ -245,7 +245,7 @@ func TestAllocateLayersRateDistortionPasses(t *testing.T) {
 		},
 		{
 			name:           "Empty input",
-			passesPerBlock: [][]t1.PassData{},
+			passesPerBlock: [][]t2.PassData{},
 			numLayers:      1,
 			targetBudget:   0,
 			expectValid:    true,
@@ -371,11 +371,11 @@ func TestLayerAllocationMonotonicity(t *testing.T) {
 	})
 
 	t.Run("RD with PassData", func(t *testing.T) {
-		passesPerBlock := make([][]t1.PassData, numCodeBlocks)
+		passesPerBlock := make([][]t2.PassData, numCodeBlocks)
 		for i := 0; i < numCodeBlocks; i++ {
-			passesPerBlock[i] = make([]t1.PassData, numPasses)
+			passesPerBlock[i] = make([]t2.PassData, numPasses)
 			for j := 0; j < numPasses; j++ {
-				passesPerBlock[i][j] = t1.PassData{
+				passesPerBlock[i][j] = t2.PassData{
 					PassIndex:   j,
 					Rate:        (j + 1) * 5,
 					ActualBytes: (j + 1) * 5,
@@ -414,13 +414,13 @@ func TestCompareAllocationStrategies(t *testing.T) {
 		{8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96},
 	}
 
-	passesPerBlock := make([][]t1.PassData, numCodeBlocks)
+	passesPerBlock := make([][]t2.PassData, numCodeBlocks)
 	for i := 0; i < numCodeBlocks; i++ {
-		passesPerBlock[i] = make([]t1.PassData, numPasses)
+		passesPerBlock[i] = make([]t2.PassData, numPasses)
 		for j := 0; j < numPasses; j++ {
 			// Higher bit-planes contribute more distortion reduction
 			distReduction := math.Pow(2.0, float64(numPasses-j))
-			passesPerBlock[i][j] = t1.PassData{
+			passesPerBlock[i][j] = t2.PassData{
 				PassIndex:   j,
 				Rate:        cbSizes[i][j],
 				ActualBytes: cbSizes[i][j],
@@ -500,7 +500,7 @@ func TestGetPassesForLayer(t *testing.T) {
 
 // TestRateDistortionSlope verifies that slopes are calculated correctly
 func TestRateDistortionSlope(t *testing.T) {
-	passes := []t1.PassData{
+	passes := []t2.PassData{
 		{PassIndex: 0, Rate: 10, ActualBytes: 10, Distortion: 100.0},
 		{PassIndex: 1, Rate: 20, ActualBytes: 20, Distortion: 180.0},
 		{PassIndex: 2, Rate: 30, ActualBytes: 30, Distortion: 240.0},
@@ -563,14 +563,14 @@ func TestEdgeCases(t *testing.T) {
 	})
 
 	t.Run("Empty PassData", func(t *testing.T) {
-		alloc := AllocateLayersRateDistortionPasses([][]t1.PassData{}, 3, 100)
+		alloc := AllocateLayersRateDistortionPasses([][]t2.PassData{}, 3, 100)
 		if alloc.NumLayers != 3 {
 			t.Errorf("NumLayers = %d, want 3", alloc.NumLayers)
 		}
 	})
 
 	t.Run("Negative budget", func(t *testing.T) {
-		passes := [][]t1.PassData{
+		passes := [][]t2.PassData{
 			{{Rate: 10, ActualBytes: 10, Distortion: 100}},
 		}
 		alloc := AllocateLayersRateDistortionPasses(passes, 1, -50)

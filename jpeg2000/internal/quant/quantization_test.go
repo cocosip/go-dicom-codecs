@@ -1,4 +1,4 @@
-package classic
+package quant
 
 import (
 	"encoding/hex"
@@ -310,6 +310,15 @@ func TestQuantizationZeroStepSize(t *testing.T) {
 		if dequantized[i] != coeffs[i] {
 			t.Errorf("index %d: expected no change with zero step, got %d want %d", i, dequantized[i], coeffs[i])
 		}
+	}
+}
+
+func TestLossyQuantizationRoundsAfterT1FractionalScaling(t *testing.T) {
+	subbands := []Subband{{Width: 1, Height: 1}}
+	got := QuantizeFloatSubbands([]float32{0.49}, 1, subbands, []float64{1.0})
+
+	if got[0] != 31 {
+		t.Fatalf("quantized coefficient = %d, want 31 like OpenJPEG lrintf((coeff/step)*64)", got[0])
 	}
 }
 

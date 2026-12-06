@@ -1,12 +1,15 @@
-package classic
+// Package quant implements the JPEG 2000 quantization step derivation and the
+// coefficient quantization shared by the classic and HTJ2K engines.
+package quant
 
 import (
 	"math"
 	"math/bits"
 )
 
-// OpenJPEG 9-7 wavelet norms (opj_dwt_norms_real).
-// These values are used to derive per-subband quantization step sizes.
+// OpenJPEG 5-3 wavelet norms for the reversible path. The HTJ2K engine derives
+// its 5/3 steps from OpenJPH's BIBO gains instead, but the norms are still
+// needed for the classic distortion weights.
 var dwtNorms53 = [4][10]float64{
 	{1.000, 1.500, 2.750, 5.375, 10.68, 21.34, 42.67, 85.33, 170.7, 341.3},
 	{1.038, 1.592, 2.919, 5.703, 11.33, 22.64, 45.25, 90.48, 180.9, 0.0},
@@ -14,6 +17,7 @@ var dwtNorms53 = [4][10]float64{
 	{.7186, .9218, 1.586, 3.043, 6.019, 12.01, 24.00, 47.97, 95.93, 0.0},
 }
 
+// OpenJPEG 9-7 wavelet norms (opj_dwt_norms_real).
 var dwtNorms97 = [4][10]float64{
 	{1.000, 1.965, 4.177, 8.403, 16.90, 33.84, 67.69, 135.3, 270.6, 540.9},
 	{2.022, 3.989, 8.355, 17.04, 34.27, 68.63, 137.3, 274.6, 549.0, 0.0},
@@ -21,22 +25,17 @@ var dwtNorms97 = [4][10]float64{
 	{2.080, 3.865, 8.307, 17.18, 34.71, 69.59, 139.3, 278.6, 557.2, 0.0},
 }
 
-func dwtNorm53(level, orient int) float64 {
-	if level < 0 {
-		level = 0
-	}
-	if orient == 0 && level >= 10 {
-		level = 9
-	} else if orient > 0 && level >= 9 {
-		level = 8
-	}
-	if orient < 0 || orient > 3 {
-		return 1.0
-	}
-	return dwtNorms53[orient][level]
+// DWTNorm53 returns the 5/3 wavelet norm for a subband orientation and level.
+func DWTNorm53(level, orient int) float64 {
+	return normFrom(dwtNorms53, level, orient)
 }
 
-func dwtNorm97(level, orient int) float64 {
+// DWTNorm97 returns the 9/7 wavelet norm for a subband orientation and level.
+func DWTNorm97(level, orient int) float64 {
+	return normFrom(dwtNorms97, level, orient)
+}
+
+func normFrom(norms [4][10]float64, level, orient int) float64 {
 	if level < 0 {
 		level = 0
 	}
@@ -48,7 +47,7 @@ func dwtNorm97(level, orient int) float64 {
 	if orient < 0 || orient > 3 {
 		return 1.0
 	}
-	return dwtNorms97[orient][level]
+	return norms[orient][level]
 }
 
 func qualityScale(quality int) float64 {
@@ -89,7 +88,7 @@ func calcStepSizes97(numLevels int, scale float64) []float64 {
 	steps := make([]float64, numSubbands)
 	for idx := 0; idx < numSubbands; idx++ {
 		orient, level := subbandParams(idx, numLevels)
-		norm := dwtNorm97(level, orient)
+		norm := DWTNorm97(level, orient)
 		if norm <= 0 {
 			steps[idx] = scale
 		} else {
@@ -99,7 +98,9 @@ func calcStepSizes97(numLevels int, scale float64) []float64 {
 	return steps
 }
 
-func encodeQuantizationStep(stepSize float64, numbps int) uint16 {
+// EncodeQuantizationStep encodes a step size as the 16-bit QCD exponent and
+// mantissa pair OpenJPEG writes.
+func EncodeQuantizationStep(stepSize float64, numbps int) uint16 {
 	if stepSize <= 0 {
 		return 0
 	}
@@ -201,7 +202,7 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 
 	// Encode step sizes using OpenJPEG's stepsize encoding.
 	for i, stepSize := range params.StepSizes {
-		params.EncodedSteps[i] = encodeQuantizationStep(stepSize, bitDepth)
+		params.EncodedSteps[i] = EncodeQuantizationStep(stepSize, bitDepth)
 	}
 
 	return params
@@ -223,13 +224,13 @@ func CalculateDefaultQuantizationParams(numLevels, bitDepth int) *QuantizationPa
 
 	for bandno := 0; bandno < numSubbands; bandno++ {
 		orient, level := subbandParams(bandno, numLevels)
-		norm := dwtNorm97(level, orient)
+		norm := DWTNorm97(level, orient)
 		stepsize := 1.0
 		if norm > 0 {
 			stepsize = 1.0 / norm
 		}
 		params.StepSizes[bandno] = stepsize
-		params.EncodedSteps[bandno] = encodeQuantizationStep(stepsize, bitDepth)
+		params.EncodedSteps[bandno] = EncodeQuantizationStep(stepsize, bitDepth)
 	}
 
 	return params
@@ -276,4 +277,55 @@ func DequantizeCoefficients(coefficients []int32, stepSize float64) []int32 {
 		dequantized[i] = int32(math.RoundToEven(float64(coeff) * stepSize))
 	}
 	return dequantized
+}
+
+// CalculateHTQuantizationParams mirrors OpenJPH param_qcd for HTJ2K.
+// OpenJPH reserves one extra magnitude bit when COD enables RCT.
+func CalculateHTQuantizationParams(numLevels, bitDepth int, lossless, usesRCT bool) *QuantizationParams {
+	if numLevels < 0 {
+		numLevels = 0
+	}
+	if numLevels > 6 {
+		numLevels = 6
+	}
+	if lossless {
+		precision := bitDepth
+		if usesRCT {
+			precision++
+		}
+		values := make([]float64, 0, 3*numLevels+1)
+		appendExponent := func(v float64) { values = append(values, float64(precision)+math.Ceil(math.Log2(v*v))-1) }
+		appendExponent(reversible53LowBIBO[numLevels])
+		for d := numLevels; d > 0; d-- {
+			appendExponent(math.Sqrt(reversible53LowBIBO[d] * reversible53HighBIBO[d-1]))
+			appendExponent(math.Sqrt(reversible53LowBIBO[d] * reversible53HighBIBO[d-1]))
+			appendExponent(reversible53HighBIBO[d-1])
+		}
+		encoded := make([]uint16, len(values))
+		for i, v := range values {
+			encoded[i] = uint16(int(v) << 3)
+		}
+		return &QuantizationParams{Style: 0, GuardBits: 1, EncodedSteps: encoded}
+	}
+	base := math.Ldexp(1, -min(16, bitDepth))
+	steps := make([]uint16, 0, 3*numLevels+1)
+	appendStep := func(delta float64) {
+		exp := 0
+		for delta < 1 {
+			exp++
+			delta *= 2
+		}
+		mant := int(math.Round(delta*2048)) - 2048
+		if mant >= 2048 {
+			mant = 2047
+		}
+		steps = append(steps, uint16(exp<<11|mant))
+	}
+	appendStep(base / (irreversible97LowGain[numLevels] * irreversible97LowGain[numLevels]))
+	for d := numLevels; d > 0; d-- {
+		appendStep(base / (irreversible97LowGain[d] * irreversible97HighGain[d-1]))
+		appendStep(base / (irreversible97LowGain[d] * irreversible97HighGain[d-1]))
+		appendStep(base / (irreversible97HighGain[d-1] * irreversible97HighGain[d-1]))
+	}
+	return &QuantizationParams{Style: 2, GuardBits: 1, EncodedSteps: steps}
 }

@@ -2,6 +2,8 @@ package classic
 
 import (
 	"testing"
+
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/rd"
 )
 
 // TestMultiLayerEncoding tests basic multi-layer encoding functionality
@@ -51,7 +53,7 @@ func TestLayerAllocationSimple(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			alloc := AllocateLayersSimple(tt.totalPasses, tt.numLayers, tt.numCodeBlocks)
+			alloc := rd.AllocateLayersSimple(tt.totalPasses, tt.numLayers, tt.numCodeBlocks)
 
 			if alloc.NumLayers != tt.numLayers {
 				t.Errorf("NumLayers = %d, want %d", alloc.NumLayers, tt.numLayers)

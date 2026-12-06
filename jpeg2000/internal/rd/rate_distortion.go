@@ -1,4 +1,6 @@
-package ht
+// Package rd implements the rate-distortion layer allocation shared by the
+// classic and HTJ2K JPEG 2000 engines.
+package rd
 
 import (
 	"math"
@@ -528,6 +530,12 @@ func AllocateLayersWithLambda(passesPerBlock [][]t2.PassData, numLayers int, lay
 // each positive-rate layer selects all remaining passes whose incremental
 // distortion/rate slope is above a searched threshold; a zero-rate layer takes
 // all remaining passes.
+//
+// The search measures a candidate by summing the collected pass lengths, so it
+// never re-encodes a packet to find out how many bytes a layer would carry.
+// Packet header bytes are not modelled: an intermediate layer's real size can
+// exceed its byte target by the packet headers, which costs nothing on the
+// all-pass final layer.
 func AllocateLayersThreshold(passesPerBlock [][]t2.PassData, layerBudgets []float64) *LayerAllocation {
 	return AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, nil)
 }
@@ -654,155 +662,6 @@ func sameSelection(a, b []int) bool {
 		}
 	}
 	return true
-}
-
-// MeasureLayerSelectionBytes measures packet bytes for a candidate
-// OpenJPEG-style layer selection without mutating the final block assignments.
-func MeasureLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) (int, error) {
-	snapshots := snapshotLayerAssignments(blocks)
-	applyCandidateLayerAssignments(blocks, numLayers, layer, selected, committed)
-	defer restoreLayerAssignments(blocks, snapshots)
-
-	total := 0
-	for _, pe := range packetEncs {
-		if pe == nil {
-			continue
-		}
-		pe.ResetState()
-		packets, err := pe.EncodePacketsToLayer(layer + 1)
-		if err != nil {
-			return 0, err
-		}
-		for _, p := range packets {
-			total += PacketPayloadLen(p.Header) + packetPayloadLen(p)
-		}
-	}
-	return total, nil
-}
-
-type layerAssignmentSnapshot struct {
-	layerPasses []int
-	layerData   [][]byte
-	numLenBits  int
-	included    bool
-}
-
-func snapshotLayerAssignments(blocks []*t2.PrecinctCodeBlock) []layerAssignmentSnapshot {
-	snapshots := make([]layerAssignmentSnapshot, len(blocks))
-	for i, cb := range blocks {
-		if cb == nil {
-			continue
-		}
-		snapshots[i] = layerAssignmentSnapshot{
-			layerPasses: append([]int(nil), cb.LayerPasses...),
-			layerData:   append([][]byte(nil), cb.LayerData...),
-			numLenBits:  cb.NumLenBits,
-			included:    cb.Included,
-		}
-	}
-	return snapshots
-}
-
-func applyCandidateLayerAssignments(blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) {
-	for idx, cb := range blocks {
-		if cb == nil {
-			continue
-		}
-		if len(cb.LayerPasses) < numLayers {
-			next := make([]int, numLayers)
-			copy(next, cb.LayerPasses)
-			cb.LayerPasses = next
-		}
-		if len(cb.LayerData) < numLayers {
-			next := make([][]byte, numLayers)
-			copy(next, cb.LayerData)
-			cb.LayerData = next
-		}
-		for l := 0; l <= layer && l < numLayers; l++ {
-			passCount := 0
-			if l == layer {
-				if idx < len(selected) {
-					passCount = selected[idx]
-				}
-			} else if idx < len(committed) && l < len(committed[idx]) {
-				passCount = committed[idx][l]
-			}
-			applyCandidateLayerData(cb, l, passCount)
-		}
-	}
-}
-
-func applyCandidateLayerData(cb *t2.PrecinctCodeBlock, layer, passCount int) {
-	if passCount < 0 {
-		passCount = 0
-	}
-	if passCount > len(cb.Passes) {
-		passCount = len(cb.Passes)
-	}
-	cb.LayerPasses[layer] = passCount
-	start := 0
-	if layer > 0 {
-		prevPasses := cb.LayerPasses[layer-1]
-		if prevPasses > 0 && prevPasses <= len(cb.Passes) {
-			start = cb.Passes[prevPasses-1].Rate
-			if start == 0 {
-				start = cb.Passes[prevPasses-1].ActualBytes
-			}
-		}
-	}
-	end := start
-	if passCount > 0 {
-		end = cb.Passes[passCount-1].Rate
-		if end == 0 {
-			end = cb.Passes[passCount-1].ActualBytes
-		}
-	}
-	if end < start {
-		end = start
-	}
-	if start < 0 {
-		start = 0
-	}
-	if end > len(cb.CompleteData) {
-		end = len(cb.CompleteData)
-	}
-	if start > end {
-		start = end
-	}
-	cb.LayerData[layer] = cb.CompleteData[start:end]
-}
-
-func restoreLayerAssignments(blocks []*t2.PrecinctCodeBlock, snapshots []layerAssignmentSnapshot) {
-	for i, cb := range blocks {
-		if cb == nil || i >= len(snapshots) {
-			continue
-		}
-		cb.LayerPasses = snapshots[i].layerPasses
-		cb.LayerData = snapshots[i].layerData
-		cb.NumLenBits = snapshots[i].numLenBits
-		cb.Included = snapshots[i].included
-	}
-}
-
-// PacketPayloadLen returns the already-encoded packet payload byte count.
-func PacketPayloadLen(data []byte) int {
-	return len(data)
-}
-
-// packetPayloadLen returns the code-block contribution bytes an encoded packet
-// carries. Encoder packets stream them from CodeBlockIncls; parsed packets keep
-// one contiguous Body.
-func packetPayloadLen(p t2.Packet) int {
-	if p.Body != nil {
-		return len(p.Body)
-	}
-	total := 0
-	for i := range p.CodeBlockIncls {
-		if p.CodeBlockIncls[i].Included {
-			total += len(p.CodeBlockIncls[i].Data)
-		}
-	}
-	return total
 }
 
 func rdSlopeRange(passesPerBlock [][]t2.PassData) (float64, float64) {
@@ -987,6 +846,150 @@ func adjustSelectionToBudget(passesPerBlock [][]t2.PassData, prev []int, selecte
 		return selected
 	}
 	return selected
+}
+
+// MeasureLayerSelectionBytes measures packet bytes for a candidate
+// OpenJPEG-style layer selection without mutating the final block assignments.
+func MeasureLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) (int, error) {
+	snapshots := snapshotLayerAssignments(blocks)
+	applyCandidateLayerAssignments(blocks, numLayers, layer, selected, committed)
+	defer restoreLayerAssignments(blocks, snapshots)
+
+	total := 0
+	for _, pe := range packetEncs {
+		if pe == nil {
+			continue
+		}
+		pe.ResetState()
+		packets, err := pe.EncodePacketsToLayer(layer + 1)
+		if err != nil {
+			return 0, err
+		}
+		for _, p := range packets {
+			total += len(p.Header) + PacketLen(p)
+		}
+	}
+	return total, nil
+}
+
+type layerAssignmentSnapshot struct {
+	layerPasses []int
+	layerData   [][]byte
+	numLenBits  int
+	included    bool
+}
+
+func snapshotLayerAssignments(blocks []*t2.PrecinctCodeBlock) []layerAssignmentSnapshot {
+	snapshots := make([]layerAssignmentSnapshot, len(blocks))
+	for i, cb := range blocks {
+		if cb == nil {
+			continue
+		}
+		snapshots[i] = layerAssignmentSnapshot{
+			layerPasses: append([]int(nil), cb.LayerPasses...),
+			layerData:   append([][]byte(nil), cb.LayerData...),
+			numLenBits:  cb.NumLenBits,
+			included:    cb.Included,
+		}
+	}
+	return snapshots
+}
+
+func applyCandidateLayerAssignments(blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) {
+	for idx, cb := range blocks {
+		if cb == nil {
+			continue
+		}
+		if len(cb.LayerPasses) < numLayers {
+			next := make([]int, numLayers)
+			copy(next, cb.LayerPasses)
+			cb.LayerPasses = next
+		}
+		if len(cb.LayerData) < numLayers {
+			next := make([][]byte, numLayers)
+			copy(next, cb.LayerData)
+			cb.LayerData = next
+		}
+		for l := 0; l <= layer && l < numLayers; l++ {
+			passCount := 0
+			if l == layer {
+				if idx < len(selected) {
+					passCount = selected[idx]
+				}
+			} else if idx < len(committed) && l < len(committed[idx]) {
+				passCount = committed[idx][l]
+			}
+			applyCandidateLayerData(cb, l, passCount)
+		}
+	}
+}
+
+func applyCandidateLayerData(cb *t2.PrecinctCodeBlock, layer, passCount int) {
+	if passCount < 0 {
+		passCount = 0
+	}
+	if passCount > len(cb.Passes) {
+		passCount = len(cb.Passes)
+	}
+	cb.LayerPasses[layer] = passCount
+	start := 0
+	if layer > 0 {
+		prevPasses := cb.LayerPasses[layer-1]
+		if prevPasses > 0 && prevPasses <= len(cb.Passes) {
+			start = cb.Passes[prevPasses-1].Rate
+			if start == 0 {
+				start = cb.Passes[prevPasses-1].ActualBytes
+			}
+		}
+	}
+	end := start
+	if passCount > 0 {
+		end = cb.Passes[passCount-1].Rate
+		if end == 0 {
+			end = cb.Passes[passCount-1].ActualBytes
+		}
+	}
+	if end < start {
+		end = start
+	}
+	if start < 0 {
+		start = 0
+	}
+	if end > len(cb.CompleteData) {
+		end = len(cb.CompleteData)
+	}
+	if start > end {
+		start = end
+	}
+	cb.LayerData[layer] = cb.CompleteData[start:end]
+}
+
+func restoreLayerAssignments(blocks []*t2.PrecinctCodeBlock, snapshots []layerAssignmentSnapshot) {
+	for i, cb := range blocks {
+		if cb == nil || i >= len(snapshots) {
+			continue
+		}
+		cb.LayerPasses = snapshots[i].layerPasses
+		cb.LayerData = snapshots[i].layerData
+		cb.NumLenBits = snapshots[i].numLenBits
+		cb.Included = snapshots[i].included
+	}
+}
+
+// PacketLen returns the code-block contribution bytes an encoded packet
+// carries. Encoder packets stream them from CodeBlockIncls; parsed packets keep
+// one contiguous Body.
+func PacketLen(p t2.Packet) int {
+	if p.Body != nil {
+		return len(p.Body)
+	}
+	total := 0
+	for i := range p.CodeBlockIncls {
+		if p.CodeBlockIncls[i].Included {
+			total += len(p.CodeBlockIncls[i].Data)
+		}
+	}
+	return total
 }
 
 // GetPassesForLayer returns the number of passes to include for a code-block in a specific layer

@@ -1,14 +1,14 @@
-package classic
+package rd
 
 import (
 	"math"
 	"testing"
 
-	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
 )
 
 func TestFindOptimalLambda(t *testing.T) {
-	passes := [][]t1.PassData{
+	passes := [][]t2.PassData{
 		{
 			{PassIndex: 0, Rate: 10, ActualBytes: 10, Distortion: 100},
 			{PassIndex: 1, Rate: 20, ActualBytes: 20, Distortion: 180},
@@ -40,7 +40,7 @@ func TestFindOptimalLambda(t *testing.T) {
 }
 
 func TestTruncateAtLambda(t *testing.T) {
-	passes := [][]t1.PassData{{
+	passes := [][]t2.PassData{{
 		{PassIndex: 0, Rate: 10, ActualBytes: 10, Distortion: 100},
 		{PassIndex: 1, Rate: 20, ActualBytes: 20, Distortion: 180},
 		{PassIndex: 2, Rate: 30, ActualBytes: 30, Distortion: 240},
@@ -80,7 +80,7 @@ func TestLayerBudgetStrategies(t *testing.T) {
 }
 
 func TestAllocateLayersWithLambda(t *testing.T) {
-	passes := [][]t1.PassData{
+	passes := [][]t2.PassData{
 		{
 			{PassIndex: 0, Rate: 10, ActualBytes: 10, Distortion: 100},
 			{PassIndex: 1, Rate: 20, ActualBytes: 20, Distortion: 180},
@@ -110,7 +110,7 @@ func TestAllocateLayersWithLambda(t *testing.T) {
 }
 
 func TestAllocateLayersThresholdAppendsFullFinalLayer(t *testing.T) {
-	passes := [][]t1.PassData{
+	passes := [][]t2.PassData{
 		{
 			{Rate: 10, Distortion: 100},
 			{Rate: 20, Distortion: 150},
@@ -140,7 +140,7 @@ func TestAllocateLayersThresholdAppendsFullFinalLayer(t *testing.T) {
 }
 
 func TestAllocateLayersThresholdSkipsTrailingEmptyPassForPositiveBudget(t *testing.T) {
-	passes := [][]t1.PassData{{
+	passes := [][]t2.PassData{{
 		{Rate: 10, Distortion: 100},
 		{Rate: 10, Distortion: 100},
 	}}
@@ -155,7 +155,7 @@ func TestAllocateLayersThresholdSkipsTrailingEmptyPassForPositiveBudget(t *testi
 func TestSelectThresholdUsesDBLEpsilonMargin(t *testing.T) {
 	const dblEpsilon = 2.220446049250313e-16
 	threshold := 1.0
-	passes := [][]t1.PassData{{
+	passes := [][]t2.PassData{{
 		{Rate: 1, ActualBytes: 1, Distortion: threshold - dblEpsilon/2},
 	}}
 
@@ -167,7 +167,7 @@ func TestSelectThresholdUsesDBLEpsilonMargin(t *testing.T) {
 }
 
 func TestThresholdUsesPassRateNotActualBytes(t *testing.T) {
-	passes := [][]t1.PassData{{
+	passes := [][]t2.PassData{{
 		{Rate: 10, ActualBytes: 7, Distortion: 10},
 		{Rate: 20, ActualBytes: 14, Distortion: 17},
 	}}
