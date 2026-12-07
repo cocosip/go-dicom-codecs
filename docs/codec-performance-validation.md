@@ -666,6 +666,23 @@ lossless row still reconstructs identical samples, the frozen decode hashes
 and the reference codestream comparison still pass, and the full test suite is
 green.
 
+### 5/3 inverse row kernel (2026-12-07)
+
+The 5/3 inverse transform already ran its cas0 columns on the AVX2 quad kernel,
+and the forward transform ran its cas0 rows on `Forward53Cas0Row`, but the
+inverse row pass still called the scalar line transform on every row.
+`Inverse53Cas0Row` now lifts four output pairs per group: the low-pass samples
+come from `data[0:sn]` and the high-pass samples from `data[sn:]`, and the lane
+arithmetic wraps and shifts exactly like the scalar code. Rows with an odd
+origin, rows under sixteen samples and the mirrored odd end keep the scalar
+form.
+
+Medians of three batches: HTJ2K lossless decode `1.04` to `0.98` and RPCL
+`1.07` to `0.94`, so both are now ahead of OpenJPH; JPEG 2000 lossless decode
+`1.16` to `1.14`, lossy `1.07` to `1.01`. The lossy HTJ2K path uses the 9/7
+float transform, whose rows already had a kernel, so it is unchanged. Decoded
+bytes and the frozen hashes are unchanged.
+
 Change budgets: against the previous accepted report for the same case,
 direction, corpus, and flags, a case may not regress by more than 20% (RLE,
 JPEG, JPEG-LS) or 30% (JPEG 2000, HTJ2K). A budget catches a regression that

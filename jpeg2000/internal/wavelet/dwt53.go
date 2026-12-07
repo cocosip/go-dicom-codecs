@@ -271,6 +271,11 @@ func Forward53_2D(data []int32, width, height, stride int) {
 // cheaper.
 const fwd53RowMin = 16
 
+// inv53RowMin is the shortest row the within-row inverse AVX2 kernel is asked
+// to lift. Below it the vector groups never fill, so the scalar line transform
+// is cheaper.
+const inv53RowMin = 16
+
 // Forward53_2DWithParity performs the forward 5/3 wavelet transform on a 2D image
 // evenRow/evenCol control parity for horizontal/vertical passes (cas=0 when true).
 // IMPORTANT: OpenJPEG does VERTICAL (columns) first, then HORIZONTAL (rows).
@@ -333,9 +338,18 @@ func Inverse53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 	scratch := make([]int32, max(width, height))
 
 	// Step 1: Inverse transform rows (HORIZONTAL pass - done FIRST in inverse)
+	// The cas0 rows lift four output pairs per group with a within-row kernel;
+	// every other parity and rows too short to fill a group keep the scalar line
+	// transform, which also serves as the reference for the kernel's arithmetic.
 	if width > 1 {
+		rowKernel := evenRow && width >= inv53RowMin && j2ksimd.HasAVX2()
 		for y := 0; y < height; y++ {
-			inverse53_1D(data[y*stride:y*stride+width], scratch, evenRow)
+			row := data[y*stride : y*stride+width]
+			if rowKernel {
+				j2ksimd.Inverse53Cas0Row(row, scratch)
+			} else {
+				inverse53_1D(row, scratch, evenRow)
+			}
 		}
 	}
 
