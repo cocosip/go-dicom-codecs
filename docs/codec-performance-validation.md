@@ -683,6 +683,27 @@ Medians of three batches: HTJ2K lossless decode `1.04` to `0.98` and RPCL
 float transform, whose rows already had a kernel, so it is unchanged. Decoded
 bytes and the frozen hashes are unchanged.
 
+### Cleanup decoder limit (2026-12-07)
+
+The block microbenchmark (`BenchmarkDecodeCleanup64`, one 64x64 block) puts
+`decodeRemainingRows` at about 29% of a block decode and
+`DecodeMagSgnGroups` at about 17%; the latter already runs eight quads per
+vector group, roughly 45 cycles per group. Removing the scratch bounds checks
+with fixed-length masks, inlining the reader's 32-bit fast path, carrying the
+shared north neighbour between column pairs and unrolling the MagSgn
+unstuffer's two-word path all measured neutral or up to 9% worse, so none was
+kept. The row loop runs at about twelve cycles per column pair, which is two
+dependent L1 table lookups plus the shifts between them: the VLC context
+chain, not the instruction count, is the limit. A wider MagSgn kernel or
+block-level parallelism is the remaining lever, not a shorter scalar loop.
+
+One change was kept: with a single layer every code block contributes once, so
+`gatherCBData` points at the packet body instead of copying each block out
+(`b620e72` had already made the packet body a slice of the tile data). That
+removes about 19 KB of block-sized copies per decode; JPEG 2000 decode moved
+from `44.6 ms` to `42.2 ms` (lossless) and `13.0 ms` to `12.2 ms` (lossy) in
+the same batches, with the HTJ2K rows unchanged inside the spread.
+
 Change budgets: against the previous accepted report for the same case,
 direction, corpus, and flags, a case may not regress by more than 20% (RLE,
 JPEG, JPEG-LS) or 30% (JPEG 2000, HTJ2K). A budget catches a regression that

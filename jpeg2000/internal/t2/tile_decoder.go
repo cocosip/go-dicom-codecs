@@ -501,6 +501,11 @@ func (td *TileDecoder) decodeAllCodeBlocks(packets []Packet) {
 // returns: cbKey -> cbInfo with data, passes and flags
 func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[int]map[int][]int, packets []Packet) map[cbKey]cbInfo {
 	cbDataMap := make(map[cbKey]cbInfo)
+	// With one layer every code block contributes exactly once, so the packet
+	// body already holds its only bytes; share them instead of copying each
+	// block out. Later layers still copy because appending would grow into the
+	// next block's bytes in the shared tile data.
+	shareBody := td.cod.NumberOfLayers == 1
 	for i := range packets {
 		packet := &packets[i]
 		if packet.ComponentIndex != comp.componentIdx {
@@ -526,17 +531,17 @@ func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[in
 			actualCBIdx := cbOrder[cbIdx]
 			var cbData []byte
 			if cbIncl.DataLength > 0 && dataOffset+cbIncl.DataLength <= len(packet.Body) {
-				cbData = make([]byte, cbIncl.DataLength)
-				copy(cbData, packet.Body[dataOffset:dataOffset+cbIncl.DataLength])
-			} else {
-				cbData = []byte{}
+				cbData = packet.Body[dataOffset : dataOffset+cbIncl.DataLength]
 			}
 			key := cbKey{resolution: packet.ResolutionLevel, index: actualCBIdx}
 			existing := cbDataMap[key]
 			if len(existing.data) > 0 {
 				existing.data = append(existing.data, cbData...)
-			} else {
+			} else if shareBody {
 				existing.data = cbData
+				existing.resolution = packet.ResolutionLevel
+			} else {
+				existing.data = append([]byte(nil), cbData...)
 				existing.resolution = packet.ResolutionLevel
 			}
 			dataOffset += cbIncl.DataLength
