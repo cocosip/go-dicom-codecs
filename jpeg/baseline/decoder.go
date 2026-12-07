@@ -193,13 +193,15 @@ func (d *Decoder) parseSOF(reader *jpegseg.Reader) error {
 	mcuRows := standard.DivCeil(d.height, d.mcuHeight)
 
 	for _, comp := range d.components {
-		comp.width = standard.DivCeil(d.width*comp.H, maxH*8)
-		comp.height = standard.DivCeil(d.height*comp.V, maxV*8)
+		// An MCU covers maxH x maxV blocks, so the component plane must be
+		// sized from the MCU grid rather than from the image dimensions. For a
+		// subsampled component the last MCU of a row carries padding blocks
+		// beyond ceil(width/8); with a narrower plane those blocks wrap into
+		// the first samples of the next row.
+		comp.width = mcuCols * comp.H
+		comp.height = mcuRows * comp.V
 		comp.data = acquirePlane(comp.width * 8 * comp.height * 8)
 	}
-
-	_ = mcuCols
-	_ = mcuRows
 
 	return nil
 }
