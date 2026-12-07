@@ -100,7 +100,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			encoded := encodeThroughAdapter(t, tt.codec, tt.params, tt.samples, tt.bits)
-			path := filepath.Join("internal", "codestreamgen", "testdata", "baseline", tt.fixture)
+			path := filepath.Join("testdata", "baseline", tt.fixture)
 			assertFrozenStream(t, path, encoded, tt.want)
 		})
 	}

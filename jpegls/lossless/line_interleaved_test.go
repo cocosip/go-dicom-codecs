@@ -11,7 +11,7 @@ import (
 // reference codec. The stream declares RGB with Planar Configuration 0 but
 // interleaves component lines, which DICOM PS3.5 8.2 allows.
 func TestDecodeLineInterleaved(t *testing.T) {
-	data, err := os.ReadFile("testdata/line-interleaved.jls")
+	data, err := os.ReadFile("../testdata/lossless/line-interleaved.jls")
 	if err != nil {
 		t.Fatal(err)
 	}

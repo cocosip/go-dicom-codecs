@@ -10,7 +10,7 @@ import (
 // TestDecodeLineInterleaved checks an ILV 1 near-lossless stream produced by
 // the fo-dicom reference codec.
 func TestDecodeLineInterleaved(t *testing.T) {
-	data, err := os.ReadFile("testdata/line-interleaved.jls")
+	data, err := os.ReadFile("../testdata/nearlossless/line-interleaved.jls")
 	if err != nil {
 		t.Fatal(err)
 	}
