@@ -613,6 +613,40 @@ JPEG 2000 needs SIMD kernels to close its 3-4x scalar gap and HTJ2K needs a
 vectorised MagSgn/UVLC path for the last 2x. Lower an interim ceiling after
 its family meets the parity target in three consecutive reports.
 
+### AVX-256 return paths and decoder packing (2026-12-07)
+
+A pass on this host found a cost outside the algorithms: the AVX2 kernels that
+write YMM registers (`PrepareQuadPair`, `DecodeMagSgnGroups`, `ConvertMono16`
+and `ConvertInt32ToFloat32`) returned with the upper halves dirty and no
+`VZEROUPPER`. The Go compiler writes a legacy-SSE zero register immediately
+after such a call, so every return paid an AVX-SSE transition. `PrepareQuadPair`
+measured `100 ns` per call in isolation and `8 ns` after `VZEROUPPER`; the other
+three kernels got the same instruction on every return path and now match the
+float kernels, which already ended in `VZEROUPPER`. The frozen encoder bytes and
+the reference-stream decode hashes are unchanged.
+
+The Classic decoder's grayscale and interleaved output now goes through the
+`j2ksimd` packers the HT decoder already used (`ConvertU8`, `ConvertU16` and the
+`Interleave*` kernels, with a scalar tail for fewer than four pixels), replacing
+the scalar `clampSample` loops. `pixelRange` keeps the old signed mapping exactly
+- the level shift and the 16-bit truncation become add, clamp and mask - so
+signed and unsigned fixtures still decode to the same bytes. The four EBCOT
+passes then keep the visited and refined bits of a column in a register and OR
+them into the column word once; those bits sit outside the nine-bit
+neighbourhood window, so no context lookup can observe them early. The Classic
+encoder converts one component at a time, hoisting the plane and the signedness
+test out of the sample loop.
+
+Measured with `-runs 9 -rounds 5` and the native adapter, median of three
+batches on this host: JPEG 2000 lossless encode `1.20-1.34`, lossy encode
+`1.20-1.28`, decode `1.10-1.17`; HTJ2K encode `1.16-1.28`, decode `1.25`
+lossless and `1.76` lossy. Every lossless row still reconstructs identical
+samples, every decoder pair still agrees, and the JPEG 2000 lossless codestream
+still matches OpenJPEG apart from the `COM` comment. JPEG 2000 encode remains
+above its `1.20` parity target; the profile puts about 85% of that frame in the
+scalar Tier-1 passes, so allocation and output conversion are no longer the
+limit.
+
 Change budgets: against the previous accepted report for the same case,
 direction, corpus, and flags, a case may not regress by more than 20% (RLE,
 JPEG, JPEG-LS) or 30% (JPEG 2000, HTJ2K). A budget catches a regression that

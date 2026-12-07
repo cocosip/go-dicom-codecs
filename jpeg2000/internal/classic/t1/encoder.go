@@ -413,6 +413,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 			// Four samples of one column, with a constant slice length so the
 			// per-candidate load carries no bounds check.
 			col := sdata[d : d+4 : d+4]
+			visited := uint32(0)
 			for candidates != 0 {
 				center := candidates & -candidates
 				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
@@ -432,8 +433,10 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 				}
 
 				// A coefficient coded here counts as visited for the following
-				// passes whether or not it became significant.
-				sflags[x] |= uint64(center) << 14
+				// passes whether or not it became significant. The bits stay in
+				// a register until the column ends; they sit outside the nine-bit
+				// neighbourhood window, so no context lookup reads them early.
+				visited |= center
 				if isSig == 0 {
 					continue
 				}
@@ -445,6 +448,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 				// significant neighbour.
 				candidates |= eligible & (center << 3)
 			}
+			sflags[x] |= uint64(visited) << 14
 		}
 	}
 
@@ -488,6 +492,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 			}
 			d := x << 2
 			col := sdata[d : d+4 : d+4]
+			refined := uint32(0)
 			for candidates != 0 {
 				center := candidates & -candidates
 				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
@@ -514,9 +519,11 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 				}
 
 				// A refined coefficient keeps its magnitude state for every
-				// later bit-plane.
-				sflags[x] |= uint64(center) << 15
+				// later bit-plane. The bits stay in a register until the column
+				// ends, because they sit outside the neighbourhood window.
+				refined |= center
 			}
+			sflags[x] |= uint64(refined) << 15
 		}
 	}
 

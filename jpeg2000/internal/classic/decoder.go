@@ -7,6 +7,7 @@ import (
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/colorspace"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/t2"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
@@ -801,113 +802,107 @@ func (d *Decoder) GetPixelData() []byte {
 // getGrayscalePixelData returns grayscale pixel data
 func (d *Decoder) getGrayscalePixelData() []byte {
 	numPixels := d.width * d.height
-	low, high, offset := d.sampleBounds()
-	plane := d.data[0]
+	add, lo, hi := d.pixelRange()
+	src := d.data[0]
+	whole := numPixels &^ 3
 
 	if d.bitDepth <= 8 {
 		result := make([]byte, numPixels)
-		for i := 0; i < numPixels; i++ {
-			result[i] = byte(clampSample(plane[i], low, high) + offset)
+		j2ksimd.ConvertU8(result, src[:whole], add, lo, hi)
+		for i := whole; i < numPixels; i++ {
+			result[i] = byte(packSample(src[i], add, lo, hi))
 		}
 		return result
 	}
 
 	result := make([]byte, numPixels*2)
-	for i := 0; i < numPixels; i++ {
-		v := uint16(clampSample(plane[i], low, high) + offset)
-		result[i*2] = byte(v)
-		result[i*2+1] = byte(v >> 8)
+	j2ksimd.ConvertU16(result, src[:whole], add, lo, hi, storedMask)
+	for i := whole; i < numPixels; i++ {
+		v := packSample(src[i], add, lo, hi) & storedMask
+		result[2*i] = byte(v)
+		result[2*i+1] = byte(v >> 8)
 	}
 	return result
 }
 
-// getInterleavedPixelData returns interleaved RGB/multi-component pixel data
-// sampleBounds returns the value range a component sample can hold and the
-// offset that turns a signed sample into the unsigned form the caller stores.
-func (d *Decoder) sampleBounds() (low, high, offset int32) {
+// storedMask covers every stored sample width; the byte cast that follows the
+// packers keeps the low eight or sixteen bits, which is what the old conversion
+// did by truncating.
+const storedMask = 0xFFFF
+
+// pixelRange returns the shift and clamp bounds the output conversion applies.
+// The planes arrive level-shifted for unsigned data, so the packers add nothing
+// there; a signed plane keeps its clamp bounds and gets the shift the old
+// conversion applied before the byte cast.
+func (d *Decoder) pixelRange() (add, lo, hi int32) {
 	if d.isSigned {
-		return -(1 << uint(d.bitDepth-1)), (1 << uint(d.bitDepth-1)) - 1, 1 << uint(d.bitDepth)
+		shift := int32(1) << uint(d.bitDepth)
+		half := int32(1) << uint(d.bitDepth-1)
+		return shift, shift - half, shift + half - 1
 	}
-	return 0, (1 << uint(d.bitDepth)) - 1, 0
+	return 0, 0, int32(1)<<uint(d.bitDepth) - 1
 }
 
-func clampSample(value, low, high int32) int32 {
-	if value < low {
-		return low
+// packSample shifts one sample into the storage range for the scalar tails,
+// which the vector kernels leave to their caller.
+func packSample(v, add, lo, hi int32) int32 {
+	v += add
+	if v < lo {
+		return lo
 	}
-	if value > high {
-		return high
+	if v > hi {
+		return hi
 	}
-	return value
+	return v
 }
 
+// getInterleavedPixelData returns interleaved RGB/multi-component pixel data.
 func (d *Decoder) getInterleavedPixelData() []byte {
 	numPixels := d.width * d.height
-	low, high, offset := d.sampleBounds()
+	components := d.components
+	add, lo, hi := d.pixelRange()
+	whole := numPixels &^ 3
 
 	if d.bitDepth <= 8 {
-		result := make([]byte, numPixels*d.components)
-		if d.components == 1 {
-			plane := d.data[0]
-			for i := 0; i < numPixels; i++ {
-				result[i] = byte(clampSample(plane[i], low, high) + offset)
-			}
-			return result
+		result := make([]byte, numPixels*components)
+		packed := whole
+		switch components {
+		case 3:
+			j2ksimd.InterleaveU8x3(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], add, lo, hi)
+		case 4:
+			j2ksimd.InterleaveU8x4(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], d.data[3][:whole], add, lo, hi)
+		default:
+			packed = 0
 		}
-		if d.components == 3 {
-			// The component planes are hoisted: indexing d.data per component
-			// reloads a slice header and checks the index for every sample.
-			red, green, blue := d.data[0], d.data[1], d.data[2]
-			for i := 0; i < numPixels; i++ {
-				out := result[i*3:]
-				out[0] = byte(clampSample(red[i], low, high) + offset)
-				out[1] = byte(clampSample(green[i], low, high) + offset)
-				out[2] = byte(clampSample(blue[i], low, high) + offset)
-			}
-			return result
-		}
-		for i := 0; i < numPixels; i++ {
-			out := result[i*d.components:]
-			for c := 0; c < d.components; c++ {
-				out[c] = byte(clampSample(d.data[c][i], low, high) + offset)
+		for i := packed; i < numPixels; i++ {
+			for c := 0; c < components; c++ {
+				result[i*components+c] = byte(packSample(d.data[c][i], add, lo, hi))
 			}
 		}
 		return result
 	}
 
-	result := make([]byte, numPixels*d.components*2)
-	if d.components == 1 {
-		plane := d.data[0]
-		for i := 0; i < numPixels; i++ {
-			v := uint16(clampSample(plane[i], low, high) + offset)
-			result[i*2] = byte(v)
-			result[i*2+1] = byte(v >> 8)
-		}
-		return result
+	result := make([]byte, numPixels*components*2)
+	packed := whole
+	switch components {
+	case 3:
+		j2ksimd.InterleaveU16x3(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], add, lo, hi, storedMask)
+	case 4:
+		j2ksimd.InterleaveU16x4(result, d.data[0][:whole], d.data[1][:whole], d.data[2][:whole], d.data[3][:whole], add, lo, hi, storedMask)
+	default:
+		packed = 0
 	}
-	if d.components == 3 {
-		red, green, blue := d.data[0], d.data[1], d.data[2]
-		for i := 0; i < numPixels; i++ {
-			out := result[i*6:]
-			v := uint16(clampSample(red[i], low, high) + offset)
-			out[0], out[1] = byte(v), byte(v>>8)
-			v = uint16(clampSample(green[i], low, high) + offset)
-			out[2], out[3] = byte(v), byte(v>>8)
-			v = uint16(clampSample(blue[i], low, high) + offset)
-			out[4], out[5] = byte(v), byte(v>>8)
-		}
-		return result
-	}
-	for i := 0; i < numPixels; i++ {
-		out := result[i*d.components*2:]
-		for c := 0; c < d.components; c++ {
-			v := uint16(clampSample(d.data[c][i], low, high) + offset)
+	for i := packed; i < numPixels; i++ {
+		out := result[i*components*2:]
+		for c := 0; c < components; c++ {
+			v := packSample(d.data[c][i], add, lo, hi) & storedMask
 			out[c*2] = byte(v)
 			out[c*2+1] = byte(v >> 8)
 		}
 	}
 	return result
 }
+
 // applyInverseDCLevelShift applies inverse DC level shift for unsigned data
 // For unsigned data: add 2^(bitDepth-1) to convert back from signed range
 func (d *Decoder) applyInverseDCLevelShift() {

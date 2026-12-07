@@ -37,4 +37,5 @@ loop:
 
 done:
 	MOVQ R10, ret+56(FP)
+	VZEROUPPER
 	RET

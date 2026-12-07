@@ -44,4 +44,5 @@ loop:
 
 done:
 	MOVQ R10, ret+64(FP)
+	VZEROUPPER
 	RET

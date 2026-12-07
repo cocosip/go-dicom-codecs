@@ -336,29 +336,48 @@ func (e *Encoder) convertPixelData(pixelData []byte) error {
 	}
 	e.planesPooled = true
 
-	// Convert based on bit depth
+	// Convert one component at a time. The plane and the signedness test move
+	// out of the sample loop, so the common unsigned planes run as a flat copy
+	// with the depth conversion only.
+	components := p.Components
 	if p.BitDepth <= 8 {
-		// 8-bit data
-		for i := 0; i < numPixels; i++ {
-			for c := 0; c < p.Components; c++ {
-				val := int32(pixelData[i*p.Components+c])
-				if p.IsSigned && val >= 128 {
-					val -= 256
+		for c := 0; c < components; c++ {
+			plane := e.data[c]
+			if p.IsSigned {
+				for i := 0; i < numPixels; i++ {
+					val := int32(pixelData[i*components+c])
+					if val >= 128 {
+						val -= 256
+					}
+					plane[i] = val
 				}
-				e.data[c][i] = val
+				continue
+			}
+			for i := 0; i < numPixels; i++ {
+				plane[i] = int32(pixelData[i*components+c])
 			}
 		}
-	} else {
-		// 16-bit data (little-endian)
-		for i := 0; i < numPixels; i++ {
-			for c := 0; c < p.Components; c++ {
-				idx := (i*p.Components + c) * 2
+		return nil
+	}
+
+	wrap := int32(1) << uint(p.BitDepth)
+	sign := int32(1) << uint(p.BitDepth-1)
+	for c := 0; c < components; c++ {
+		plane := e.data[c]
+		if p.IsSigned {
+			for i := 0; i < numPixels; i++ {
+				idx := (i*components + c) * 2
 				val := int32(pixelData[idx]) | (int32(pixelData[idx+1]) << 8)
-				if p.IsSigned && val >= (1<<(p.BitDepth-1)) {
-					val -= (1 << p.BitDepth)
+				if val >= sign {
+					val -= wrap
 				}
-				e.data[c][i] = val
+				plane[i] = val
 			}
+			continue
+		}
+		for i := 0; i < numPixels; i++ {
+			idx := (i*components + c) * 2
+			plane[i] = int32(pixelData[idx]) | (int32(pixelData[idx+1]) << 8)
 		}
 	}
 

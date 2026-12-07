@@ -344,6 +344,7 @@ haveU:
 	JNZ  rowLoop
 
 	MOVL $0, ret+136(FP)
+	VZEROUPPER
 	RET
 
 badU:
@@ -353,6 +354,7 @@ badU:
 	LEAQ 672(SP), DX
 	MOVL (DX)(CX*4), AX
 	MOVL AX, ret+136(FP)
+	VZEROUPPER
 	RET
 
 GLOBL ·kF0<>(SB), RODATA|NOPTR, $32

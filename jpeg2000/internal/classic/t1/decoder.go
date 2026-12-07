@@ -422,6 +422,7 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 			adjacent := (f << 1) | (f >> 1)
 			triplet := f | adjacent
 			candidates := eligible & (adjacent | (triplet << 3) | (triplet >> 3))
+			visited := uint32(0)
 			for candidates != 0 {
 				center := candidates & -candidates
 				// The candidate mask only holds rows 0..3, so the shift is one
@@ -442,8 +443,10 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 					}
 				}
 				// A sample coded here counts as visited for the cleanup pass
-				// whether or not it became significant.
-				sflags[x] |= uint64(center) << 14
+				// whether or not it became significant. The bits stay in a
+				// register until the column ends; they sit outside the nine-bit
+				// neighbourhood window, so no context lookup reads them early.
+				visited |= center
 				if bit != 0 {
 					t1.setSignificant(fbase+x, x, s, int(shift/3), raw)
 					// The row below becomes a candidate once this one counts as
@@ -451,6 +454,7 @@ func (t1 *Decoder) decodeSigPropPass(raw bool) {
 					candidates |= eligible & (center << 3)
 				}
 			}
+			sflags[x] |= uint64(visited) << 14
 		}
 	}
 }
@@ -494,6 +498,7 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 			// per-candidate load and store carry no bounds check.
 			d := x << 2
 			col := sdata[d : d+4 : d+4]
+			refined := uint32(0)
 			for candidates != 0 {
 				center := candidates & -candidates
 				shift := (uint(bits.TrailingZeros32(center)) - 4) & 15
@@ -529,8 +534,9 @@ func (t1 *Decoder) decodeMagRefPass(raw bool) {
 					}
 				}
 				col[row] = current
-				sflags[x] |= uint64(center)<<14 | uint64(center)<<15
+				refined |= center
 			}
+			sflags[x] |= uint64(refined)<<14 | uint64(refined)<<15
 		}
 	}
 }
