@@ -54,17 +54,22 @@ func EncodeFrames(
 // DecodeFrames drives the shared decode frame loop. decode returns the decoded
 // pixels and the release function for the decoder that produced them; the
 // classic engines release before the pixels are added to the destination and
-// the HT engine releases afterwards.
+// the HT engine releases afterwards. lend is the destination's frame-buffer
+// lender when it has one, so the decoder can pack straight into the sink.
 func DecodeFrames(
 	ctx context.Context,
 	oldPixelData codec.FrameSource,
 	newPixelData codec.FrameSink,
 	mode dicomparams.Mode,
-	decode func(frameIndex int, frameData []byte) (pixels []byte, release func(), err error),
+	decode func(frameIndex int, frameData []byte, lend func(int) []byte) (pixels []byte, release func(), err error),
 ) error {
 	frameCount := oldPixelData.FrameCount()
 	if frameCount == 0 {
 		return fmt.Errorf("source pixel data is empty (no frames)")
+	}
+	var lend func(int) []byte
+	if lender, ok := newPixelData.(interface{ LendFrameBuffer(int) []byte }); ok {
+		lend = lender.LendFrameBuffer
 	}
 	for frameIndex := 0; frameIndex < frameCount; frameIndex++ {
 		frameData, err := oldPixelData.Frame(ctx, frameIndex)
@@ -74,7 +79,7 @@ func DecodeFrames(
 		if len(frameData) == 0 {
 			return fmt.Errorf("frame %d pixel data is empty", frameIndex)
 		}
-		pixels, release, err := decode(frameIndex, frameData)
+		pixels, release, err := decode(frameIndex, frameData, lend)
 		if err != nil {
 			return err
 		}

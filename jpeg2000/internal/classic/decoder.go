@@ -790,39 +790,53 @@ func (d *Decoder) IsSigned() bool {
 
 // GetPixelData returns interleaved pixel data in a byte array
 // Suitable for use with the Codec interface
-func (d *Decoder) GetPixelData() []byte {
-	if d.components == 1 {
-		// Grayscale
-		return d.getGrayscalePixelData()
+func (d *Decoder) GetPixelData() []byte { return d.GetPixelDataInto(nil) }
+
+// GetPixelDataInto returns the decoded frame packed into storage the caller
+// lends, which lets a frame sink avoid one frame allocation per decode. lend is
+// asked for the exact byte count and may be nil.
+func (d *Decoder) GetPixelDataInto(lend func(int) []byte) []byte {
+	need := d.width * d.height * d.components
+	if d.bitDepth > 8 {
+		need *= 2
 	}
-	// RGB or multi-component
-	return d.getInterleavedPixelData()
+	dst := []byte(nil)
+	if lend != nil {
+		dst = lend(need)
+	}
+	if cap(dst) < need {
+		dst = make([]byte, need)
+	}
+	dst = dst[:need]
+	if d.components == 1 {
+		d.getGrayscalePixelData(dst)
+	} else {
+		d.getInterleavedPixelData(dst)
+	}
+	return dst
 }
 
-// getGrayscalePixelData returns grayscale pixel data
-func (d *Decoder) getGrayscalePixelData() []byte {
+// getGrayscalePixelData packs grayscale pixel data into result.
+func (d *Decoder) getGrayscalePixelData(result []byte) {
 	numPixels := d.width * d.height
 	add, lo, hi := d.pixelRange()
 	src := d.data[0]
 	whole := numPixels &^ 3
 
 	if d.bitDepth <= 8 {
-		result := make([]byte, numPixels)
 		j2ksimd.ConvertU8(result, src[:whole], add, lo, hi)
 		for i := whole; i < numPixels; i++ {
 			result[i] = byte(packSample(src[i], add, lo, hi))
 		}
-		return result
+		return
 	}
 
-	result := make([]byte, numPixels*2)
 	j2ksimd.ConvertU16(result, src[:whole], add, lo, hi, storedMask)
 	for i := whole; i < numPixels; i++ {
 		v := packSample(src[i], add, lo, hi) & storedMask
 		result[2*i] = byte(v)
 		result[2*i+1] = byte(v >> 8)
 	}
-	return result
 }
 
 // storedMask covers every stored sample width; the byte cast that follows the
@@ -856,15 +870,15 @@ func packSample(v, add, lo, hi int32) int32 {
 	return v
 }
 
-// getInterleavedPixelData returns interleaved RGB/multi-component pixel data.
-func (d *Decoder) getInterleavedPixelData() []byte {
+// getInterleavedPixelData packs interleaved RGB/multi-component pixel data into
+// result.
+func (d *Decoder) getInterleavedPixelData(result []byte) {
 	numPixels := d.width * d.height
 	components := d.components
 	add, lo, hi := d.pixelRange()
 	whole := numPixels &^ 3
 
 	if d.bitDepth <= 8 {
-		result := make([]byte, numPixels*components)
 		packed := whole
 		switch components {
 		case 3:
@@ -879,10 +893,9 @@ func (d *Decoder) getInterleavedPixelData() []byte {
 				result[i*components+c] = byte(packSample(d.data[c][i], add, lo, hi))
 			}
 		}
-		return result
+		return
 	}
 
-	result := make([]byte, numPixels*components*2)
 	packed := whole
 	switch components {
 	case 3:
@@ -900,7 +913,6 @@ func (d *Decoder) getInterleavedPixelData() []byte {
 			out[c*2+1] = byte(v >> 8)
 		}
 	}
-	return result
 }
 
 // applyInverseDCLevelShift applies inverse DC level shift for unsigned data

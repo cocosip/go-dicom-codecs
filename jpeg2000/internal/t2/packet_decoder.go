@@ -1,7 +1,6 @@
 package t2
 
 import (
-	"bytes"
 	"fmt"
 	"sort"
 )
@@ -466,8 +465,10 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 	packet.Header = header
 	packet.CodeBlockIncls = cbIncls
 
-	// Decode packet body (code-block contributions)
-	body := &bytes.Buffer{}
+	// The packet body is the included code-block contributions in packet order,
+	// so it is one contiguous run of the tile data. Point at that run instead of
+	// copying it into a buffer; the consumers copy the blocks they keep.
+	bodyStart := pd.offset
 	for i := range packet.CodeBlockIncls {
 		cbIncl := &packet.CodeBlockIncls[i] // Get pointer to modify the slice element
 		if cbIncl.Included && cbIncl.DataLength > 0 {
@@ -527,11 +528,10 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 
 			cbData := pd.data[pd.offset : pd.offset+cbIncl.DataLength]
 			cbIncl.Data = cbData
-			body.Write(cbData)
 			pd.offset += cbIncl.DataLength
 		}
 	}
-	packet.Body = body.Bytes()
+	packet.Body = pd.data[bodyStart:pd.offset]
 
 	return packet, nil
 }

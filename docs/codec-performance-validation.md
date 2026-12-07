@@ -647,6 +647,25 @@ above its `1.20` parity target; the profile puts about 85% of that frame in the
 scalar Tier-1 passes, so allocation and output conversion are no longer the
 limit.
 
+### HTJ2K decoder buffer reuse (2026-12-07)
+
+A follow-up pass removed work the JPEG 2000 decoders did around the block
+coder. Both engines now pack the frame into destination storage lent by the
+frame sink (`GetPixelDataInto`, wired through `dicomcodec.DecodeFrames`)
+instead of allocating a frame per decode, the contract JPEG-LS already used.
+Undecoded code blocks leave their coefficient plane nil and `assembleSubbands`
+skips them, because the destination subband plane arrives zeroed. A packet body
+is one contiguous run of the tile data, so the packet decoder now points at it
+instead of copying it through a `bytes.Buffer`, and the per-code-block packet
+map is keyed by a `{resolution, index}` struct instead of a formatted string.
+
+Medians of three batches: HTJ2K lossless decode `1.21` to `1.04`, RPCL `1.27`
+to `1.07`, lossy `1.72` to `1.52`; JPEG 2000 lossless decode `1.16`, lossy
+`1.15` to `1.07`. HTJ2K encode and the JPEG 2000 encoder are unchanged. Every
+lossless row still reconstructs identical samples, the frozen decode hashes
+and the reference codestream comparison still pass, and the full test suite is
+green.
+
 Change budgets: against the previous accepted report for the same case,
 direction, corpus, and flags, a case may not regress by more than 20% (RLE,
 JPEG, JPEG-LS) or 30% (JPEG 2000, HTJ2K). A budget catches a regression that

@@ -118,7 +118,7 @@ func (c *Codec) Decode(ctx context.Context, oldPixelData codec.FrameSource, newP
 	if err := dicomcodec.RequirePixelData(oldPixelData, newPixelData); err != nil {
 		return err
 	}
-	return dicomcodec.DecodeFrames(ctx, oldPixelData, newPixelData, dicomparams.Lossy, func(frameIndex int, frameData []byte) ([]byte, func(), error) {
+	return dicomcodec.DecodeFrames(ctx, oldPixelData, newPixelData, dicomparams.Lossy, func(frameIndex int, frameData []byte, lend func(int) []byte) ([]byte, func(), error) {
 		// Create decoder
 		decoder := jpeg2000.NewDecoder()
 
@@ -126,7 +126,7 @@ func (c *Codec) Decode(ctx context.Context, oldPixelData codec.FrameSource, newP
 		if err := decoder.Decode(frameData); err != nil {
 			return nil, nil, fmt.Errorf("JPEG 2000 decode failed for frame %d: %w", frameIndex, err)
 		}
-		return decoder.GetPixelData(), decoder.Release, nil
+		return decoder.GetPixelDataInto(lend), decoder.Release, nil
 	})
 }
 

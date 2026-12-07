@@ -107,8 +107,14 @@ type CodeBlockDecoder struct {
 	coeffs    []int32 // Decoded coefficients
 }
 
+// cbKey identifies a code block by resolution level and global index. A struct
+// key keeps the per-packet lookup off fmt and off string hashing.
+type cbKey struct {
+	resolution int
+	index      int
+}
+
 // cbInfo holds per-code-block accumulation state from packets.
-// key in maps uses "resolution:globalCBIdx".
 type cbInfo struct {
 	data             []byte
 	maxBitplane      int
@@ -492,9 +498,9 @@ func (td *TileDecoder) decodeAllCodeBlocks(packets []Packet) {
 
 // gatherCBData accumulates per-code-block data across all packets for a component.
 // params: comp - component decoder, precinctOrder - mapping from resolution/precinct to global CB indices, packets - tile packets
-// returns: map key "res:cbIdx" -> cbInfo with data, passes and flags
-func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[int]map[int][]int, packets []Packet) map[string]cbInfo {
-	cbDataMap := make(map[string]cbInfo)
+// returns: cbKey -> cbInfo with data, passes and flags
+func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[int]map[int][]int, packets []Packet) map[cbKey]cbInfo {
+	cbDataMap := make(map[cbKey]cbInfo)
 	for i := range packets {
 		packet := &packets[i]
 		if packet.ComponentIndex != comp.componentIdx {
@@ -525,7 +531,7 @@ func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[in
 			} else {
 				cbData = []byte{}
 			}
-			key := fmt.Sprintf("%d:%d", packet.ResolutionLevel, actualCBIdx)
+			key := cbKey{resolution: packet.ResolutionLevel, index: actualCBIdx}
 			existing := cbDataMap[key]
 			if len(existing.data) > 0 {
 				existing.data = append(existing.data, cbData...)
@@ -567,7 +573,7 @@ func (td *TileDecoder) gatherCBData(comp *ComponentDecoder, precinctOrder map[in
 // buildAndDecodeCodeBlocks creates CodeBlockDecoders for all positions and performs decoding.
 // params: comp - component, cbWidth/cbHeight - code-block dims, cbDataMap - accumulated per-block info
 // returns: slice of decoded CodeBlockDecoder
-func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth, cbHeight int, cbDataMap map[string]cbInfo) []*CodeBlockDecoder {
+func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth, cbHeight int, cbDataMap map[cbKey]cbInfo) []*CodeBlockDecoder {
 	codeBlocks := make([]*CodeBlockDecoder, 0)
 	globalCBIdx := 0
 	// The classic engine reuses one T1 decoder across the tile.
@@ -585,7 +591,7 @@ func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth,
 				for cbx := 0; cbx < numCBX; cbx++ {
 					cbIdx := globalCBIdx
 					globalCBIdx++
-					key := fmt.Sprintf("%d:%d", res, cbIdx)
+					key := cbKey{resolution: res, index: cbIdx}
 					info, exists := cbDataMap[key]
 					if !exists {
 						info = cbInfo{data: []byte{}, resolution: res, maxBitplane: -1, maxBitplaneSet: true}
@@ -640,9 +646,7 @@ func (td *TileDecoder) buildAndDecodeCodeBlocks(comp *ComponentDecoder, cbWidth,
 						t1Decoder: decoder,
 					}
 					if td.shouldDecode(info) {
-						td.decodeCodeBlock(comp, cbd, info, actualWidth, actualHeight)
-					} else {
-						cbd.coeffs = td.emptyCoeffs(actualWidth * actualHeight)
+						td.decodeCodeBlock(comp, cbd, info)
 					}
 					codeBlocks = append(codeBlocks, cbd)
 				}
@@ -721,9 +725,9 @@ func (td *TileDecoder) shouldDecode(info cbInfo) bool {
 }
 
 // decodeCodeBlock performs layered or bitplane decoding and applies ROI and normalization.
-// params: comp - component, cbd - code-block decoder, info - cbInfo, actualWidth/Height - block dims
+// params: comp - component, cbd - code-block decoder, info - cbInfo
 // returns: none (cbd.coeffs populated)
-func (td *TileDecoder) decodeCodeBlock(comp *ComponentDecoder, cbd *CodeBlockDecoder, info cbInfo, actualWidth, actualHeight int) {
+func (td *TileDecoder) decodeCodeBlock(comp *ComponentDecoder, cbd *CodeBlockDecoder, info cbInfo) {
 	var err error
 	if len(info.passLengths) > 0 {
 		if t1Dec, ok := cbd.t1Decoder.(interface {
@@ -738,7 +742,6 @@ func (td *TileDecoder) decodeCodeBlock(comp *ComponentDecoder, cbd *CodeBlockDec
 		err = cbd.t1Decoder.DecodeWithBitplane(info.data, cbd.numPasses, info.maxBitplane, 0)
 	}
 	if err != nil {
-		cbd.coeffs = td.emptyCoeffs(actualWidth * actualHeight)
 		return
 	}
 	cbd.coeffs = cbd.t1Decoder.GetData()
@@ -762,14 +765,6 @@ func (td *TileDecoder) decodeCodeBlock(comp *ComponentDecoder, cbd *CodeBlockDec
 			applyInverseGeneralScaling(cbd.coeffs, shiftVal)
 		}
 	}
-}
-
-// emptyCoeffs allocates a zeroed block for a code-block that is not decoded.
-func (td *TileDecoder) emptyCoeffs(n int) []int32 {
-	if td.htj2k {
-		return make([]int32, n)
-	}
-	return planepool.AcquireBlock(n)
 }
 
 // buildPrecinctOrder returns the mapping of precinct index -> ordered list of global code-block indices for each resolution.
@@ -891,6 +886,11 @@ func (td *TileDecoder) assembleSubbands(comp *ComponentDecoder) {
 	// Simply copy all code-blocks at their x0,y0 positions
 	// The encoder has already set the correct x0,y0 for each code-block
 	for _, cb := range comp.codeBlocks {
+		if cb.coeffs == nil {
+			// A block that was not decoded contributes zeros, and the destination
+			// plane already arrives zeroed.
+			continue
+		}
 		x0 := cb.x0
 		y0 := cb.y0
 		x1 := cb.x1

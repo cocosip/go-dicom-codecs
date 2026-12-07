@@ -780,13 +780,30 @@ func (d *Decoder) IsSigned() bool {
 
 // GetPixelData returns interleaved pixel data in a byte array
 // Suitable for use with the Codec interface
-func (d *Decoder) GetPixelData() []byte {
-	if d.components == 1 {
-		// Grayscale
-		return d.getGrayscalePixelData()
+func (d *Decoder) GetPixelData() []byte { return d.GetPixelDataInto(nil) }
+
+// GetPixelDataInto returns the decoded frame packed into storage the caller
+// lends, which lets a frame sink avoid one frame allocation per decode. lend is
+// asked for the exact byte count and may be nil.
+func (d *Decoder) GetPixelDataInto(lend func(int) []byte) []byte {
+	need := d.width * d.height * d.components
+	if d.bitDepth > 8 {
+		need *= 2
 	}
-	// RGB or multi-component
-	return d.getInterleavedPixelData()
+	dst := []byte(nil)
+	if lend != nil {
+		dst = lend(need)
+	}
+	if cap(dst) < need {
+		dst = make([]byte, need)
+	}
+	dst = dst[:need]
+	if d.components == 1 {
+		d.getGrayscalePixelData(dst)
+	} else {
+		d.getInterleavedPixelData(dst)
+	}
+	return dst
 }
 
 // pixelRange returns the inverse DC level shift, the clamp bounds and the depth
@@ -813,35 +830,33 @@ func packSample(v, add, lo, hi int32) int32 {
 	return v
 }
 
-// getGrayscalePixelData returns grayscale pixel data
-func (d *Decoder) getGrayscalePixelData() []byte {
+// getGrayscalePixelData packs grayscale pixel data into result.
+func (d *Decoder) getGrayscalePixelData(result []byte) {
 	numPixels := d.width * d.height
 	add, lo, hi, mask := d.pixelRange()
 	src := d.data[0]
 	whole := numPixels &^ 3
 
 	if d.bitDepth <= 8 {
-		result := make([]byte, numPixels)
 		j2ksimd.ConvertU8(result, src[:whole], add, lo, hi)
 		for i := whole; i < numPixels; i++ {
 			result[i] = byte(packSample(src[i], add, lo, hi))
 		}
-		return result
+		return
 	}
 
 	// 16-bit (or 12-bit stored as 16-bit)
-	result := make([]byte, numPixels*2)
 	j2ksimd.ConvertU16(result, src[:whole], add, lo, hi, mask)
 	for i := whole; i < numPixels; i++ {
 		val := packSample(src[i], add, lo, hi) & mask
 		result[2*i] = byte(val)
 		result[2*i+1] = byte(val >> 8)
 	}
-	return result
 }
 
-// getInterleavedPixelData returns interleaved RGB/multi-component pixel data
-func (d *Decoder) getInterleavedPixelData() []byte {
+// getInterleavedPixelData packs interleaved RGB/multi-component pixel data into
+// result.
+func (d *Decoder) getInterleavedPixelData(result []byte) {
 	numPixels := d.width * d.height
 	components := d.components
 	add, lo, hi, mask := d.pixelRange()
@@ -850,7 +865,6 @@ func (d *Decoder) getInterleavedPixelData() []byte {
 
 	if d.bitDepth <= 8 {
 		// 8-bit per component
-		result := make([]byte, numPixels*components)
 		packed := whole
 		switch {
 		case rct:
@@ -876,11 +890,10 @@ func (d *Decoder) getInterleavedPixelData() []byte {
 				result[i*components+c] = byte(packSample(d.data[c][i], add, lo, hi))
 			}
 		}
-		return result
+		return
 	}
 
 	// 16-bit per component
-	result := make([]byte, numPixels*components*2)
 	packed := whole
 	switch {
 	case rct:
@@ -915,7 +928,6 @@ func (d *Decoder) getInterleavedPixelData() []byte {
 			result[idx+1] = byte(val >> 8)
 		}
 	}
-	return result
 }
 
 // parseROIFromCOMData parses ROI configuration from COM marker data.
