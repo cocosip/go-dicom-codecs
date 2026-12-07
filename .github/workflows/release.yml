@@ -11,6 +11,7 @@ permissions:
 env:
   GO_VERSION: '1.27'
   GO_PACKAGES: ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
+  TEST_PACKAGES: ./codec/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
   MODULE_PATH: github.com/cocosip/go-dicom-codecs
   VERSION: ${{ github.ref_name }}
 
@@ -33,7 +34,7 @@ jobs:
 
       - name: Run tests
         shell: bash
-        run: go test -short -v -ldflags "-X ${{ env.MODULE_PATH }}/internal/version.buildVersion=${{ env.VERSION }}" $GO_PACKAGES
+        run: go test -short -v -ldflags "-X ${{ env.MODULE_PATH }}/internal/version.buildVersion=${{ env.VERSION }}" $TEST_PACKAGES
 
       - name: Build
         shell: bash

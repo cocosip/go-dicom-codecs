@@ -17,6 +17,7 @@ concurrency:
 env:
   GO_VERSION: '1.27'
   GO_PACKAGES: ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
+  TEST_PACKAGES: ./codec/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
   MODULE_PATH: github.com/cocosip/go-dicom-codecs
 
 jobs:
@@ -51,7 +52,7 @@ jobs:
 
       - name: Run tests
         shell: bash
-        run: go test -v -race -short -timeout 30m -ldflags "-X ${{ env.MODULE_PATH }}/internal/version.buildVersion=${{ steps.version.outputs.value }}" ${{ matrix.os == 'ubuntu-latest' && '-coverprofile=coverage.out -covermode=atomic' || '' }} $GO_PACKAGES
+        run: go test -v -race -short -timeout 30m -ldflags "-X ${{ env.MODULE_PATH }}/internal/version.buildVersion=${{ steps.version.outputs.value }}" ${{ matrix.os == 'ubuntu-latest' && '-coverprofile=coverage.out -covermode=atomic' || '' }} $TEST_PACKAGES
 
       - name: Build
         if: matrix.os == 'ubuntu-latest'

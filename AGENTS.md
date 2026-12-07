@@ -9,7 +9,8 @@ This is a Go module for DICOM image codecs. Core interfaces and shared errors li
 - `go mod download` downloads module dependencies.
 - `go mod verify` checks cached dependencies against `go.sum`.
 - `go test ./...` runs the main test set.
-- `go test -race -short -timeout 30m -coverprofile=coverage.out -covermode=atomic ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...` mirrors CI coverage and race checks. Run the performance benchmark locally.
+- `go test -race -short -timeout 30m -coverprofile=coverage.out -covermode=atomic ./codec/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...` mirrors CI coverage and race checks. Run the performance benchmark locally.
+- `examples/` holds demo programs only and must not contain unit tests; CI compiles it but does not run tests there.
 - `go vet ./...` runs static vet checks.
 - `golangci-lint run --timeout=10m ./...` runs the configured lint suite.
 
