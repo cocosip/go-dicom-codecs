@@ -1,5 +1,5 @@
-github.com/cocosip/go-dicom v1.2.1 h1:nuW0baQoJqUCid4vTwnGAIFyHKVsfeT2d5LYtGJeNz8=
-github.com/cocosip/go-dicom v1.2.1/go.mod h1:NSkxvEOlMXy1Fv9m3FloN1jNIdcXNP7wGT3a2nwLDzE=
+github.com/cocosip/go-dicom v1.2.2 h1:am/sBraRM5jngnDp+B0AwiGICpnnF/BWN9o6SIiEAXk=
+github.com/cocosip/go-dicom v1.2.2/go.mod h1:NSkxvEOlMXy1Fv9m3FloN1jNIdcXNP7wGT3a2nwLDzE=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
 golang.org/x/text v0.44.0 h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=
