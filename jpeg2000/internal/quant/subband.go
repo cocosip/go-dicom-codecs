@@ -44,7 +44,6 @@ func QuantizeFloatSubbands(coeffs []float32, stride int, subbands []Subband, ste
 		if hasStep {
 			step = stepSizes[sb.Index]
 		}
-		step32 := float32(step)
 		for y := 0; y < sb.Height; y++ {
 			row := (sb.OffsetY+y)*stride + sb.OffsetX
 			if row >= len(coeffs) {
@@ -66,9 +65,13 @@ func QuantizeFloatSubbands(coeffs []float32, stride int, subbands []Subband, ste
 				}
 				continue
 			}
-			for x := range dst {
-				dst[x] = int32(math.RoundToEven(float64((src[x] / step32) * scale)))
-			}
+		for x := range dst {
+			// The reference divides in double precision, scales, converts to
+			// float32, and only then rounds to nearest even (SSE cvt). Dividing
+			// in float32 instead can cross a .5 boundary by one ULP.
+			scaled := float32(float64(src[x]) / step * float64(scale))
+			dst[x] = int32(math.RoundToEven(float64(scaled)))
+		}
 		}
 	}
 	return out
