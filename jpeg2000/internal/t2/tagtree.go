@@ -212,6 +212,53 @@ func (tt *TagTree) SetValue(x, y, value int) {
 	}
 }
 
+// SetLeaf stores a leaf value without touching the parents. Paired with
+// RebuildAliasedParents it reproduces the reference's parent computation,
+// which reads the four children through a flat ceil-width stride and therefore
+// aliases across rows when a level has an odd width.
+func (tt *TagTree) SetLeaf(x, y, value int) {
+	if x < 0 || x >= tt.width || y < 0 || y >= tt.height {
+		return
+	}
+	off := tt.data[tt.levels]
+	idx := y*tt.width + x
+	if off+idx < len(tt.nodes) && value < tt.nodes[off+idx] {
+		tt.nodes[off+idx] = value
+	}
+}
+
+// RebuildAliasedParents recomputes every level above the leaves from the level
+// below, reading children with the reference's flat stride.
+func (tt *TagTree) RebuildAliasedParents() {
+	for l := 1; l < tt.levels; l++ {
+		w := tt.data[l]
+		base := tt.data[tt.levels+l]
+		pbase := tt.data[tt.levels+l-1]
+		pw := tt.data[l-1]
+		next := len(tt.nodes)
+		if l+1 < tt.levels {
+			next = tt.data[tt.levels+l+1]
+		}
+		h := (next - base) / w
+		ph := (base - pbase) / pw
+		pcount := pw * ph
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				best := 999
+				for dy := 0; dy < 2; dy++ {
+					for dx := 0; dx < 2; dx++ {
+						idx := (2*x + dx) + (2*y+dy)*pw
+						if idx >= 0 && idx < pcount && tt.nodes[pbase+idx] < best {
+							best = tt.nodes[pbase+idx]
+						}
+					}
+				}
+				tt.nodes[base+y*w+x] = best
+			}
+		}
+	}
+}
+
 // Reset resets all node states and values (for decoding a new packet or resetting the tree)
 // Matches the reference's tgt_reset behavior
 func (tt *TagTree) Reset() {

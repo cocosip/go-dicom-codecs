@@ -172,7 +172,11 @@ func (pe *PacketEncoder) preparePacketHeaderPrecinct(precinct *Precinct, layer i
 		if !cb.Included {
 			included, _, _ := pe.layerContribution(cb, layer)
 			if included {
-				precinct.InclTree.SetValue(cb.CBX, cb.CBY, layer)
+				if pe.htHeaders {
+					precinct.InclTree.SetLeaf(cb.CBX, cb.CBY, layer)
+				} else {
+					precinct.InclTree.SetValue(cb.CBX, cb.CBY, layer)
+				}
 			}
 		}
 		if layer == 0 {
@@ -183,9 +187,15 @@ func (pe *PacketEncoder) preparePacketHeaderPrecinct(precinct *Precinct, layer i
 				if included, _, _ := pe.layerContribution(cb, 0); !included {
 					zbp = 0
 				}
+				precinct.ZBPTree.SetLeaf(cb.CBX, cb.CBY, zbp)
+				continue
 			}
 			precinct.ZBPTree.SetValue(cb.CBX, cb.CBY, zbp)
 		}
+	}
+	if pe.htHeaders {
+		precinct.InclTree.RebuildAliasedParents()
+		precinct.ZBPTree.RebuildAliasedParents()
 	}
 }
 

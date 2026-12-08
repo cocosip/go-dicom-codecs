@@ -78,10 +78,10 @@ var frozenEncode = []frozenRecord{
 	{fixtureRGB8Odd, profileJ2KLossless, true, "64bc4babf07a951e6d55dca60e52b65044c3ae17aa4ad2fdc5ec72dbfb276ec9"},
 	{fixtureMono12Detail, profileJ2KLossy, true, "7872fdcf3aea31aa3eee8e47122aa5564a02ac6f962d217120b25b19d5019c6b"},
 	{fixtureRGB8Odd, profileJ2KLossy, true, "f2256579730e9aeef918ffd9e7851a7649e12501d68c7f6272eb1b489442b269"},
-	{fixtureMono12Smooth, profileHTJ2KLossless, true, "3003c2e102eb1afb4d625b87816aa705c0f858f4512c5b20641a1126554ae2f1"},
+	{fixtureMono12Smooth, profileHTJ2KLossless, true, "51c8a9c41d0699d8822d403fc158060edb76d5abe9f412715a2d0ad94cd26d30"},
 	{fixtureMono16Signed, profileHTJ2KLossless, true, "e0a1b7846695a98f3a2f6cb9b48b083334535f2270f723d53d3c0b788ca5eb5e"},
-	{fixtureMono12Smooth, profileHTJ2KRPCL, true, "3003c2e102eb1afb4d625b87816aa705c0f858f4512c5b20641a1126554ae2f1"},
-	{fixtureMono12Smooth, profileHTJ2KLossy, true, "5068eb93577506fdd77025551074f0f9ae5be609e549453e157c6881ffe5e5a3"},
+	{fixtureMono12Smooth, profileHTJ2KRPCL, true, "51c8a9c41d0699d8822d403fc158060edb76d5abe9f412715a2d0ad94cd26d30"},
+	{fixtureMono12Smooth, profileHTJ2KLossy, true, "ef42a2f15f12cf546d577b61bdaa9aaebc67b46096991b118bf562594b678bf3"},
 }
 
 // losslessProfiles reconstruct exactly; a round trip must be bit-identical.
