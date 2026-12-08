@@ -214,7 +214,7 @@ func referenceCommentText(payload []byte) (string, bool) {
 // and passes the same text to this module's encoder. The comparison then
 // reports a difference only where the coded bytes differ, not where each
 // encoder names itself.
-func (j job) alignReferenceComment(ctx context.Context, input frame, ref *referenceClient) (job, error) {
+func (j job) alignReferenceComment(input frame, ref *referenceClient) (job, error) {
 	if ref == nil || !j.encode || !j.isJPEG2000Family() {
 		return j, nil
 	}
@@ -253,7 +253,7 @@ func (j job) measure(ctx context.Context, input frame, kind string, runs, rounds
 		operation = "encode"
 	}
 	row := []string{operation, j.settings, kind, digest(input.data), "", "", "", "", "", "", "", "", ""}
-	aligned, alignErr := j.alignReferenceComment(ctx, input, ref)
+	aligned, alignErr := j.alignReferenceComment(input, ref)
 	if alignErr != nil {
 		return row, alignErr
 	}

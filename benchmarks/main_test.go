@@ -37,11 +37,14 @@ func TestNativeReferenceFrameProtocol(t *testing.T) {
 	}
 }
 
-const flagCodec = "-codec"
+const (
+	flagCodec = "-codec"
+	flagCase  = "-case"
+)
 
 func TestEmbeddedBenchmarkFixture(t *testing.T) {
 	var output bytes.Buffer
-	err := run(context.Background(), []string{flagCodec, familyRLE, "-case", fixtureMono8Flat, "-runs", "1"}, &output)
+	err := run(context.Background(), []string{flagCodec, familyRLE, flagCase, fixtureMono8Flat, "-runs", "1"}, &output)
 	if err != nil || !strings.Contains(output.String(), "mono8-flat,0,rle") {
 		t.Fatalf("embedded fixture run: %v\n%s", err, &output)
 	}
@@ -51,7 +54,7 @@ func TestEmbeddedBenchmarkFixture(t *testing.T) {
 // median over rounds is not just the first round repeated.
 func TestRoundsRepeatSamples(t *testing.T) {
 	var output bytes.Buffer
-	err := run(context.Background(), []string{flagCodec, familyRLE, "-case", fixtureMono8Flat, "-runs", "2", "-rounds", "3"}, &output)
+	err := run(context.Background(), []string{flagCodec, familyRLE, flagCase, fixtureMono8Flat, "-runs", "2", "-rounds", "3"}, &output)
 	if err != nil {
 		t.Fatalf("rounds run: %v\n%s", err, &output)
 	}
@@ -169,7 +172,7 @@ func TestFramesCommandWritesFixturePayload(t *testing.T) {
 	const inputSHA256 = "1f5f1b1c1a57606a55d7e4212ee2655c8205b45e264bd55057f7388c258deef8"
 	dir := t.TempDir()
 	var output bytes.Buffer
-	err := run(context.Background(), []string{"frames", "-case", fixtureMono8Flat, "-frame", "0", "-out", dir}, &output)
+	err := run(context.Background(), []string{"frames", flagCase, fixtureMono8Flat, "-frame", "0", "-out", dir}, &output)
 	if err != nil {
 		t.Fatalf("frames run: %v\n%s", err, &output)
 	}
