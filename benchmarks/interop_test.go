@@ -77,7 +77,7 @@ var frozenEncode = []frozenRecord{
 	{"mono14", profileJ2KLossless, true, "8ff8ba233c8f0caad780acc3b36e06697e9993f54d4c96a7f9bb80b2d677a884"},
 	{fixtureRGB8Odd, profileJ2KLossless, true, "64bc4babf07a951e6d55dca60e52b65044c3ae17aa4ad2fdc5ec72dbfb276ec9"},
 	{fixtureMono12Detail, profileJ2KLossy, true, "7872fdcf3aea31aa3eee8e47122aa5564a02ac6f962d217120b25b19d5019c6b"},
-	{fixtureRGB8Odd, profileJ2KLossy, true, "f2256579730e9aeef918ffd9e7851a7649e12501d68c7f6272eb1b489442b269"},
+	{fixtureRGB8Odd, profileJ2KLossy, true, "dd8210fa75ccc07dde7b12a4f8930de60e1bf5a199ab289683ce77430aff4fe0"},
 	{fixtureMono12Smooth, profileHTJ2KLossless, true, "51c8a9c41d0699d8822d403fc158060edb76d5abe9f412715a2d0ad94cd26d30"},
 	{fixtureMono16Signed, profileHTJ2KLossless, true, "e0a1b7846695a98f3a2f6cb9b48b083334535f2270f723d53d3c0b788ca5eb5e"},
 	{fixtureMono12Smooth, profileHTJ2KRPCL, true, "51c8a9c41d0699d8822d403fc158060edb76d5abe9f412715a2d0ad94cd26d30"},

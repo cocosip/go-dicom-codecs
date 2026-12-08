@@ -213,9 +213,9 @@ func (mqe *MQEncoder) GetBuffer() []byte {
 // NumBytes returns the current number of bytes in the output buffer
 // This is used for rate tracking in multi-layer encoding (following reference)
 func (mqe *MQEncoder) NumBytes() int {
-	if mqe.bp < mqe.start {
-		return 0
-	}
+	// The reference points bp one slot before the buffer start, so before the
+	// first byte is emitted the difference is -1. Adding the three-byte padding
+	// then wraps to a rate of 2, which the packet header records as is.
 	return mqe.bp - mqe.start
 }
 
