@@ -63,7 +63,7 @@ decode 9.2 ms (29 MB/s).
 ## Interoperability
 
 Checked with `go run ./benchmarks -codec jpegls -reference <adapter>` against
-the CharLS implementation used by fo-dicom.Codecs:
+the JPEG-LS reference implementation used by fo-dicom.Codecs:
 
 - Every encoded stream is byte-identical to the reference encoder
   (`encoded_bytes_equal=true`), including 12-bit, 16-bit signed, and
@@ -84,7 +84,7 @@ also what fo-dicom writes for interleaved pixel data. See the
 - Restart markers are skipped without resetting the coding state, so streams
   that use restart intervals are not decoded correctly.
 - Mapping table (LSE type 2/3) segments are not applied.
-- Roughly 2.4-3.5 times slower than the C++ CharLS implementation; see the
+- Roughly 2.4-3.5 times slower than the C++ the JPEG-LS reference implementation; see the
   validation guide for per-case ratios.
 
 ## References

@@ -29,6 +29,6 @@ func TestEncodeCodeBlockLengthsUsesPassTermFlags(t *testing.T) {
 	encodeCodeBlockLengths(bw, cb, 7, 0, 2, false, []int{3, 4})
 
 	if bw.writeBitsCalls != 2 {
-		t.Fatalf("OpenJPEG writes one length segment at pass.term and one at layer end, got %d", bw.writeBitsCalls)
+		t.Fatalf("reference writes one length segment at pass.term and one at layer end, got %d", bw.writeBitsCalls)
 	}
 }

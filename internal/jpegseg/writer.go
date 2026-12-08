@@ -63,7 +63,7 @@ func (w *Writer) WriteJFIFAPP0() error {
 }
 
 // WriteAdobeAPP14 writes the Adobe application marker that identifies a
-// three-component frame as RGB. libjpeg writes version 100 with no flags and a
+// three-component frame as RGB. JPEG reference writes version 100 with no flags and a
 // colour transform of zero, which is why the raw components stay untransformed.
 func (w *Writer) WriteAdobeAPP14() error {
 	return w.WriteSegment(MarkerAPP14, []byte{

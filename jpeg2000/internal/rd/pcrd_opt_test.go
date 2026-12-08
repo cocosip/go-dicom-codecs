@@ -163,7 +163,7 @@ func TestSelectThresholdUsesDBLEpsilonMargin(t *testing.T) {
 	selected := selectThreshold(passes, []int{0}, threshold)
 
 	if got := selected[0]; got != 1 {
-		t.Fatalf("selected passes = %d, want 1 for OpenJPEG DBL_EPSILON threshold margin", got)
+		t.Fatalf("selected passes = %d, want 1 for reference DBL_EPSILON threshold margin", got)
 	}
 }
 
@@ -176,7 +176,7 @@ func TestThresholdUsesPassRateNotActualBytes(t *testing.T) {
 	selected := selectThreshold(passes, []int{0}, 0.8)
 
 	if got := selected[0]; got != 1 {
-		t.Fatalf("selected passes = %d, want 1 when using OpenJPEG pass->rate slopes", got)
+		t.Fatalf("selected passes = %d, want 1 when using reference pass->rate slopes", got)
 	}
 }
 

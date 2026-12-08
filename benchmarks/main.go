@@ -54,9 +54,9 @@ func profiles() []profile {
 			[]string{fixtureMono12Detail, fixtureMono16Signed, fixtureRGB8Odd}, []string{fixtureMono12Detail, fixtureRGB8Odd, "ref-jls80"}, 0},
 		{familyJPEGLS, profileJPEGLSNear, "near=3", nearlossless.NewJPEGLSNearLosslessCodec(3), nil,
 			[]string{fixtureMono12Detail, "mono10-inverted", fixtureRGB8Odd}, []string{fixtureMono12Detail, fixtureRGB8Odd, "ref-jls81"}, 3},
-		{"jpeg2000", profileJ2KLossless, "reversible=5/3; levels=5; progression=LRCP", j2klossless.NewCodec(), nil,
+		{familyJPEG2000, profileJ2KLossless, "reversible=5/3; levels=5; progression=LRCP", j2klossless.NewCodec(), nil,
 			[]string{fixtureMono12Detail, "mono14", fixtureRGB8Odd}, []string{"ref-j2k90"}, 0},
-		{"jpeg2000", profileJ2KLossy, "irreversible=9/7; levels=5; rate=16; layers=1; progression=LRCP", j2klossy.NewCodecWithRate(16),
+		{familyJPEG2000, profileJ2KLossy, "irreversible=9/7; levels=5; rate=16; layers=1; progression=LRCP", j2klossy.NewCodecWithRate(16),
 			j2klossy.NewLossyParameters().WithRateLevels([]int{16}),
 			[]string{fixtureMono12Detail, fixtureRGB8Odd}, []string{"ref-j2k91"}, -1},
 		{familyHTJ2K, profileHTJ2KLossless, "reversible=5/3; levels=5; block=64x64; progression=RPCL", htj2k.NewLosslessCodec(), nil,
@@ -103,6 +103,8 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 			return runExtract(ctx, args[1:], output)
 		case "verify":
 			return runVerify(ctx, args[1:], output)
+		case "frames":
+			return runFrames(ctx, args[1:], output)
 		}
 	}
 	opts, err := parseOptions(args)

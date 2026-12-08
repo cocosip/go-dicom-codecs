@@ -7,7 +7,7 @@ import (
 )
 
 // PassData represents encoded data for a single coding pass
-// Following OpenJPEG's design: rate is cumulative bytes, len is incremental
+// Following the reference's design: rate is cumulative bytes, len is incremental
 type PassData struct {
 	PassIndex   int     // Index of this pass (0-based)
 	Bitplane    int     // Bit-plane this pass belongs to
@@ -15,13 +15,13 @@ type PassData struct {
 	Rate        int     // Cumulative bytes for R-D optimization (includes rate_extra_bytes)
 	ActualBytes int     // Actual cumulative bytes in buffer (for slicing data)
 	Len         int     // Length of this pass in bytes (Rate[i] - Rate[i-1])
-	Terminated  bool    // OpenJPEG pass->term flag
+	Terminated  bool    // reference pass->term flag
 	Distortion  float64 // Cumulative distortion (for rate-distortion optimization)
 }
 
 // EncodeLayered encodes a code-block with per-pass data separation
 // This enables layer allocation for quality-progressive encoding
-// Following OpenJPEG's implementation
+// Following the reference's implementation
 //
 // Parameters:
 // - data: coefficient data to encode
@@ -55,7 +55,7 @@ func (t1 *Encoder) EncodeLayered(data []int32, numPasses int, roishift int, _ []
 	// Initialize MQ encoder
 	t1.mqe = mqc.NewMQEncoder(NUMCONTEXTS)
 
-	// Set initial context states (match OpenJPEG's opj_mqc_setstate calls)
+	// Set initial context states (match the reference's mqc_setstate calls)
 	// These initial states optimize encoding by providing better probability estimates
 	// State byte format: bits 0-6 = state number, bit 7 = MPS value
 	t1.mqe.SetContextState(CTXUNI, 46) // Uniform context: state 46, MPS=0
@@ -67,7 +67,7 @@ func (t1 *Encoder) EncodeLayered(data []int32, numPasses int, roishift int, _ []
 
 	cumDistReduction := 0.0
 
-	// Encode passes using OpenJPEG sequencing.
+	// Encode passes using reference sequencing.
 	passIdx := 0
 	passType := 2
 	prevTerminated := false

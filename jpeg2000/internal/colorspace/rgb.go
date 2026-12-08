@@ -1,7 +1,7 @@
 package colorspace
 
 // RGBToYCbCr converts RGB to JPEG 2000 ICT components (no 128 offset).
-// Input is expected to be level-shifted/signed, matching OpenJPEG's MCT.
+// Input is expected to be level-shifted/signed, matching the reference's MCT.
 func RGBToYCbCr(r, g, b int32) (y, cb, cr int32) {
 	return ICTForward(r, g, b)
 }

@@ -76,14 +76,14 @@ type Parameters[O orderType, M modeCarrier] struct {
 	NumLevels int
 
 	// AllowMCT controls whether a multi-component transform (RCT/ICT or custom MCT) is applied.
-	// OpenJPEG enables MCT for RGB only when AllowMCT is true.
+	// reference enables MCT for RGB only when AllowMCT is true.
 	AllowMCT bool
 
-	// Rate is the fo-dicom/OpenJPEG style target rate parameter.
+	// Rate is the fo-dicom/reference style target rate parameter.
 	// Effective target ratio ~= Rate * BitsStored / BitsAllocated.
 	Rate int
 
-	// RateLevels is the fo-dicom/OpenJPEG layer ladder used with Rate.
+	// RateLevels is the fo-dicom/reference layer ladder used with Rate.
 	// Default: [1280, 640, 320, 160, 80, 40, 20, 10, 5].
 	RateLevels []int
 
@@ -101,7 +101,7 @@ type Parameters[O orderType, M modeCarrier] struct {
 	UsePCRDOpt bool
 
 	// AppendLosslessLayer adds a final lossless layer (rate=0) after target-rate layers,
-	// mirroring OpenJPEG behavior when Rate>0 in lossless syntax. Default: false.
+	// mirroring reference behavior when Rate>0 in lossless syntax. Default: false.
 	AppendLosslessLayer bool
 
 	// Comment overrides the COM marker text written in the main header.
@@ -531,13 +531,13 @@ func (p *Parameters[O, M]) WithAllowMCT(allow bool) *Parameters[O, M] {
 	return p
 }
 
-// WithRate sets fo-dicom/OpenJPEG style rate and returns the parameters for chaining.
+// WithRate sets fo-dicom/reference style rate and returns the parameters for chaining.
 func (p *Parameters[O, M]) WithRate(rate int) *Parameters[O, M] {
 	p.Rate = rate
 	return p
 }
 
-// WithRateLevels sets fo-dicom/OpenJPEG style rate levels and returns the parameters for chaining.
+// WithRateLevels sets fo-dicom/reference style rate levels and returns the parameters for chaining.
 func (p *Parameters[O, M]) WithRateLevels(levels []int) *Parameters[O, M] {
 	p.RateLevels = levels
 	return p
@@ -622,7 +622,7 @@ func (p *Parameters[O, M]) WithMCTBindings(bindings []j2kparams.MCTBindingParams
 	return p
 }
 
-// DefaultRateLevels returns a fresh copy of the default fo-dicom/OpenJPEG
+// DefaultRateLevels returns a fresh copy of the default fo-dicom/reference
 // layer ladder.
 func DefaultRateLevels() []int {
 	return []int{1280, 640, 320, 160, 80, 40, 20, 10, 5}

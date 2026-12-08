@@ -2,7 +2,7 @@ package block
 
 // MEL (Magnitude Exponent Likelihood) encoder/decoder.
 // Implements the 13-state adaptive run-length coder from ISO/IEC 15444-15:2019
-// (aligned with OpenJPH mel_encode/mel_decode behavior).
+// (aligned with HT engine mel_encode/mel_decode behavior).
 
 // MELEncoder implements the MEL encoder for HTJ2K block coding.
 // Byte stuffing: if the emitted byte is 0xFF, the next byte carries only 7 bits.
@@ -84,7 +84,7 @@ func (m *MELEncoder) Flush() []byte {
 
 // FlushForFusion finalizes the MEL stream and returns data for MEL/VLC fusion
 // Returns: data bytes, last byte, number of used bits in last byte
-// Reference: OpenJPH ojph_block_encoder.cpp lines 420-446
+// Reference: HT engine block_encoder.cpp lines 420-446
 func (m *MELEncoder) FlushForFusion() ([]byte, uint8, int) {
 	if m.run > 0 {
 		m.EncodeBit(1)
@@ -134,7 +134,7 @@ func (m *MELEncoder) Reset() {
 	m.threshold = 1
 }
 
-// MELDecoder mirrors OpenJPH mel_decode behavior and expands runs into symbols.
+// MELDecoder mirrors HT engine mel_decode behavior and expands runs into symbols.
 type MELDecoder struct {
 	data []byte
 	pos  int

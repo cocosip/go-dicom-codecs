@@ -131,12 +131,133 @@ func digest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+// isJPEG2000Family reports whether a row is a JPEG 2000 codestream, whose
+// encoder-identity COM segment is metadata rather than coded data.
+func (j job) isJPEG2000Family() bool {
+	return j.family == familyJPEG2000 || j.family == familyHTJ2K
+}
+
+// stripMainHeaderComments removes COM marker segments from the JPEG 2000 main
+// header, so the coded bytes can be compared without either encoder's identity
+// string. It returns the input unchanged when the stream does not parse as a
+// main header, which keeps a malformed stream from passing as equal.
+func stripMainHeaderComments(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	i := 0
+	for i+2 <= len(data) {
+		if data[i] != 0xFF {
+			return data
+		}
+		marker := data[i+1]
+		if marker == 0x4F { // SOC carries no length
+			out = append(out, data[i:i+2]...)
+			i += 2
+			continue
+		}
+		if marker == 0x90 { // SOT ends the main header
+			break
+		}
+		if i+4 > len(data) {
+			return data
+		}
+		length := int(binary.BigEndian.Uint16(data[i+2 : i+4]))
+		if length < 2 || i+2+length > len(data) {
+			return data
+		}
+		if marker != 0x64 { // COM
+			out = append(out, data[i:i+2+length]...)
+		}
+		i += 2 + length
+	}
+	return append(out, data[i:]...)
+}
+
+// mainHeaderCommentPayload returns the first COM segment payload of the main
+// header, without the marker and length words.
+func mainHeaderCommentPayload(data []byte) ([]byte, bool) {
+	for i := 0; i+4 <= len(data); {
+		if data[i] != 0xFF {
+			return nil, false
+		}
+		marker := data[i+1]
+		if marker == 0x4F { // SOC
+			i += 2
+			continue
+		}
+		if marker == 0x90 { // SOT ends the main header
+			return nil, false
+		}
+		length := int(binary.BigEndian.Uint16(data[i+2 : i+4]))
+		if length < 2 || i+2+length > len(data) {
+			return nil, false
+		}
+		if marker == 0x64 { // COM
+			return data[i+4 : i+2+length], true
+		}
+		i += 2 + length
+	}
+	return nil, false
+}
+
+// referenceCommentText converts a reference COM payload into the comment this
+// module's encoder must be given. The payload starts with the two-byte
+// registration value 0x0001, which both writers emit themselves, so only the
+// text after it is configured.
+func referenceCommentText(payload []byte) (string, bool) {
+	if len(payload) < 3 || payload[0] != 0 || payload[1] != 1 {
+		return "", false
+	}
+	return string(payload[2:]), true
+}
+
+// alignReferenceComment reads the COM text the reference writes for this frame
+// and passes the same text to this module's encoder. The comparison then
+// reports a difference only where the coded bytes differ, not where each
+// encoder names itself.
+func (j job) alignReferenceComment(ctx context.Context, input frame, ref *referenceClient) (job, error) {
+	if ref == nil || !j.encode || !j.isJPEG2000Family() {
+		return j, nil
+	}
+	reference, _, err := ref.measure(j.codec.TransferSyntax().UID().UID(), input, true, 0)
+	if err != nil {
+		return j, err
+	}
+	payload, ok := mainHeaderCommentPayload(reference.data)
+	if !ok {
+		return j, nil
+	}
+	comment, ok := referenceCommentText(payload)
+	if !ok {
+		return j, nil
+	}
+	params := j.params
+	if params == nil {
+		params = j.codec.DefaultParameters()
+	}
+	if params == nil {
+		return j, nil
+	}
+	cloned := params.Clone()
+	setter, ok := cloned.(interface{ SetParameter(string, interface{}) })
+	if !ok {
+		return j, nil
+	}
+	setter.SetParameter("comment", comment)
+	j.params = cloned
+	return j, nil
+}
+
 func (j job) measure(ctx context.Context, input frame, kind string, runs, rounds int, ref *referenceClient) ([]string, error) {
 	operation := "decode"
 	if j.encode {
 		operation = "encode"
 	}
 	row := []string{operation, j.settings, kind, digest(input.data), "", "", "", "", "", "", "", "", ""}
+	aligned, alignErr := j.alignReferenceComment(ctx, input, ref)
+	if alignErr != nil {
+		return row, alignErr
+	}
+	j = aligned
 	wantReference := ref != nil
 	if j.family == familyRLE {
 		ref = nil
@@ -207,6 +328,13 @@ func (j job) checkEncoders(ctx context.Context, ref *referenceClient, source, go
 	if ref != nil {
 		equal := bytes.Equal(goOutput.data, referenceOutput.data)
 		checks = append(checks, fmt.Sprintf("encoded_bytes_equal=%t", equal))
+		if j.isJPEG2000Family() {
+			// The COM segment names the encoder, not the coded image. Report the
+			// comparison without it so a matching codestream is not hidden by a
+			// difference the caller can only reproduce by copying that identity.
+			checks = append(checks, fmt.Sprintf("encoded_bytes_equal_without_com=%t",
+				bytes.Equal(stripMainHeaderComments(goOutput.data), stripMainHeaderComments(referenceOutput.data))))
+		}
 		streams = append(streams, stream{"reference", referenceOutput})
 	}
 	validate := func(decoder, producer string, output frame, err error) {

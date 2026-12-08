@@ -76,7 +76,7 @@ func (d *UVLCDecoder) DecodeUnsignedResidualSecondQuad() (uint32, error) {
 	return uint32(ubit) + 1, nil
 }
 
-// DecodePair decodes U-VLC for a quad pair using OpenJPH tables.
+// DecodePair decodes U-VLC for a quad pair using HT engine tables.
 // params: uOff0/uOff1 - u_off flags for quads; initialPair - is initial row; melEvent - MEL flag
 // returns: u0, u1 and error
 func (d *UVLCDecoder) DecodePair(uOff0, uOff1 uint8, initialPair bool, melEvent int) (uint32, uint32, error) {

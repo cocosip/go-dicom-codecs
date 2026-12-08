@@ -105,7 +105,7 @@ func Encode(pixelData []byte, width, height, components, bitDepth, predictor int
 	return buf.Bytes(), nil
 }
 
-// componentID returns the component identifier libjpeg writes for the frame:
+// componentID returns the component identifier JPEG reference writes for the frame:
 // the ASCII colour letter for a three-component frame, otherwise one.
 func (enc *Encoder) componentID(index int) byte {
 	if enc.components == 1 {

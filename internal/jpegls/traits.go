@@ -1,6 +1,6 @@
 package jpegls
 
-// Traits captures derived JPEG-LS parameters (CharLS defaults).
+// Traits captures derived JPEG-LS parameters (the JPEG-LS reference defaults).
 type Traits struct {
 	MaxVal int
 	Near   int
@@ -29,8 +29,8 @@ func NewTraits(maxVal, near, reset int) Traits {
 	}
 }
 
-// ComputeReconstructedSample matches CharLS compute_reconstructed_sample.
-// CharLS: fix_reconstructed_value(predicted_value + dequantize(error_value))
+// ComputeReconstructedSample matches the JPEG-LS reference compute_reconstructed_sample.
+// the JPEG-LS reference: fix_reconstructed_value(predicted_value + dequantize(error_value))
 func (t Traits) ComputeReconstructedSample(prediction, errorValue int) int {
 	// First dequantize the error
 	dequantized := t.dequantize(errorValue)
@@ -39,7 +39,7 @@ func (t Traits) ComputeReconstructedSample(prediction, errorValue int) int {
 	return t.fixReconstructedValue(prediction + dequantized)
 }
 
-// fixReconstructedValue matches CharLS fix_reconstructed_value (default_traits.h:140-152)
+// fixReconstructedValue matches the JPEG-LS reference fix_reconstructed_value (default_traits.h:140-152)
 func (t Traits) fixReconstructedValue(value int) int {
 	// Lossless power-of-two optimization
 	rangeIsPowerOfTwo := (t.MaxVal+1)&t.MaxVal == 0
@@ -59,12 +59,12 @@ func (t Traits) fixReconstructedValue(value int) int {
 	return t.correctPrediction(value)
 }
 
-// dequantize matches CharLS dequantize (default_traits.h:135-138)
+// dequantize matches the JPEG-LS reference dequantize (default_traits.h:135-138)
 func (t Traits) dequantize(errorValue int) int {
 	return errorValue * (2*t.Near + 1)
 }
 
-// correctPrediction matches CharLS correct_prediction (default_traits.h:83-89)
+// correctPrediction matches the JPEG-LS reference correct_prediction (default_traits.h:83-89)
 func (t Traits) correctPrediction(predicted int) int {
 	// if ((predicted & maximum_sample_value) == predicted) return predicted;
 	if (predicted & t.MaxVal) == predicted {
@@ -79,9 +79,9 @@ func (t Traits) correctPrediction(predicted int) int {
 	return t.MaxVal
 }
 
-// CorrectPrediction clamps prediction to [0, MaxVal] (CharLS correct_prediction).
+// CorrectPrediction clamps prediction to [0, MaxVal] (the JPEG-LS reference correct_prediction).
 func (t Traits) CorrectPrediction(pred int) int {
-	// CharLS uses clamping, not wrapping, even for power-of-two ranges
+	// the JPEG-LS reference uses clamping, not wrapping, even for power-of-two ranges
 	if pred < 0 {
 		return 0
 	}
@@ -102,7 +102,7 @@ func (t Traits) ModuloRange(errorValue int) int {
 	return errorValue
 }
 
-// MapErrorValue maps signed error to non-negative (CharLS map_error_value).
+// MapErrorValue maps signed error to non-negative (the JPEG-LS reference map_error_value).
 func (t Traits) MapErrorValue(err int) int {
 	if err >= 0 {
 		return 2 * err
@@ -148,7 +148,7 @@ func (t Traits) QuantizeGradient(d int) int {
 }
 
 // IsNear checks if two values are within NEAR distance.
-// Matches CharLS is_near (default_traits.h:66-69)
+// Matches the JPEG-LS reference is_near (default_traits.h:66-69)
 func (t Traits) IsNear(lhs, rhs int) bool {
 	diff := lhs - rhs
 	if diff < 0 {
@@ -157,7 +157,7 @@ func (t Traits) IsNear(lhs, rhs int) bool {
 	return diff <= t.Near
 }
 
-// ComputeErrorValue matches CharLS compute_error_value (default_traits.h:55-58)
+// ComputeErrorValue matches the JPEG-LS reference compute_error_value (default_traits.h:55-58)
 // Returns: modulo_range(quantize(e))
 func (t Traits) ComputeErrorValue(e int) int {
 	// quantize
@@ -166,7 +166,7 @@ func (t Traits) ComputeErrorValue(e int) int {
 	return t.ModuloRange(quantized)
 }
 
-// quantize matches CharLS quantize (default_traits.h:127-133)
+// quantize matches the JPEG-LS reference quantize (default_traits.h:127-133)
 func (t Traits) quantize(errorValue int) int {
 	if t.Near == 0 {
 		return errorValue

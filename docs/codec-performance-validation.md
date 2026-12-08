@@ -23,9 +23,11 @@ $streams = '.cache/benchmarks/streams'
 ```
 
 `-buildvcs=false` keeps the module version out of the build info. Without it a
-`go build` stamps a VCS pseudo-version, the JPEG 2000 and HTJ2K `COM` marker
-text changes, and the encoded hashes stop matching the pinned values in
-`benchmarks/interop_test.go`.
+`go build` stamps a VCS pseudo-version, the default JPEG 2000 and HTJ2K `COM`
+marker text changes, and the encoded hashes stop matching the pinned values in
+`benchmarks/interop_test.go`. That text is a parameter, not a constant:
+`WithComment` on any JPEG 2000 parameter type replaces it, and an empty value
+falls back to `jpeg2000.DefaultComment()`, which reads the module version.
 
 `-fixtures` optionally selects a local directory with the same fixture names.
 `-codec` accepts a family
@@ -36,12 +38,83 @@ It covers grayscale, RGB, palette, odd dimensions, signed samples, 8- to
 16-bit precision, both selected frames of `mono12-smooth`, JPEG-LS RGB encode
 rows, and line-interleaved JPEG-LS reference streams.
 
-Each operation gets one warm-up and five timed samples by default. A sample
-batches calls until it reaches 10 ms or 256 calls. The CSV records
-nanoseconds per call, the median, sample times, and SHA-256 for the input and
-output. File I/O, DICOM parsing, per-call input copies and output setup,
-hashing, and correctness checks happen outside the timers. Go calls the
-codec's frame API directly.
+Each operation gets one warm-up and `-runs` timed samples by default. Every
+sample is a single codec call, timed the way the C/C++ adapter times its own
+calls, and the storage a decoder grows is carried into the next call so
+allocation is not measured as codec work. The CSV records nanoseconds per call,
+the median, the sample times, and SHA-256 for the input and output. File I/O,
+DICOM parsing, per-call input copies and output setup, hashing, and correctness
+checks happen outside the timers. Go calls the codec's frame API directly.
+
+### Extract a fixture's pixel data
+
+The fixtures are reduced DICOM datasets, not raw frames: each holds the pixel
+module and the selected full frames. `frames` writes the payload the matrix
+feeds to a codec, through the same loader the benchmark uses
+([`benchmarks/frame.go`](../benchmarks/frame.go)), so its SHA-256 equals the
+`input_sha256` column of the CSV and the `frame_sha256` entries of the extraction
+manifest:
+
+```powershell
+& $bench frames -case mono12-smooth -out .cache/benchmarks/frames
+mono12-smooth f0 288x288x1 stored=12 allocated=16 signed=false photo=MONOCHROME2 compressed=false bytes=165888 sha256=0689de05…
+mono12-smooth f1 288x288x1 stored=12 allocated=16 signed=false photo=MONOCHROME2 compressed=false bytes=165888 sha256=d0a8050a…
+```
+
+`-frame` selects one fixture frame index; without it every frame is written to
+`<case>-f<index>.bin`. The payload keeps the benchmark's conventions: packed
+little-endian samples in the frame's storage layout, palette cases keep their
+indices instead of rendering through the LUT, and an encapsulated fixture
+(`ref-*`) yields the compressed codestream itself. The index is the fixture's
+own, which is the `frame` column of the CSV, not the DICOM frame number recorded
+in `selection.json`. [`examples/extract_pixels`](../examples/extract_pixels) is a
+generic demo for an arbitrary DICOM file; it writes frame 0 and renders palette
+data to RGB, so it does not reproduce these payloads.
+
+The same bytes can be taken directly in Go, which is what the loader does:
+
+```go
+parsed, err := parser.Parse(file, parser.WithReadOption(parser.ReadAll))
+pixels, err := pixeldata.FromDataset(parsed.Dataset)
+data, err := pixels.Frame(ctx, index)
+```
+
+`benchmarkPixelData` in [`benchmarks/frame.go`](../benchmarks/frame.go) adds the
+two benchmark-specific rules on top: a palette dataset is read as MONOCHROME2
+and then relabelled `PALETTE COLOR`, so the indices survive, and an encapsulated
+dataset returns the compressed frame unchanged. A codec receives that slice
+as is, so a payload taken this way matches the `input_sha256` of a run.
+
+### How the two sides are configured
+
+Encode settings are named in the profile and mapped one to one by the adapter;
+decode settings are each library's defaults, and only the frame layout crosses
+the process boundary. The matrix is only comparable while these stay aligned:
+
+- JPEG: quality 90; Baseline is 4:2:2 or gray at the frame's precision,
+  Extended is 12-bit 4:2:2, Lossless uses predictor 2, SV1 predictor 1; standard
+  Huffman tables with optimized tables off.
+- JPEG-LS: `NEAR 0` for lossless and `NEAR 3` for near-lossless, `ILV 0` for
+  gray and `ILV 2` for colour.
+- JPEG 2000: five decomposition levels (six resolutions), 64x64 code blocks, one
+  layer, LRCP, MCT on RGB; reversible 5/3 with rate 0, or irreversible 9/7 with
+  the profile's rate. The adapter scales that rate by
+  `BitsStored/BitsAllocated` so both sides request the same coded-precision
+  budget, and the lossy allocation measures the encoded packets inside the
+  threshold search the way the reference's `t2_encode_packets(THRESH_CALC)` does,
+  so a layer cannot overshoot its byte target by the packet headers.
+- HTJ2K: five levels, 64x64 blocks, one layer, RPCL, reversible or irreversible
+  with MCT on RGB. The QCD payload is pinned by the package tests to the value
+  the native wrapper emits, so both sides quantize identically.
+- COM: a comparison run reads the reference stream's comment and configures this
+  encoder with the same text before timing, so lossless JPEG 2000 rows compare
+  complete codestreams.
+- RLE has no native comparator and is checked by round trip only.
+
+`-reference` takes the C/C++ adapter only; the Rust reference
+(`radicom-codecs`) is not wired into this runner. Adding one means giving it the
+same asks listed above and a `serve` protocol compatible with
+[`compare.go`](../benchmarks/compare.go).
 
 `-rounds` runs the Go and native sides of each case several times and reports
 the median over every round's samples. The implementations alternate which side
@@ -64,7 +137,10 @@ borderline results with a larger `-runs` on the same machine.
 
 The optional comparison uses the [C/C++ adapter in this repository](../benchmarks/reference/native.cpp), adapted from [radicom-codecs](https://github.com/cocosip/radicom-codecs/tree/8e31a5ed62b9f0cc1b154cc0d45ec6771c557b66/benchmarks/reference). The Go runner starts it once and sends preloaded frames over its binary protocol, and both modes run without .NET.
 
-The adapter reaches libjpeg-turbo, CharLS and OpenJPH through `Dicom.Native.lib`, which exports the `Tj3*`, `Charls_jpegls_*` and `InvokeHTJ2K*Frame` entries, and loads `Dicom.Native.dll` at run time. Only OpenJPEG is built here, from its 22 C sources in the same checkout.
+The adapter reaches the JPEG, JPEG-LS and HT codecs through `Dicom.Native.lib`,
+which exports the JPEG, JPEG-LS and HT entry points, and loads
+`Dicom.Native.dll` at run time. Only the reference is built here, from its 22 C
+sources in the same checkout.
 
 ### Build the reference native library
 
@@ -84,7 +160,7 @@ Keep `Dicom.Native.lib` beside that DLL. The project file targets `v143` and the
 
 ```powershell
 dumpbin /exports $nativeDll |
-  Select-String 'Tj3Init|Charls_jpegls_encoder_create|InvokeHTJ2K.*Frame'
+  Select-String 'InvokeHTJ2K.*Frame'
 ```
 
 ### Build the adapter
@@ -97,7 +173,7 @@ Get-FileHash $reference, '.cache/benchmarks/native/Dicom.Native.dll'
   > .cache/benchmarks/compare.csv 2> .cache/benchmarks/compare.log
 ```
 
-The comparison decodes each encoder's output with both decoders, outside the timed calls. Lossless outputs must reproduce the source pixel bytes. JPEG-LS near-lossless checks a maximum sample error of NEAR=3 for source reconstruction. For lossy JPEG, JPEG 2000, and HTJ2K, the report records maximum sample error and mean squared error; review those and the output sizes alongside the time ratios. Encoded hashes include headers, comments, and padding as returned by each codec. The C/C++ adapter has no RLE implementation, so RLE rows have empty native timing columns.
+The comparison decodes each encoder's output with both decoders, outside the timed calls. Lossless outputs must reproduce the source pixel bytes. JPEG-LS near-lossless checks a maximum sample error of NEAR=3 for source reconstruction. For lossy JPEG, JPEG 2000, and HTJ2K, the report records maximum sample error and mean squared error; review those and the output sizes alongside the time ratios. Encoded hashes include headers, comments, and padding as returned by each codec. For the two JPEG 2000 families the runner reads the `COM` text of the reference stream and configures this module's encoder with the same text before timing, because `COM` is a parameter, so the byte comparison covers the coded stream instead of each encoder's identity. If a reference stream carries no usable registration prefix, the CSV adds `encoded_bytes_equal_without_com`, which compares the streams with the main-header `COM` segments dropped. The C/C++ adapter has no RLE implementation, so RLE rows have empty native timing columns.
 
 An operation or correctness failure is reported in the CSV and produces a nonzero exit code after the selected cases run. The `mono16-unsigned` and `rgb8-odd` checks require both decoders to reproduce the source bytes from each encoder's stream, and `ref-jpeg-lossless-p14` requires identical decoded pixels from the frozen C/C++ stream.
 
@@ -111,35 +187,35 @@ The adapter receives the syntax as the last arc of the transfer syntax UID and m
 
 | id | profile | reference call | effective settings |
 | --- | --- | --- | --- |
-| 50 | `jpeg-baseline` | libjpeg-turbo | lossy mode, quality 90, 4:2:2 color or gray |
-| 51 | `jpeg-extended` | libjpeg-turbo | lossy mode, quality 90, 4:2:2 color, 12-bit samples |
-| 57 | `jpeg-lossless` | libjpeg-turbo | lossless mode, predictor 2, point transform 0 |
-| 70 | `jpeg-sv1` | libjpeg-turbo | lossless mode, predictor 1, point transform 0 |
-| 80 | `jpegls-lossless` | CharLS | NEAR 0, `ILV 0` gray and `ILV 2` color |
-| 81 | `jpegls-near` | CharLS | NEAR 3, same interleave |
-| 90 | `j2k-lossless` | OpenJPEG | one layer, rate 0, reversible 5/3, MCT on RGB |
-| 91 | `j2k-lossy` | OpenJPEG | one layer, rate 16, irreversible 9/7, MCT on RGB |
-| 201 | `htj2k-lossless` | OpenJPH bridge | reversible, progression `RPCL` (OpenJPH default) |
-| 202 | `htj2k-rpcl` | OpenJPH bridge | reversible, progression `RPCL`, requested |
-| 203 | `htj2k-lossy` | OpenJPH bridge | irreversible, progression `RPCL` (OpenJPH default) |
+| 50 | `jpeg-baseline` | JPEG reference | lossy mode, quality 90, 4:2:2 color or gray |
+| 51 | `jpeg-extended` | JPEG reference | lossy mode, quality 90, 4:2:2 color, 12-bit samples |
+| 57 | `jpeg-lossless` | JPEG reference | lossless mode, predictor 2, point transform 0 |
+| 70 | `jpeg-sv1` | JPEG reference | lossless mode, predictor 1, point transform 0 |
+| 80 | `jpegls-lossless` | the JPEG-LS reference | NEAR 0, `ILV 0` gray and `ILV 2` color |
+| 81 | `jpegls-near` | the JPEG-LS reference | NEAR 3, same interleave |
+| 90 | `j2k-lossless` | reference | one layer, rate 0, reversible 5/3, MCT on RGB |
+| 91 | `j2k-lossy` | reference | one layer, rate 16 mapped to the coded precision (12 for a 12-bit frame in 16-bit storage), irreversible 9/7, MCT on RGB |
+| 201 | `htj2k-lossless` | HT engine bridge | reversible, progression `RPCL` (HT engine default) |
+| 202 | `htj2k-rpcl` | HT engine bridge | reversible, progression `RPCL`, requested |
+| 203 | `htj2k-lossy` | HT engine bridge | irreversible, progression `RPCL` (HT engine default) |
 
 The adapter rejects a frame rather than coding it when the layout is outside what it models: `HighBit+1` must equal `BitsStored`, so no high-bit shift reaches the reference; planar configuration must be interleaved; storage must be 1 or 2 bytes; and a frame carries 1 or 3 samples.
 
-This adapter is a port of the one in radicom-codecs and is configured the same except for the JPEG 2000 layer list: that adapter starts OpenJPEG at rate 20 with an eight-step ladder because its own encoder writes those layers, while this one asks for a single layer because `j2k-lossy` costs `rate=16; layers=1`. Neither passes a progression order except `RPCL` for `.202`, where PS3.5 Section 10.18.1 requires it, so OpenJPH runs its own `RPCL` default for the two profiles that do not name one.
+This adapter is a port of the one in radicom-codecs and is configured the same except for the JPEG 2000 layer list: that adapter starts reference at rate 20 with an eight-step ladder because its own encoder writes those layers, while this one asks for a single layer because `j2k-lossy` costs `rate=16; layers=1`. The adapter scales that rate by the coded precision before handing it to reference, because this module multiplies `Rate` by `BitsStored/BitsAllocated`; without the scale a 12-bit-in-16-bit frame would compare a 12:1 budget against a 16:1 one, which is a different coding request rather than a codec difference. Neither passes a progression order except `RPCL` for `.202`, where PS3.5 Section 10.18.1 requires it, so HT engine runs its own `RPCL` default for the two profiles that do not name one.
 
-Use `go_over_reference` per case and direction. The native adapter reports the median of individually timed calls where Go reports the median of normalized batch samples. Record the adapter and DLL hashes with the report, and compare timings where correctness passes and effective coding settings are aligned. JPEG Baseline and Extended encode with the standard IJG Huffman tables, like the reference encoder, so the profiles leave `optimizeHuffmanTables` off; the AVX2 DCT, IDCT, and color-conversion kernels run on CPUs that support AVX2 and fall back to the scalar paths otherwise. HTJ2K lossy uses distinct encoder quality settings, so its size, error, and timing are diagnostic. The former 99-case RLE baseline is available through this document's Git history.
+Use `go_over_reference` per case and direction. The native adapter reports the median of individually timed calls where Go reports the median of single-call samples. Record the adapter and DLL hashes with the report, and compare timings where correctness passes and effective coding settings are aligned. JPEG Baseline and Extended encode with the standard IJG Huffman tables, like the reference encoder, so the profiles leave `optimizeHuffmanTables` off; the AVX2 DCT, IDCT, and color-conversion kernels run on CPUs that support AVX2 and fall back to the scalar paths otherwise. HTJ2K lossy lands on the same effective quantization as the reference — its stream differs only in the packet headers and `Psot`, and its sample error matches — so its size and error are comparable, while its timing stays diagnostic. The former 99-case RLE baseline is available through this document's Git history.
 
 ### Interoperability status
 
 The full 47-row matrix on the current tree reports no failing case. Every lossless row decodes to identical samples in both directions (`max=0 mse=0.000`): RLE round-trips, JPEG lossless p14, JPEG SV1, JPEG-LS lossless, JPEG 2000 lossless, and HTJ2K lossless and RPCL. Every encoder row of the JPEG and JPEG-LS families reproduces the reference bytes exactly (`encoded_bytes_equal=true`), gray and colour alike. Matching Baseline needed the Annex K.3 luminance DC table, the `jccolor.c` fixed-point coefficients, the `jcsample.c` alternating downsample bias, and an empty block past the last pixel column; matching the JPEG-LS colour rows needed the sample-interleaved (`ILV 2`) encode.
 
-The JPEG 2000 lossless encoder also reproduces the reference codestream byte for byte on the benchmark lossless fixtures, apart from the main-header `COM` comment. With the reference's comment supplied as our own, the complete codestreams are identical on `mono12-detail`, `mono14` and `rgb8-odd`; with the default comment the streams differ only inside that `COM` segment. `TestInteropLosslessCodestreamMatchesReference` in `benchmarks/` obtains the reference stream from the native binary and checks both properties, so tile data, pass allocation, packet headers, `Psot` accounting and the MQ flush cannot drift silently. The comment is deliberately not copied: it names the encoder that produced the stream rather than describing the coded image, and the reference's text changes with its OpenJPEG version. Set `DICOM_NATIVE_BENCH` when the adapter is not in the default `.cache/benchmarks/native` location; the test skips when the binary is absent.
+The JPEG 2000 lossless encoder also reproduces the reference codestream byte for byte on the benchmark lossless fixtures, apart from the main-header `COM` comment. With the reference's comment supplied as our own, the complete codestreams are identical on `mono12-detail`, `mono14` and `rgb8-odd`; with the default comment the streams differ only inside that `COM` segment. `TestInteropLosslessCodestreamMatchesReference` in `benchmarks/` obtains the reference stream from the native binary and checks both properties, so tile data, pass allocation, packet headers, `Psot` accounting and the MQ flush cannot drift silently. The comment is deliberately not copied into the library default: it names the encoder that produced the stream rather than describing the coded image, and the reference's text changes with its reference version. A comparison run therefore reads the reference stream's `COM` text and passes it to this encoder before timing, so its `encoded_bytes_equal` column covers the coded bytes; the frozen hashes in `benchmarks/interop_test.go` keep the module-version default. Set `DICOM_NATIVE_BENCH` when the adapter is not in the default `.cache/benchmarks/native` location; the test skips when the binary is absent.
 
-Every JPEG decode row is byte-identical to the reference decoder as well (`max=0 mse=0.000`), including the lossy streams. What the earlier matrix reported was a reconstruction gap, not a stream difference, and closing it took three changes. The inverse transform is libjpeg's integer islow instead of the faster approximation, with `PASS1_BITS` lowered to one at twelve-bit precision the way `jidctint.c` does to avoid overflow. The decoder expands 4:2:2 chroma with `h2v1_fancy_upsample` before colour conversion. And the YCbCr to RGB conversion rounds like `jdcolor.c`: one `ONE_HALF` bias per channel, with the two green terms summed before their single shift.
+Every JPEG decode row is byte-identical to the reference decoder as well (`max=0 mse=0.000`), including the lossy streams. What the earlier matrix reported was a reconstruction gap, not a stream difference, and closing it took three changes. The inverse transform is the JPEG reference's integer islow instead of the faster approximation, with `PASS1_BITS` lowered to one at twelve-bit precision the way `jidctint.c` does to avoid overflow. The decoder expands 4:2:2 chroma with `h2v1_fancy_upsample` before colour conversion. And the YCbCr to RGB conversion rounds like `jdcolor.c`: one `ONE_HALF` bias per channel, with the two green terms summed before their single shift.
 
-The remaining rows report different bytes without a decode failure, and both decoders agree on both streams in every one of them: the JPEG 2000 lossy and HTJ2K rows. JPEG 2000 lossy still compresses less than the reference (`mono12-detail`: 8326 against 6100 bytes; `rgb8-odd`: 12706 against 12193) because the rate parameter maps differently. That is a coding choice to revisit, not an interop defect.
+The JPEG 2000 lossy rows now use the same measured threshold search as reference: every candidate allocation is re-encoded to count packet bytes, exactly like `t2_encode_packets(THRESH_CALC)`. `mono12-detail` therefore matches byte for byte; `rgb8-odd` still differs in a three-byte truncation choice at the end of the tile data, with identical decoded pixels from either stream. The adapter scales the profile's `rate=16` by the coded precision before calling reference, because this module multiplies `Rate` by `BitsStored/BitsAllocated`; a twelve-bit frame in a sixteen-bit container therefore asks the same coded-precision rate on both sides. The remaining HTJ2K rows report different bytes without a decode failure, and both decoders agree on both streams.
 
-HTJ2K lossless differs in more than the `COM` comment. All three profiles encode `RPCL` in both implementations and each side writes the same bytes for `.201` and `.202`, so the progression order is no longer part of the difference. What remains is the zero-bit-plane tag tree, where OpenJPH spends the full path for sibling code blocks and this writer stops at the already-known node: on `mono12-smooth` frame 0 the reference stream is 13 bytes longer there and 12 bytes longer in total, the `COM` text being one byte shorter, with identical packet bodies, pass lengths, and decoded pixels.
+HTJ2K lossless differs in more than the `COM` comment. All three profiles encode `RPCL` in both implementations and each side writes the same bytes for `.201` and `.202`, so the progression order is no longer part of the difference. What remains is the zero-bit-plane tag tree, where HT engine spends the full path for sibling code blocks and this writer stops at the already-known node. With `COM` aligned the two streams differ only in a few packet-header bytes and the tile-part `Psot` field: the packet bodies and the decoded pixels match, and on `mono16-signed` the streams are identical once `COM` is dropped. The `htj2k-lossy` rows show the same pattern, with identical sample error.
 
 ## Performance acceptance baseline
 
@@ -168,10 +244,10 @@ batches are not comparable, so compare runs that used the same flags.
 | Family | Native reference | Interim encode | Interim decode | Parity target |
 | --- | --- | ---: | ---: | ---: |
 | RLE | none | n/a | n/a | n/a |
-| JPEG | libjpeg-turbo | 1.40 | 2.40 | 1.15 |
-| JPEG-LS | CharLS | 1.20 | 1.30 | 1.15 |
-| JPEG 2000 | OpenJPEG | 3.05 | 2.30 | 1.20 |
-| HTJ2K | OpenJPH | 5.00 | 5.40 | 2.00 / 3.00 |
+| JPEG | JPEG reference | 1.40 | 2.40 | 1.15 |
+| JPEG-LS | the JPEG-LS reference | 1.20 | 1.30 | 1.15 |
+| JPEG 2000 | reference | 3.05 | 2.30 | 1.20 |
+| HTJ2K | HT engine | 5.00 | 5.40 | 2.00 / 3.00 |
 
 The 2026-12-04 run is the recorded baseline. Worst measured ratio per family and
 direction across five runs: JPEG 1.02/0.95, JPEG-LS 1.13/1.29, JPEG 2000
@@ -208,7 +284,7 @@ in both directions and byte for byte. The worst rows sit just under the line:
 twelve-bit Extended encode at `1.00` and 4:2:2 decode at `0.99`. 4:4:4 decode is
 `0.73`, twelve-bit Extended decode `0.71`, lossless p14 decode `0.80`, SV1
 decode `0.90`, and the remaining encode rows run `0.26` to `0.97`. Matching
-libjpeg's reconstruction had to replace the fast inverse transform and the
+the JPEG reference's reconstruction had to replace the fast inverse transform and the
 duplicate-chroma colour path; both came back as AVX2 kernels that run the same
 islow arithmetic and the same `ONE_HALF` rounding as the scalar code, and the
 package tests pin each kernel against its scalar twin. 4:4:4 decode also gained
@@ -227,7 +303,7 @@ when three consecutive reports put those rows at or below `1.30`.
 
 The remaining gap is the sample loop alone, and the four ways to close it that
 were measured on this host all lost: a per-`k` table for the short Golomb
-codes, which is how CharLS decodes them, ran 8-16% slower because the inline
+codes, which is how the JPEG-LS reference decodes them, ran 8-16% slower because the inline
 unary read already costs the same; caching the Golomb parameter in the context
 was 4-5% slower than deriving it from the bit lengths of A and N; and the
 branchless bias update and the branchless near-lossless wrap were no faster
@@ -239,7 +315,7 @@ overlapping 64-bit store instead of a byte loop; together they moved the
 line-interleaved colour rows from `1.31-1.39` to `1.28-1.35` and the
 twelve-bit near-lossless row from `1.28` to `1.27`.
 
-Two further CharLS designs were ported and measured on the same harness and also
+Two further the JPEG-LS reference designs were ported and measured on the same harness and also
 lost: decoding a short Golomb code from a one-byte peek through a generated
 table, which is what `golomb_lut` does in the reference decoder, ran `3-4%`
 slower because the 64-bit cache already consumes the whole unary prefix with one
@@ -277,7 +353,7 @@ residual gap on that loop is code generation rather than the algebra it
 computes. Every row stays byte-identical to the reference in both directions.
 
 JPEG 2000 remains the widest gap: decode is `2.35` to `2.44` and encode `2.23`
-to `2.87`, against OpenJPEG's SIMD wavelet and its hand-scheduled EBCOT coder.
+to `2.87`, against the reference's SIMD wavelet and its hand-scheduled EBCOT coder.
 The profile is roughly a third MQ and T1 decode, a second T1 in both
 directions, and the rest wavelet and packet overhead. Two changes are in this
 report: the 5/3 transform now allocates one scratch buffer per 2D pass instead
@@ -323,7 +399,7 @@ arithmetic dominate that conversion; and merging the leading UVLC codeword pairs
 of a quad into one writer call, which is not bit-exact against the reference
 wrapper because its bit-stuffing rule depends on where a write starts. Running
 the family with `GOGC=off` changes nothing either (decode `2.43-2.49`, encode
-`2.23-3.26`), so allocator traffic is not what separates it from OpenJPEG; the
+`2.23-3.26`), so allocator traffic is not what separates it from reference; the
 gap is a scalar pass loop measured against a coder the reference builds from its
 own vector kernels.
 The block layout then moved to what both references use. A column of four rows
@@ -335,7 +411,7 @@ stay in cache while the passes walk them, and the cleanup pass answers the
 run-length question for all four rows with one masked word test. Paired
 alternating runs put lossless decode at `0.88-0.90` and `0.91-0.96` of its
 former time, and the decoder's output is unchanged bit for bit: the frozen
-codestream comparisons and the OpenJPEG reconstruction checks still pass.
+codestream comparisons and the reference reconstruction checks still pass.
 The encoder followed with the same layout in all three passes and no longer
 allocates its coefficient and flag block per code block: `Reset` clears and
 reuses the two buffers, so `Encode` and `EncodeLayered` load the caller's
@@ -395,7 +471,7 @@ profile asked for 16 to 1. The four allocation gates now share one predicate
 that also accepts a rate ladder and leaves a lossless encode on the
 pass-everything path, and the two rows came back at 12296 and 8129 bytes, the
 second exactly the 16-to-1 budget of the sixteen-bit container, at `max=26` and
-`max=53` against the reference's `26` and `63`. OpenJPEG reconstructs both
+`max=53` against the reference's `26` and `63`. reference reconstructs both
 streams to the values this package reconstructs, apart from the `max=2` inverse
 9/7 rounding the lossy colour row already carried, the frozen codestream hashes
 carry the new outputs, and every lossless row is byte for byte what it was.
@@ -492,7 +568,7 @@ from `60.0` to
 `7.25`; a ceiling at the old defect no longer catches regressions. HTJ2K
 parity (`2.00` encode, `3.00` decode) needs
 the same work as JPEG 2000: scalar MagSgn, UVLC, and MEL loops plus a 5/3
-inverse kernel that can vectorise, measured against OpenJPH's SIMD decoder.
+inverse kernel that can vectorise, measured against the HT engine's SIMD decoder.
 The encode path then stopped paying for two full-component copies: a tile that
 covers the whole component is transformed where it already lies, because the
 5/3 forward runs in place and the component is never read again, and the quad
@@ -520,7 +596,7 @@ decode is `inverse97_1D` at `17%` and the block decoder at `33%`.
 Ten rounds in, JPEG 2000 (`2.35-2.81`, now `1.88-2.73`/`2.01-2.04`) and HTJ2K (`4.08-4.88`) are still far
 from their parity targets (`1.20`, and `2.00`/`3.00`), and the work now points
 at the same three reference advantages rather than at anything left undone in
-this implementation. OpenJPEG and the Rust reference keep the entropy coder
+this implementation. reference and the Rust reference keep the entropy coder
 state in registers by expanding the decode step as a macro inside the pass
 loop; porting that as a value form here, where the interval registers ride in
 the caller's loop and the decoder struct is only touched by the refill path,
@@ -532,8 +608,8 @@ stripe can be tested with one load, and both lay a stripe's coefficients out
 contiguously; this implementation keeps a flag word per coefficient and a
 row-major block, which costs three extra flag loads per column but keeps the
 context derivation branch free, and the measured line profile puts those loads
-at `1.5%` of the frame. The rest is SIMD: OpenJPH's MagSgn, UVLC and MEL loops
-and OpenJPEG's wavelet kernels are vectorised.
+at `1.5%` of the frame. The rest is SIMD: the HT engine's MagSgn, UVLC and MEL loops
+and the reference's wavelet kernels are vectorised.
 
 Per the relaxation rule, the interim ceilings for these two families track the
 measured worst row of that round with about ten percent of headroom - JPEG 2000
@@ -563,7 +639,7 @@ row buffers of a 512-wide scan shrank from 24 KiB to 3 KiB), the interleaved
 output moved to an SSSE3 kernel that takes sixteen pixels per iteration (nine
 `PSHUFB`, six `POR`, scalar tail, pure-Go fallback), the decoder now writes into
 destination storage lent by the frame sink instead of allocating a frame per
-call, which is what the native reference does with CharLS, and the Golomb
+call, which is what the native reference does with the JPEG-LS reference, and the Golomb
 parameter comes from the bit lengths of A and N instead of a cached value that
 had to be adjusted per sample. What is left is the sample loop itself, which
 codes three components at the same per-sample cost as the mono rows, against a
@@ -602,7 +678,7 @@ batches on this host: JPEG 2000 lossless encode `1.20-1.34`, lossy encode
 `1.20-1.28`, decode `1.10-1.17`; HTJ2K encode `1.16-1.28`, decode `1.25`
 lossless and `1.76` lossy. Every lossless row still reconstructs identical
 samples, every decoder pair still agrees, and the JPEG 2000 lossless codestream
-still matches OpenJPEG apart from the `COM` comment. JPEG 2000 encode remains
+still matches reference apart from the `COM` comment. JPEG 2000 encode remains
 above its `1.20` parity target; the profile puts about 85% of that frame in the
 scalar Tier-1 passes, so allocation and output conversion are no longer the
 limit.
@@ -638,7 +714,7 @@ origin, rows under sixteen samples and the mirrored odd end keep the scalar
 form.
 
 Medians of three batches: HTJ2K lossless decode `1.04` to `0.98` and RPCL
-`1.07` to `0.94`, so both are now ahead of OpenJPH; JPEG 2000 lossless decode
+`1.07` to `0.94`, so both are now ahead of HT engine; JPEG 2000 lossless decode
 `1.16` to `1.14`, lossy `1.07` to `1.01`. The lossy HTJ2K path uses the 9/7
 float transform, whose rows already had a kernel, so it is unchanged. Decoded
 bytes and the frozen hashes are unchanged.
@@ -668,6 +744,27 @@ Change budgets: against the previous accepted report for the same case,
 direction, corpus, and flags, a case may not regress by more than 20% (RLE,
 JPEG, JPEG-LS) or 30% (JPEG 2000, HTJ2K). A budget catches a regression that
 stays under a ceiling; it never relaxes one.
+
+### Recording and judging a comparison run
+
+Record procedures here, not results: a ratio depends on the host, the reference
+build, and the corpus revision, so a number copied from another machine says
+nothing. Produce the numbers with the harness and keep them in a dated report.
+
+1. Build the runner and adapter with the flags above and record the SHA-256 of
+   `dicom-native-bench.exe` and `Dicom.Native.dll` with the run.
+2. Run three batches with `-runs 9 -rounds 5 -reference`, keeping the corpus,
+   stream directory, and build settings fixed, and take the median of each
+   row's samples across the batches.
+3. Compare rows only with the same codec, operation, settings, and
+   `input_sha256`. Do not compare absolute times or ratios across machines.
+4. Re-measure a row whose median sits within ten percent of a ceiling, or whose
+   batch-to-batch spread exceeds ten percent, with a larger `-runs` and more
+   rounds on the same host. Keep the re-measured value, and note the host
+   behaviour next to it.
+5. Judge a row by the parity target first, then the interim ceiling. A ceiling
+   miss is recorded as a miss; an outlier batch is not a substitute for a
+   re-measurement.
 
 ## Regenerate benchmark fixtures
 

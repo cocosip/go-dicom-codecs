@@ -62,8 +62,8 @@ func dwt97Profiles() []struct {
 		name string
 		p    Profile
 	}{
-		{"OpenJPEG", OpenJPEG97},
-		{"OpenJPH", OpenJPH97},
+		{"reference", Reference97},
+		{"HT engine", HT97},
 	}
 }
 

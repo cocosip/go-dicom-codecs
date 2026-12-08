@@ -9,7 +9,7 @@ import (
 // Based on ISO/IEC 15444-15:2019 Annex F.3 and F.4
 //
 // Features:
-// - Context-based CxtVLC encoding using OpenJPEG tables
+// - Context-based CxtVLC encoding using reference tables
 // - Bit-stuffing and proper byte-stream formatting
 // - BitStreamWriter interface for U-VLC integration
 type VLCEncoder struct {
@@ -285,7 +285,7 @@ func (v *VLCEncoder) EncodeCxtVLCWithLen(context, rho, uOff, ek, e1 uint8, isFir
 
 // FlushForFusion finalizes the VLC stream and returns data for MEL/VLC fusion
 // Returns: data bytes (including trailing 0xFF), last data byte, number of used bits in last byte
-// Reference: OpenJPH ojph_block_encoder.cpp lines 420-446
+// Reference: HT engine block_encoder.cpp lines 420-446
 func (v *VLCEncoder) FlushForFusion() ([]byte, uint8, int) {
 	data := v.Flush()
 	if len(data) == 0 {

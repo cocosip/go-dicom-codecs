@@ -1,8 +1,8 @@
 package block
 
 // Context computation for HTJ2K VLC decoding.
-// The context follows OpenJPH's implementation of ITU-T T.814 equations.
-// Reference: ojph_block_decoder32.cpp lines 870-1070
+// The context follows the HT engine's implementation of ITU-T T.814 equations.
+// Reference: block_decoder32.cpp lines 870-1070
 
 // ContextComputer computes decoding contexts for HTJ2K VLC operations.
 // It tracks quad significance (rho) and auxiliary sigma buffer for neighbor rules.
@@ -16,7 +16,7 @@ type ContextComputer struct {
 	rho [][]uint8
 
 	// sigma stores the VLC decode result (lower byte) for context computation
-	// This matches OpenJPH's scratch buffer which stores decoded VLC entries
+	// This matches the HT engine's scratch buffer which stores decoded VLC entries
 	sigma []uint16
 }
 
@@ -114,7 +114,7 @@ func (c *ContextComputer) UpdateQuadSignificance(qx, qy int, rho uint8) {
 	c.rho[qy][qx] = rho & 0xF
 }
 
-// SetQuadVLC stores the VLC decode result for a quad (for OpenJPH-style context)
+// SetQuadVLC stores the VLC decode result for a quad (for HT engine-style context)
 // This is needed for accurate context computation in subsequent quads
 func (c *ContextComputer) SetQuadVLC(qx, qy int, vlcEntry uint16) {
 	if qx >= 0 && qx < c.numQX && qy >= 0 && qy < c.numQY {
@@ -131,7 +131,7 @@ func (c *ContextComputer) GetQuadVLC(qx, qy int) uint16 {
 }
 
 // ComputeInitialRowContext computes context for initial row (y=0) using equation 1 from ITU-T.814
-// Reference: OpenJPH ojph_block_decoder32.cpp line 906, 937
+// Reference: HT engine block_decoder32.cpp line 906, 937
 // Formula: c_q = ((t0 & 0x10) << 3) | ((t0 & 0xE0) << 2)
 // where t0 is the VLC decode result from the previous quad
 func (c *ContextComputer) ComputeInitialRowContext(qx int, prevVLC uint16) uint8 {
@@ -145,7 +145,7 @@ func (c *ContextComputer) ComputeInitialRowContext(qx int, prevVLC uint16) uint8
 }
 
 // ComputeSubsequentRowContext computes context for non-initial rows using equation 2 from ITU-T.814
-// Reference: OpenJPH ojph_block_decoder32.cpp lines 984-1030, 1062-1064
+// Reference: HT engine block_decoder32.cpp lines 984-1030, 1062-1064
 // For first quad in row (qx=0):
 //
 //	c_q = sigma_q(n, ne, nf)

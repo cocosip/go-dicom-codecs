@@ -530,7 +530,7 @@ func (dec *Decoder) decodeLine(gr *GolombReader, pixels []int, y, comp int, prev
 
 		// Check if we should use RUN mode (qs == 0 means flat region)
 		if qs != 0 {
-			// Regular mode - matches CharLS do_regular for decoder
+			// Regular mode - matches the JPEG-LS reference do_regular for decoder
 
 			// Extract sign and apply sign symmetry
 			sign := BitwiseSign(qs)
@@ -541,7 +541,7 @@ func (dec *Decoder) decodeLine(gr *GolombReader, pixels []int, y, comp int, prev
 			// Get Golomb parameter
 			k := ctx.ComputeGolombParameter()
 
-			// Apply prediction correction (CharLS: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
+			// Apply prediction correction (the JPEG-LS reference: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
 			correctionC := ApplySign(int(ctx.C), sign)
 			predictedValue := dec.traits.CorrectPrediction(predicted + correctionC)
 
@@ -585,7 +585,7 @@ func (dec *Decoder) decodeLine(gr *GolombReader, pixels []int, y, comp int, prev
 	return nil
 }
 
-// decodeRunInterruptionPixel decodes the pixel that interrupts a run (CharLS: decode_run_interruption_pixel)
+// decodeRunInterruptionPixel decodes the pixel that interrupts a run (the JPEG-LS reference: decode_run_interruption_pixel)
 func (dec *Decoder) decodeRunInterruptionPixel(gr *GolombReader, ra, rb int) (int, error) {
 	if runmode.Abs(ra-rb) <= dec.traits.Near {
 		// Use run mode context 1
@@ -606,7 +606,7 @@ func (dec *Decoder) decodeRunInterruptionPixel(gr *GolombReader, ra, rb int) (in
 	return dec.traits.ComputeReconstructedSample(rb, errorValue), nil
 }
 
-// doRunMode handles decoding in run mode (when qs == 0) - CharLS: do_run_mode for decoder
+// doRunMode handles decoding in run mode (when qs == 0) - the JPEG-LS reference: do_run_mode for decoder
 func (dec *Decoder) doRunMode(gr *GolombReader, pixels []int, x, y, comp int, ra int) (int, error) {
 	stride := dec.components
 	offset := comp
@@ -614,7 +614,7 @@ func (dec *Decoder) doRunMode(gr *GolombReader, pixels []int, x, y, comp int, ra
 	startIdx := y*dec.width + x
 	remainingInLine := dec.width - x
 
-	// Decode run length using RunModeScanner - CharLS: decode_run_pixels(ra, current_line_ + start_index, width_ - start_index)
+	// Decode run length using RunModeScanner - the JPEG-LS reference: decode_run_pixels(ra, current_line_ + start_index, width_ - start_index)
 	runLength, err := dec.runModeScanner.DecodeRunLength(gr, remainingInLine)
 	if err != nil {
 		return 0, fmt.Errorf("runLength (bits=%d): %w", gr.bitsRead, err)
@@ -633,7 +633,7 @@ func (dec *Decoder) doRunMode(gr *GolombReader, pixels []int, x, y, comp int, ra
 		return runLength, nil
 	}
 
-	// Handle run interruption - CharLS: current_line_[end_index] = decode_run_interruption_pixel(ra, rb)
+	// Handle run interruption - the JPEG-LS reference: current_line_[end_index] = decode_run_interruption_pixel(ra, rb)
 	interruptIdx := (startIdx+runLength)*stride + offset
 
 	// Get rb (top pixel at interruption point)
@@ -654,7 +654,7 @@ func (dec *Decoder) doRunMode(gr *GolombReader, pixels []int, x, y, comp int, ra
 		pixels[interruptIdx] = reconstructed
 	}
 
-	// Decrement run index - CharLS: decrement_run_index()
+	// Decrement run index - the JPEG-LS reference: decrement_run_index()
 	dec.runModeScanner.DecRunIndex()
 
 	return runLength + 1, nil
@@ -668,12 +668,12 @@ func (dec *Decoder) getNeighbors(pixels []int, x, y, comp int) (int, int, int, i
 	a, b, c, d := 0, 0, 0, 0
 
 	// a = left pixel (West)
-	// CharLS: current_line_[-1] is initialized to previous_line_[0] for first pixel of row
+	// the JPEG-LS reference: current_line_[-1] is initialized to previous_line_[0] for first pixel of row
 	if x > 0 {
 		idx := (y*dec.width+(x-1))*stride + offset
 		a = pixels[idx]
 	} else if y > 0 {
-		// Special case: x=0, y>0 - CharLS uses previous_line_[0] as current_line_[-1]
+		// Special case: x=0, y>0 - the JPEG-LS reference uses previous_line_[0] as current_line_[-1]
 		idx := ((y-1)*dec.width+0)*stride + offset
 		a = pixels[idx]
 	}
@@ -684,18 +684,18 @@ func (dec *Decoder) getNeighbors(pixels []int, x, y, comp int) (int, int, int, i
 	}
 
 	// c = top-left pixel (North-West)
-	// CharLS: when x=0, rc = previous_line_[-1], which gets updated at END of each row to current_line_[0]
+	// the JPEG-LS reference: when x=0, rc = previous_line_[-1], which gets updated at END of each row to current_line_[0]
 	// So for row y at x=0: previous_line_[-1] = current_line_[0] from row y-1 = pixels[y-1, 0]
 	if x > 0 && y > 0 {
 		idx := ((y-1)*dec.width+(x-1))*stride + offset
 		c = pixels[idx]
 	} else if x == 0 && y > 0 {
-		// Special case: x=0, y>0 - CharLS keeps previous_line_[-1] at 0
+		// Special case: x=0, y>0 - the JPEG-LS reference keeps previous_line_[-1] at 0
 		c = 0
 	}
 
 	// d = top-right pixel (North-East)
-	// CharLS: previous_line_[width_] = previous_line_[width_ - 1]
+	// the JPEG-LS reference: previous_line_[width_] = previous_line_[width_ - 1]
 	if y > 0 {
 		if x < dec.width-1 {
 			idx := ((y-1)*dec.width+(x+1))*stride + offset

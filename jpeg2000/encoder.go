@@ -14,7 +14,7 @@ func DefaultComment() string { return classic.DefaultComment() }
 // MCTBindingParams configures a multi-component transform binding.
 type MCTBindingParams = j2kparams.MCTBindingParams
 
-// Encoder encodes classic JPEG 2000 codestreams with the OpenJPEG engine.
+// Encoder encodes classic JPEG 2000 codestreams with the reference engine.
 type Encoder = classic.Encoder
 
 // DefaultEncodeParams returns the default classic JPEG 2000 encoder parameters.
@@ -56,7 +56,7 @@ type ROIConfig = j2kparams.ROIConfig
 // Point is a two-dimensional integer point used by ROI polygons.
 type Point = j2kparams.Point
 
-// ROI style and shape constants mirror the classic OpenJPEG engine.
+// ROI style and shape constants mirror the classic reference engine.
 const (
 	ROIStyleMaxShift       = j2kparams.ROIStyleMaxShift
 	ROIStyleGeneralScaling = j2kparams.ROIStyleGeneralScaling

@@ -3,10 +3,11 @@ package main
 // Names shared by the benchmark matrix, the frozen interoperability records,
 // and the comparison checks.
 const (
-	familyRLE    = "rle"
-	familyJPEG   = "jpeg"
-	familyJPEGLS = "jpegls"
-	familyHTJ2K  = "htj2k"
+	familyRLE      = "rle"
+	familyJPEG     = "jpeg"
+	familyJPEGLS   = "jpegls"
+	familyJPEG2000 = "jpeg2000"
+	familyHTJ2K    = "htj2k"
 
 	profileJPEGBaseline   = "jpeg-baseline"
 	profileJPEGExtended   = "jpeg-extended"

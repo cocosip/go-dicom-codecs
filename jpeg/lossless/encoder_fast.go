@@ -181,7 +181,7 @@ func (enc *Encoder) encodeScan(writer *jpegseg.Writer, diffs []int16, frequencie
 			n -= 32
 		}
 	}
-	// Pad the tail with 1s, as libjpeg does, then emit what is left.
+	// Pad the tail with 1s, as JPEG reference does, then emit what is left.
 	if rest := n & 7; rest != 0 {
 		acc = acc<<(8-rest) | (1<<(8-rest) - 1)
 		n += 8 - rest

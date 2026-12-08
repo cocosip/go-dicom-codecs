@@ -102,7 +102,7 @@ func TestQuantizationTablesMatchFoDicomQuality90(t *testing.T) {
 	}
 }
 
-func TestGrayscaleComponentIdentifierMatchesLibjpeg(t *testing.T) {
+func TestGrayscaleComponentIdentifierMatchesReference(t *testing.T) {
 	jpegData, err := Encode(make([]byte, 8*8), 8, 8, 1, 90)
 	if err != nil {
 		t.Fatalf("Encode() error = %v", err)

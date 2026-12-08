@@ -58,7 +58,7 @@ func ScaleQuantTable(baseTable [64]int32, quality int) [64]int32 {
 // Standard Huffman tables for baseline JPEG
 
 // StandardDCLuminanceBits contains the number of codes for each length (DC luminance)
-// This is Table K.3 of ISO/IEC 10918-1, the table libjpeg ships as std_dc_luminance.
+// This is Table K.3 of ISO/IEC 10918-1, the table JPEG reference ships as std_dc_luminance.
 var StandardDCLuminanceBits = [16]int{
 	0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
 }
@@ -164,7 +164,7 @@ var ExtendedDCChrominanceValues = []byte{
 }
 
 // LosslessDCLuminanceBits defines the number of codes for each bit length for the luminance DC table (categories 0-15).
-// Matches the lossless DC Huffman table used by libjpeg/fo-dicom; bits array specifies counts for lengths 1-16.
+// Matches the lossless DC Huffman table used by JPEG reference/fo-dicom; bits array specifies counts for lengths 1-16.
 var LosslessDCLuminanceBits = [16]int{
 	0, 2, 3, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
 }

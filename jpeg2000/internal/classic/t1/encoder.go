@@ -177,7 +177,7 @@ func (t1 *Encoder) loadCoefficients(data []int32) {
 func (t1 *Encoder) stripeCount() int { return stripeCountOf(t1.height) }
 func (t1 *Encoder) dataStride() int  { return dataStrideOf(t1.width) }
 
-// SetNMSEDecFractionalBits records how many OpenJPEG fractional NMSE bits are
+// SetNMSEDecFractionalBits records how many reference fractional NMSE bits are
 // already present in the coefficient data supplied to the encoder.
 func (t1 *Encoder) SetNMSEDecFractionalBits(bits int) {
 	if bits < 0 {
@@ -189,7 +189,7 @@ func (t1 *Encoder) SetNMSEDecFractionalBits(bits int) {
 	t1.nmseDecFracBits = bits
 }
 
-// SetDistortionWeight applies OpenJPEG's weighted MSE scale to per-pass
+// SetDistortionWeight applies the reference's weighted MSE scale to per-pass
 // nmsedec values before they are used by PCRD layer allocation.
 func (t1 *Encoder) SetDistortionWeight(weight float64) {
 	if weight <= 0 {
@@ -198,7 +198,7 @@ func (t1 *Encoder) SetDistortionWeight(weight float64) {
 	t1.distortionWeight = weight
 }
 
-// SetDistortionParameters configures opj_t1_getwmsedec-compatible
+// SetDistortionParameters configures t1_getwmsedec-compatible
 // per-pass weighted MSE calculation for irreversible transforms.
 func (t1 *Encoder) SetDistortionParameters(mctNorm, dwtNorm, stepSize float64, log2Gain int) {
 	if mctNorm <= 0 {
@@ -249,18 +249,18 @@ func (t1 *Encoder) Encode(data []int32, numPasses int, roishift int) ([]byte, er
 		return t1.mqe.Flush(), nil
 	}
 	if maxBitplane < t1.nmseDecFracBits {
-		// OpenJPEG stores T1 coefficients with NMSEDEC fractional bits. A block
+		// reference stores T1 coefficients with NMSEDEC fractional bits. A block
 		// with no magnitude bit above that scale has numbps == 0 and no passes.
 		return []byte{}, nil
 	}
 
-	// Initialize MQ encoder with OpenJPEG default context states
+	// Initialize MQ encoder with reference default context states
 	t1.mqe = mqc.NewMQEncoder(NUMCONTEXTS)
 	t1.mqe.SetContextState(CTXUNI, 46)
 	t1.mqe.SetContextState(CTXRL, 3)
 	t1.mqe.SetContextState(CTXZCSTART, 4)
 
-	// Encode passes using OpenJPEG sequencing:
+	// Encode passes using reference sequencing:
 	// - First pass is Cleanup on the highest bit-plane.
 	// - Subsequent bit-planes use SPP, MRP, CP.
 	passIdx := 0

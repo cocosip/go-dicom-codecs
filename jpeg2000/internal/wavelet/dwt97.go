@@ -15,17 +15,17 @@ import (
 
 // 9/7 filter coefficients (Cohen-Daubechies-Feauveau)
 const (
-	// From OpenJPEG table F.4 from the standard
-	alpha97 = -1.586134342 // opj_dwt_alpha
-	beta97  = -0.052980118 // opj_dwt_beta
-	gamma97 = 0.882911075  // opj_dwt_gamma
-	delta97 = 0.443506852  // opj_dwt_delta
+	// From reference table F.4 from the standard
+	alpha97 = -1.586134342 // dwt_alpha
+	beta97  = -0.052980118 // dwt_beta
+	gamma97 = 0.882911075  // dwt_gamma
+	delta97 = 0.443506852  // dwt_delta
 
 	// Normalization factors
-	K97    = 1.230174105 // opj_K
-	invK97 = 0.812893066 // opj_invK = 1.0 / 1.230174105
-	// twoInvK97 is OpenJPEG's historic high-pass decode scale
-	// (BUG_WEIRD_TWO_INVK). OpenJPH uses the exact 1/K instead.
+	K97    = 1.230174105 // K
+	invK97 = 0.812893066 // invK = 1.0 / 1.230174105
+	// twoInvK97 is the reference's historic high-pass decode scale
+	// (BUG_WEIRD_TWO_INVK). HT engine uses the exact 1/K instead.
 	twoInvK97 = 1.625732422
 )
 
@@ -41,10 +41,10 @@ type Profile struct {
 }
 
 var (
-	// OpenJPEG97 matches the classic engine's opj_dwt_decode_1_97 scaling.
-	OpenJPEG97 = Profile{HighScale: float32(twoInvK97)}
-	// OpenJPH97 matches the HT engine's exact 1/K synthesis scale.
-	OpenJPH97 = Profile{
+	// Reference97 matches the classic engine's dwt_decode_1_97 scaling.
+	Reference97 = Profile{HighScale: float32(twoInvK97)}
+	// HT97 matches the HT engine's exact 1/K synthesis scale.
+	HT97 = Profile{
 		HighScale:         float32(1) / float32(K97),
 		ScaleSingleSample: true,
 	}
@@ -532,8 +532,8 @@ func ConvertInt32ToFloat32(data []int32) []float32 {
 }
 
 // ConvertFloat32ToInt32 rounds irreversible samples to integers. A bitDepth of
-// zero keeps OpenJPEG's scale-free finalization; a positive depth first scales
-// by 1<<bitDepth, matching OpenJPH's output convention.
+// zero keeps the reference's scale-free finalization; a positive depth first scales
+// by 1<<bitDepth, matching the HT engine's output convention.
 func ConvertFloat32ToInt32(data []float32, bitDepth int) []int32 {
 	result := make([]int32, len(data))
 	if bitDepth == 0 {

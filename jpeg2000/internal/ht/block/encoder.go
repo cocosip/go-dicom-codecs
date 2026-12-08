@@ -55,12 +55,12 @@ func NewEncoder(width, height int) *Encoder {
 }
 
 // SetKMax accepts the JPEG 2000 band Kmax value when supplied by the outer
-// encoder. OpenJPH derives HT cleanup precision from this value.
+// encoder. HT engine derives HT cleanup precision from this value.
 func (h *Encoder) SetKMax(kmax int) {
 	h.kmax = kmax
 }
 
-// SetIrreversible selects OpenJPH's irreversible code-block transfer, whose
+// SetIrreversible selects the HT engine's irreversible code-block transfer, whose
 // input coefficients are already quantized into the 32-bit magnitude domain.
 func (h *Encoder) SetIrreversible(irreversible bool) {
 	h.irreversible = irreversible
@@ -78,7 +78,7 @@ func (h *Encoder) Encode(data []int32, _ int, roishift int) ([]byte, error) {
 	h.roishift = roishift
 
 	if h.kmax <= 0 {
-		return nil, fmt.Errorf("HTJ2K OpenJPH cleanup encoding requires Kmax coding context")
+		return nil, fmt.Errorf("HTJ2K HT engine cleanup encoding requires Kmax coding context")
 	}
 	return h.encodeCleanup(data)
 }

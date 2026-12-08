@@ -239,7 +239,7 @@ func (pd *PacketDecoder) precinctCBPositions(component, resolution, precinctIdx,
 
 // DecodePackets decodes all packets according to progression order
 func (pd *PacketDecoder) DecodePackets() ([]Packet, error) {
-	// Packet headers use OpenJPEG-style bit stuffing handled by PacketHeaderParser.
+	// Packet headers use reference-style bit stuffing handled by PacketHeaderParser.
 	// Packet bodies are raw code-block data (no byte stuffing).
 	pd.offset = 0
 
@@ -480,7 +480,7 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 				break
 			}
 
-			// Segment length validation with overflow checks (OpenJPEG alignment)
+			// Segment length validation with overflow checks (reference alignment)
 			// Check for integer overflow: offset + length < offset
 			if pd.offset+cbIncl.DataLength < pd.offset {
 				if pd.strict {
@@ -517,7 +517,7 @@ func (pd *PacketDecoder) decodePacket(layer, resolution, component, precinctIdx 
 					return packet, fmt.Errorf("segment length exceeds limit for codeblock %d: %d > %d",
 						i, cbIncl.DataLength, maxSegmentLength)
 				}
-				// Truncate to limit (OpenJPEG behavior)
+				// Truncate to limit (reference behavior)
 				remainingSpace := len(pd.data) - pd.offset
 				if remainingSpace < maxSegmentLength {
 					cbIncl.DataLength = remainingSpace

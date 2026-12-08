@@ -28,7 +28,7 @@ func Forward53_1D(data []int32) {
 // Forward53_1DWithParity performs the forward 5/3 wavelet transform on a 1D signal
 // even=true means low-pass starts at even indices (cas=0). even=false means odd (cas=1).
 //
-// This is a direct translation of OpenJPEG's opj_dwt_encode_and_deinterleave_h_one_row()
+// This is a direct translation of the reference's dwt_encode_and_deinterleave_h_one_row()
 // to ensure 100% compatibility.
 func Forward53_1DWithParity(data []int32, even bool) {
 	forward53_1D(data, make([]int32, len(data)), even)
@@ -41,7 +41,7 @@ func forward53_1D(data, tmp []int32, even bool) {
 
 	if even {
 		// even=true: low-pass from even indices (0, 2, 4, ...), high-pass from odd (1, 3, 5, ...)
-		// This matches OpenJPEG's "even" case
+		// This matches the reference's "even" case
 
 		if width <= 1 {
 			return
@@ -76,7 +76,7 @@ func forward53_1D(data, tmp []int32, even bool) {
 
 	} else {
 		// even=false: low-pass from odd indices (1, 3, 5, ...), high-pass from even (0, 2, 4, ...)
-		// This matches OpenJPEG's "!even" case
+		// This matches the reference's "!even" case
 
 		if width == 1 {
 			data[0] *= 2
@@ -129,7 +129,7 @@ func Inverse53_1D(data []int32) {
 // Inverse53_1DWithParity performs the inverse 5/3 wavelet transform on a 1D signal.
 // even=true means low-pass starts at even indices (cas=0). even=false means odd (cas=1).
 //
-// This is a direct translation of OpenJPEG's opj_idwt53_h_cas0/cas1() to ensure 100% compatibility.
+// This is a direct translation of the reference's idwt53_h_cas0/cas1() to ensure 100% compatibility.
 func Inverse53_1DWithParity(data []int32, even bool) {
 	inverse53_1D(data, make([]int32, len(data)), even)
 }
@@ -141,7 +141,7 @@ func inverse53_1D(data, tmp []int32, even bool) {
 
 	if even {
 		// even=true: cas=0, low-pass from even indices
-		// This matches OpenJPEG's opj_idwt53_h_cas0
+		// This matches the reference's idwt53_h_cas0
 
 		if width <= 1 {
 			return
@@ -184,7 +184,7 @@ func inverse53_1D(data, tmp []int32, even bool) {
 
 	} else {
 		// even=false: cas=1, low-pass from odd indices
-		// This matches OpenJPEG's opj_idwt53_h_cas1
+		// This matches the reference's idwt53_h_cas1
 
 		if width == 1 {
 			data[0] /= 2
@@ -213,7 +213,7 @@ func inverse53_1D(data, tmp []int32, even bool) {
 		tmp[0] = data[sn] + dc                    // in_even[0] + dc
 
 		var i, j int32
-		// OpenJPEG: i < (len - 2 - !(len & 1))
+		// reference: i < (len - 2 - !(len & 1))
 		// !(len & 1) = 1 when even, 0 when odd
 		notOdd := int32(0)
 		if (width & 1) == 0 {
@@ -278,7 +278,7 @@ const inv53RowMin = 16
 
 // Forward53_2DWithParity performs the forward 5/3 wavelet transform on a 2D image
 // evenRow/evenCol control parity for horizontal/vertical passes (cas=0 when true).
-// IMPORTANT: OpenJPEG does VERTICAL (columns) first, then HORIZONTAL (rows).
+// IMPORTANT: reference does VERTICAL (columns) first, then HORIZONTAL (rows).
 func Forward53_2DWithParity(data []int32, width, height, stride int, evenRow, evenCol bool) {
 	if width <= 1 && height <= 1 {
 		return
@@ -288,7 +288,7 @@ func Forward53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 	// allocates twice instead of once per row and column.
 	scratch := make([]int32, max(width, height))
 
-	// Step 1: Transform columns (VERTICAL pass - OpenJPEG does this FIRST)
+	// Step 1: Transform columns (VERTICAL pass - reference does this FIRST)
 	if height > 1 {
 		// The cas0 branch runs four columns per instruction group on a gathered
 		// quad block. Every other shape keeps the scalar line loop.
@@ -301,7 +301,7 @@ func Forward53_2DWithParity(data []int32, width, height, stride int, evenRow, ev
 		}
 	}
 
-	// Step 2: Transform rows (HORIZONTAL pass - OpenJPEG does this SECOND)
+	// Step 2: Transform rows (HORIZONTAL pass - reference does this SECOND)
 	// The cas0 rows lift four samples per group with a within-row kernel; every
 	// other parity and rows too short to fill a group keep the scalar line
 	// transform, which also serves as the reference for the kernel's arithmetic.

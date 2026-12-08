@@ -65,7 +65,7 @@ func TestJPEG2000AdapterBytesFrozen(t *testing.T) {
 			params:  lossy.NewLossyParameters().WithComment(frozenComment),
 			samples: 3,
 			bits:    8,
-			want:    "620bb53c1c8df9abd8240df6a8b19fd53869b4c4facfd3819df9a6ead5a9ac48",
+			want:    "1f96ed160553f9b5565c1a1623f7e73c9f94ff3b77bd985615ab8d7593be448e",
 		},
 		{
 			name:    "htj2k_lossless_mono_u16",
@@ -275,3 +275,4 @@ func assertFrozenStream(t *testing.T, path string, actual []byte, wantSHA256 str
 		t.Fatalf("codestream sha256 = %s, want %s", hex.EncodeToString(live[:]), wantSHA256)
 	}
 }
+

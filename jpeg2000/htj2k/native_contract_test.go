@@ -93,7 +93,7 @@ func TestHTJ2KNativeRCTQCDContract(t *testing.T) {
 func TestHTJ2KNativeLossyRGBCAPUsesQCDMAGB(t *testing.T) {
 	encoded := encodeNativeContractRGBFrame(t, NewCodec(80))
 	if got, want := nativeCAPCapability(t, encoded), uint16(0x0026); got != want {
-		t.Fatalf("lossy RGB CAP capability = 0x%04X, want OpenJPH MAGB-derived 0x%04X", got, want)
+		t.Fatalf("lossy RGB CAP capability = 0x%04X, want HT engine MAGB-derived 0x%04X", got, want)
 	}
 }
 
@@ -105,9 +105,9 @@ func TestHTJ2KNativeCOMContract(t *testing.T) {
 		}
 
 		params := htCodec.DefaultParameters().(*Parameters)
-		params.Comment = "OpenJPH Ver 0.32.0."
+		params.Comment = "HT engine Ver 0.32.0."
 		payload = markerPayload(t, encodeNativeContractFrameWithParameters(t, htCodec, params), 0x64)
-		if got, want := string(payload), "\x00\x01OpenJPH Ver 0.32.0."; got != want {
+		if got, want := string(payload), "\x00\x01HT engine Ver 0.32.0."; got != want {
 			t.Fatalf("configured COM payload = %q, want %q", got, want)
 		}
 	}
@@ -127,7 +127,7 @@ func TestHTJ2KNativeMainHeaderMarkerOrder(t *testing.T) {
 	for _, htCodec := range []*Codec{NewLosslessCodec(), NewLosslessRPCLCodec(), NewCodec(80)} {
 		got := mainHeaderMarkerOrder(t, encodeNativeContractFrame(t, htCodec))
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("main-header marker order = %04X, want OpenJPH %04X", got, want)
+			t.Fatalf("main-header marker order = %04X, want HT engine %04X", got, want)
 		}
 	}
 }
@@ -138,9 +138,9 @@ func TestHTJ2KProgressionMatchesFoDicomSyntaxContract(t *testing.T) {
 		codec *Codec
 		want  uint8
 	}{
-		{name: "201 ignores explicit progression and uses OpenJPH default", codec: NewLosslessCodec(), want: 2},
+		{name: "201 ignores explicit progression and uses HT engine default", codec: NewLosslessCodec(), want: 2},
 		{name: "202 forwards explicit progression", codec: NewLosslessRPCLCodec(), want: 0},
-		{name: "203 ignores explicit progression and uses OpenJPH default", codec: NewCodec(80), want: 2},
+		{name: "203 ignores explicit progression and uses HT engine default", codec: NewCodec(80), want: 2},
 	}
 
 	for _, tt := range tests {
@@ -153,7 +153,7 @@ func TestHTJ2KProgressionMatchesFoDicomSyntaxContract(t *testing.T) {
 				t.Fatalf("parse encoded codestream: %v", err)
 			}
 			if got := cs.COD.ProgressionOrder; got != tt.want {
-				t.Fatalf("COD progression order = %d, want fo-dicom/OpenJPH %d", got, tt.want)
+				t.Fatalf("COD progression order = %d, want fo-dicom/HT engine %d", got, tt.want)
 			}
 		})
 	}
@@ -243,7 +243,7 @@ func nativeTLMEntryCount(t *testing.T, encoded []byte) int {
 		}
 		return payloadLength / 6
 	}
-	t.Fatal("missing TLM marker required by fo-dicom Native/OpenJPH output")
+	t.Fatal("missing TLM marker required by fo-dicom Native/HT engine output")
 	return 0
 }
 

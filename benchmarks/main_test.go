@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"encoding/csv"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,5 +130,93 @@ func TestPixelErrorUsesSignedStoredPrecision(t *testing.T) {
 	got, err := pixelError(layout, []byte{0xff, 0x0f, 0, 0}, []byte{0, 0, 3, 0})
 	if err != nil || got.max != 3 || got.mse != 5 {
 		t.Fatalf("expected max 3 and MSE 5, got %+v, %v", got, err)
+	}
+}
+
+// TestStripMainHeaderComments checks that the encoder-identity COM segment is
+// removed from the main header while tile data and the other segments survive.
+func TestStripMainHeaderComments(t *testing.T) {
+	segment := func(marker byte, payload []byte) []byte {
+		length := len(payload) + 2
+		return append([]byte{0xFF, marker, byte(length >> 8), byte(length)}, payload...)
+	}
+	soc := []byte{0xFF, 0x4F}
+	siz := segment(0x51, []byte{0, 0, 0, 1})
+	com := segment(0x64, []byte("encoder identity"))
+	sot := segment(0x90, []byte{0, 0, 0, 0, 0, 1, 0, 1})
+	pixels := []byte{0xFF, 0x93, 1, 2, 3}
+
+	full := append(soc, siz...)
+	full = append(full, com...)
+	full = append(full, sot...)
+	full = append(full, pixels...)
+	want := append(append(append([]byte{}, soc...), siz...), sot...)
+	want = append(want, pixels...)
+
+	if got := stripMainHeaderComments(full); !bytes.Equal(got, want) {
+		t.Fatalf("stripped stream = % X, want % X", got, want)
+	}
+	for _, input := range [][]byte{nil, {0x00}, {0xFF}, {0xFF, 0x51, 0, 9}} {
+		if got := stripMainHeaderComments(input); !bytes.Equal(got, input) {
+			t.Fatalf("malformed input % X was rewritten to % X", input, got)
+		}
+	}
+}
+
+// TestFramesCommandWritesFixturePayload checks that the dumped bytes are the
+// payload the matrix encodes: the hash must equal the CSV input_sha256 value.
+func TestFramesCommandWritesFixturePayload(t *testing.T) {
+	const inputSHA256 = "1f5f1b1c1a57606a55d7e4212ee2655c8205b45e264bd55057f7388c258deef8"
+	dir := t.TempDir()
+	var output bytes.Buffer
+	err := run(context.Background(), []string{"frames", "-case", fixtureMono8Flat, "-frame", "0", "-out", dir}, &output)
+	if err != nil {
+		t.Fatalf("frames run: %v\n%s", err, &output)
+	}
+	if !strings.Contains(output.String(), inputSHA256) {
+		t.Fatalf("frames output does not report %s:\n%s", inputSHA256, &output)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, fixtureMono8Flat+"-f0.bin"))
+	if err != nil {
+		t.Fatalf("read dumped frame: %v", err)
+	}
+	if got := digest(data); got != inputSHA256 {
+		t.Fatalf("dumped frame hash = %s, want %s", got, inputSHA256)
+	}
+}
+
+// TestReferenceCommentText checks the translation from a reference COM payload
+// to the comment this module's encoder must be configured with.
+func TestReferenceCommentText(t *testing.T) {
+	if got, ok := referenceCommentText([]byte{0, 1, 'O', 'p', 'e', 'n'}); !ok || got != "Open" {
+		t.Fatalf("payload = %q, %t", got, ok)
+	}
+	if _, ok := referenceCommentText([]byte("no registration")); ok {
+		t.Fatal("payload without the two-byte registration was accepted")
+	}
+	if _, ok := referenceCommentText(nil); ok {
+		t.Fatal("empty payload was accepted")
+	}
+}
+
+// TestMainHeaderCommentPayload checks the COM payload extraction against a
+// synthetic main header and requires a missing COM to be reported.
+func TestMainHeaderCommentPayload(t *testing.T) {
+	segment := func(marker byte, payload []byte) []byte {
+		length := len(payload) + 2
+		return append([]byte{0xFF, marker, byte(length >> 8), byte(length)}, payload...)
+	}
+	header := []byte{0xFF, 0x4F}
+	header = append(header, segment(0x51, []byte{0, 0, 0, 1})...)
+	header = append(header, segment(0x64, []byte{0, 1, 'O', 'p', 'e', 'n'})...)
+	header = append(header, segment(0x90, []byte{0, 0, 0, 0, 0, 1, 0, 1})...)
+
+	payload, ok := mainHeaderCommentPayload(header)
+	if !ok || !bytes.Equal(payload, []byte{0, 1, 'O', 'p', 'e', 'n'}) {
+		t.Fatalf("payload = % X, %t", payload, ok)
+	}
+	noComment := header[:4]
+	if _, ok := mainHeaderCommentPayload(noComment); ok {
+		t.Fatal("main header without COM reported a payload")
 	}
 }

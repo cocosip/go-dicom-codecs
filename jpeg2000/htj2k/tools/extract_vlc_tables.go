@@ -71,8 +71,8 @@ func generateGoCode(tbl0, tbl1 []string) {
 
 	fmt.Fprintln(out, "package t1ht")
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "// VLC tables extracted from OpenJPEG")
-	fmt.Fprintln(out, "// Source: https://github.com/uclouvain/openjpeg/blob/master/src/lib/openjp2/t1_ht_generate_luts.c")
+	fmt.Fprintln(out, "// VLC tables extracted from reference")
+	fmt.Fprintln(out, "// Source: https://github.com/uclouvain/reference/blob/master/src/lib/openjp2/t1_ht_generate_luts.c")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "// VLCEntry represents one entry in the VLC table")
 	fmt.Fprintln(out, "// Structure: {c_q, rho, u_off, e_k, e_1, cwd, cwd_len}")

@@ -42,7 +42,7 @@ func TestDWT53Reversibility(t *testing.T) {
 }
 
 // TestDWT97Precision verifies public DWT 9/7 inverse wrappers use the
-// OpenJPEG irreversible float32 decode path.
+// reference irreversible float32 decode path.
 func TestDWT97Precision(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -69,12 +69,12 @@ func TestDWT97Precision(t *testing.T) {
 			got := append([]float64(nil), input...)
 			want := wavelet.ConvertFloat64ToFloat32(input)
 
-			wavelet.Inverse97_1D(got, wavelet.OpenJPEG97)
-			wavelet.Inverse97_1DFloat32WithParity(want, true, wavelet.OpenJPEG97)
+			wavelet.Inverse97_1D(got, wavelet.Reference97)
+			wavelet.Inverse97_1DFloat32WithParity(want, true, wavelet.Reference97)
 
 			for i := range got {
 				if got[i] != float64(want[i]) {
-					t.Fatalf("OpenJPEG decode mismatch at %d: got %.6f, want %.6f",
+					t.Fatalf("reference decode mismatch at %d: got %.6f, want %.6f",
 						i, got[i], want[i])
 				}
 			}
@@ -120,7 +120,7 @@ func TestDWT53MultiLevel(t *testing.T) {
 	}
 }
 
-// TestDWT97MultiLevel verifies multi-level DWT 9/7 OpenJPEG decode parity.
+// TestDWT97MultiLevel verifies multi-level DWT 9/7 reference decode parity.
 func TestDWT97MultiLevel(t *testing.T) {
 	size := 128
 	levels := 3
@@ -140,14 +140,14 @@ func TestDWT97MultiLevel(t *testing.T) {
 		if reconstructSize > size {
 			reconstructSize = size
 		}
-		wavelet.Inverse97_1D(got[:reconstructSize], wavelet.OpenJPEG97)
-		wavelet.Inverse97_1DFloat32WithParity(want[:reconstructSize], true, wavelet.OpenJPEG97)
+		wavelet.Inverse97_1D(got[:reconstructSize], wavelet.Reference97)
+		wavelet.Inverse97_1DFloat32WithParity(want[:reconstructSize], true, wavelet.Reference97)
 		currentSize = reconstructSize
 	}
 
 	for i := range got {
 		if got[i] != float64(want[i]) {
-			t.Fatalf("OpenJPEG multi-level decode mismatch at %d: got %.6f, want %.6f",
+			t.Fatalf("reference multi-level decode mismatch at %d: got %.6f, want %.6f",
 				i, got[i], want[i])
 		}
 	}
@@ -155,5 +155,5 @@ func TestDWT97MultiLevel(t *testing.T) {
 
 func TestDWTValidationSummary(t *testing.T) {
 	t.Log("DWT 5/3 reversible path: perfect reconstruction verified")
-	t.Log("DWT 9/7 irreversible path: OpenJPEG float32 decode parity verified")
+	t.Log("DWT 9/7 irreversible path: reference float32 decode parity verified")
 }

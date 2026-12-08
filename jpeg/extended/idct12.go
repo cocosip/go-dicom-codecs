@@ -9,7 +9,7 @@ import (
 
 // idct12PlaneBlock transforms one block and writes the clamped 12-bit samples
 // straight into the destination rows, skipping rows and columns outside the
-// image. The decode path needs libjpeg's integer transform bit for bit, so it
+// image. The decode path needs the JPEG reference's integer transform bit for bit, so it
 // uses the same islow code as the 8-bit decoder.
 func idct12PlaneBlock(coef []int32, dst []byte, rowOffset, rowStride, maxX, maxY int) {
 	if maxX == 8 && maxY == 8 {

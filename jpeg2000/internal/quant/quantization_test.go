@@ -69,10 +69,10 @@ func TestLossyExplicitStepsMatchFoDicomBaseline(t *testing.T) {
 	p := CalculateDefaultQuantizationParams(5, 8)
 
 	if p.Style != 2 {
-		t.Fatalf("Style = %d, want OpenJPEG scalar expounded style 2", p.Style)
+		t.Fatalf("Style = %d, want reference scalar expounded style 2", p.Style)
 	}
 	if p.GuardBits != 2 {
-		t.Fatalf("GuardBits = %d, want OpenJPEG default 2", p.GuardBits)
+		t.Fatalf("GuardBits = %d, want reference default 2", p.GuardBits)
 	}
 	got := make([]byte, 0, len(p.EncodedSteps)*2)
 	for _, step := range p.EncodedSteps {
@@ -88,7 +88,7 @@ func TestLossyExplicitStepsMatchFoDicomBaseline(t *testing.T) {
 func TestLossyRuntimeStepsUseEncodedQCDValues(t *testing.T) {
 	p := CalculateDefaultQuantizationParams(5, 8)
 	if len(p.StepSizes) == 0 || len(p.EncodedSteps) == 0 {
-		t.Fatal("missing OpenJPEG quantization steps")
+		t.Fatal("missing reference quantization steps")
 	}
 
 	got := p.StepSizes[0]
@@ -318,7 +318,7 @@ func TestLossyQuantizationRoundsAfterT1FractionalScaling(t *testing.T) {
 	got := QuantizeFloatSubbands([]float32{0.49}, 1, subbands, []float64{1.0})
 
 	if got[0] != 31 {
-		t.Fatalf("quantized coefficient = %d, want 31 like OpenJPEG lrintf((coeff/step)*64)", got[0])
+		t.Fatalf("quantized coefficient = %d, want 31 like reference lrintf((coeff/step)*64)", got[0])
 	}
 }
 

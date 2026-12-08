@@ -7,7 +7,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/f32"
 )
 
-// OpenJPEG's inverse ICT coefficients, spelled exactly as opj_mct_decode_real
+// the reference's inverse ICT coefficients, spelled exactly as mct_decode_real
 // does: float32 literals 1.402f, 0.34413f, 0.71414f and 1.772f.
 const (
 	ictRCr float32 = 1.402
@@ -16,7 +16,7 @@ const (
 	ictBCb float32 = 1.772
 )
 
-// OpenJPH's bit-exact ICT coefficients for the HT engine.
+// the HT engine's bit-exact ICT coefficients for the HT engine.
 var (
 	ictBetaCb   = math.Float32frombits(0x3f107833)
 	ictBetaCr   = math.Float32frombits(0x3f3698a6)
@@ -32,7 +32,7 @@ const (
 	ictAlphaB float32 = 0.114
 )
 
-// ICTForwardFloat32 matches OpenJPH's scalar gen_ict_forward operation order.
+// ICTForwardFloat32 matches the HT engine's scalar gen_ict_forward operation order.
 func ICTForwardFloat32(r, g, b float32) (y, cb, cr float32) {
 	y = f32.Add(f32.Add(f32.Mul(ictAlphaR, r), f32.Mul(ictAlphaG, g)), f32.Mul(ictAlphaB, b))
 	cb = f32.Mul(ictBetaCb, f32.Sub(b, y))
@@ -40,7 +40,7 @@ func ICTForwardFloat32(r, g, b float32) (y, cb, cr float32) {
 	return
 }
 
-// ICTInverseFloat32 matches OpenJPH's scalar gen_ict_backward operation order.
+// ICTInverseFloat32 matches the HT engine's scalar gen_ict_backward operation order.
 func ICTInverseFloat32(y, cb, cr float32) (r, g, b float32) {
 	g = f32.Sub(f32.Sub(y, f32.Mul(ictGammaCrG, cr)), f32.Mul(ictGammaCbG, cb))
 	r = f32.Add(y, f32.Mul(ictGammaCrR, cr))
@@ -48,18 +48,18 @@ func ICTInverseFloat32(y, cb, cr float32) (r, g, b float32) {
 	return
 }
 
-// ICTForwardFloat32OpenJPEG matches opj_mct_encode_real's scalar operation
-// order: OpenJPEG's decimal float32 literals and a separate addition per step.
-func ICTForwardFloat32OpenJPEG(r, g, b float32) (y, cb, cr float32) {
+// ICTForwardFloat32Reference matches mct_encode_real's scalar operation
+// order: the reference's decimal float32 literals and a separate addition per step.
+func ICTForwardFloat32Reference(r, g, b float32) (y, cb, cr float32) {
 	y = f32.Add(f32.Add(f32.Mul(r, 0.299), f32.Mul(g, 0.587)), f32.Mul(b, 0.114))
 	cb = f32.Add(f32.Add(f32.Mul(r, -0.16875), f32.Mul(g, -0.331260)), f32.Mul(b, 0.5))
 	cr = f32.Add(f32.Add(f32.Mul(r, 0.5), f32.Mul(g, -0.41869)), f32.Mul(b, -0.08131))
 	return
 }
 
-// ICTInverseFloat32OpenJPEG matches opj_mct_decode_real's scalar operation
+// ICTInverseFloat32Reference matches mct_decode_real's scalar operation
 // order and decimal float32 coefficients.
-func ICTInverseFloat32OpenJPEG(y, cb, cr float32) (r, g, b float32) {
+func ICTInverseFloat32Reference(y, cb, cr float32) (r, g, b float32) {
 	r = f32.Add(y, f32.Mul(cr, ictRCr))
 	g = f32.Sub(f32.Sub(y, f32.Mul(cb, ictGCb)), f32.Mul(cr, ictGCr))
 	b = f32.Add(y, f32.Mul(cb, ictBCb))
@@ -67,25 +67,25 @@ func ICTInverseFloat32OpenJPEG(y, cb, cr float32) (r, g, b float32) {
 }
 
 // ApplyInverseICTToFloatComponents converts YCbCr components to RGB in place,
-// keeping OpenJPEG's float32 domain so samples are rounded exactly once.
+// keeping the reference's float32 domain so samples are rounded exactly once.
 func ApplyInverseICTToFloatComponents(y, cb, cr []float32) {
 	n := min(len(y), min(len(cb), len(cr)))
 	for i := 0; i < n; i++ {
-		y[i], cb[i], cr[i] = ICTInverseFloat32OpenJPEG(y[i], cb[i], cr[i])
+		y[i], cb[i], cr[i] = ICTInverseFloat32Reference(y[i], cb[i], cr[i])
 	}
 }
 
-// ApplyICTForwardFloat32OpenJPEG converts R, G, B to Y, Cb, Cr in place using
-// OpenJPEG's float32 operation order.
-func ApplyICTForwardFloat32OpenJPEG(r, g, b []float32) {
+// ApplyICTForwardFloat32Reference converts R, G, B to Y, Cb, Cr in place using
+// the reference's float32 operation order.
+func ApplyICTForwardFloat32Reference(r, g, b []float32) {
 	n := min(len(r), min(len(g), len(b)))
 	for i := 0; i < n; i++ {
-		r[i], g[i], b[i] = ICTForwardFloat32OpenJPEG(r[i], g[i], b[i])
+		r[i], g[i], b[i] = ICTForwardFloat32Reference(r[i], g[i], b[i])
 	}
 }
 
 // ICTForward applies the irreversible color transform (JPEG 2000 ICT).
-// This matches OpenJPEG: no 128 offset; input is already level-shifted.
+// This matches reference: no 128 offset; input is already level-shifted.
 func ICTForward(r, g, b int32) (y, cb, cr int32) {
 	y = int32(math.Round(0.299*float64(r) + 0.587*float64(g) + 0.114*float64(b)))
 	cb = int32(math.Round(-0.16875*float64(r) - 0.331260*float64(g) + 0.5*float64(b)))

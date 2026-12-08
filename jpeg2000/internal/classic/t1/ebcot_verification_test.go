@@ -22,7 +22,7 @@ func TestEBCOTPassOrderVerification(t *testing.T) {
 	t.Logf("Max bitplane: %d", maxBitplane)
 
 	// Encode with enough passes to fully encode all bitplanes
-	// OpenJPEG sequencing: cleanup on top bitplane, then SPP/MRP/CP.
+	// reference sequencing: cleanup on top bitplane, then SPP/MRP/CP.
 	numPasses := (maxBitplane * 3) + 1
 
 	encoder := NewT1Encoder(width, height, 0)
@@ -256,7 +256,7 @@ func TestEBCOTAlignment(t *testing.T) {
 	t.Log("3. Context modeling (19 contexts)")
 	t.Log("4. Run-length coding (4-coefficient runs)")
 	t.Log("5. Coefficient state tracking (SIG/REFINE/VISIT)")
-	t.Log("6. Context LUTs aligned to OpenJPEG")
+	t.Log("6. Context LUTs aligned to reference")
 	t.Log("")
 	t.Log("EBCOT Alignment Status: COMPLETE")
 }

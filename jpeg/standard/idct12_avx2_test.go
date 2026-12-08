@@ -8,7 +8,7 @@ import (
 	"unsafe"
 )
 
-// The decoder must reproduce libjpeg's 12-bit output byte for byte, so the
+// The decoder must reproduce the JPEG reference's 12-bit output byte for byte, so the
 // AVX2 kernel is checked against the scalar islow port.
 func idct12AVX2(coef *[64]int32, out []uint16, stride int) {
 	IDCT12AVX2(coef, (*[64]byte)(unsafe.Pointer(&out[0])), 2*stride)

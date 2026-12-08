@@ -32,7 +32,7 @@ func NewContext(rangeVal int) *Context {
 }
 
 // ComputeGolombParameter computes the Golomb-Rice coding parameter k.
-// This matches the CharLS implementation (ISO 14495-1, code segment A.10)
+// This matches the JPEG-LS reference implementation (ISO 14495-1, code segment A.10)
 func (ctx *Context) ComputeGolombParameter() int {
 	n, a := int(ctx.N), int(ctx.A)
 	k := 0
@@ -48,12 +48,12 @@ func (ctx *Context) UpdateContext(errValue, nearLossless, resetThreshold int) {
 	a, b, n, c := int(ctx.A), int(ctx.B), int(ctx.N), int(ctx.C)
 	const maxC = 127
 	const minC = -128
-	const overflowLimit = 65536 * 256 // CharLS overflow protection
+	const overflowLimit = 65536 * 256 // the JPEG-LS reference overflow protection
 
 	a += runmode.Abs(errValue)
 	b += errValue * (2*nearLossless + 1)
 
-	// CharLS overflow protection: check if context values exceed limits
+	// the JPEG-LS reference overflow protection: check if context values exceed limits
 	// This indicates corrupted or invalid encoded data
 	if a >= overflowLimit || runmode.Abs(b) >= overflowLimit {
 		// In Go we can't throw errors from this function, but this should never
@@ -130,7 +130,7 @@ type ContextTable struct {
 
 // NewContextTable creates a new context table.
 func NewContextTable(maxVal, near, reset int) *ContextTable {
-	// CharLS uses 365 contexts after sign symmetry (|ID| <= 364)
+	// the JPEG-LS reference uses 365 contexts after sign symmetry (|ID| <= 364)
 	numContexts := 365
 	rangeVal := maxVal + 1
 	if near > 0 {
@@ -187,8 +187,8 @@ type CodingParameters struct {
 	Reset  int
 }
 
-// ComputeCodingParameters computes derived JPEG-LS parameters matching CharLS defaults.
-// CharLS default_traits.h:
+// ComputeCodingParameters computes derived JPEG-LS parameters matching the JPEG-LS reference defaults.
+// the JPEG-LS reference default_traits.h:
 // - range = compute_range_parameter(maximum_sample_value, near_lossless)
 // - quantized_bits_per_pixel = log2_ceil(range)
 // - bits_per_pixel = log2_ceil(maximum_sample_value)
@@ -203,10 +203,10 @@ func ComputeCodingParameters(maxVal, near int, reset int) CodingParameters {
 	qbpp := bitsLen(rangeVal)
 
 	// bitsPerPixel = ceil(log2(maximum_sample_value))
-	// CharLS uses this for limit calculation, NOT qbpp!
+	// the JPEG-LS reference uses this for limit calculation, NOT qbpp!
 	bitsPerPixel := bitsLen(maxVal)
 
-	// LIMIT: CharLS uses bits_per_pixel (based on maxVal), not qbpp (based on range)
+	// LIMIT: the JPEG-LS reference uses bits_per_pixel (based on maxVal), not qbpp (based on range)
 	// See default_traits.h line 43: limit{compute_limit_parameter(bits_per_pixel)}
 	limit := 2 * (bitsPerPixel + max(8, bitsPerPixel))
 
@@ -240,7 +240,7 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
-// computeThresholds matches CharLS compute_default (ISO 14495-1, C.2.4.1.1.1 / Table C.3).
+// computeThresholds matches the JPEG-LS reference compute_default (ISO 14495-1, C.2.4.1.1.1 / Table C.3).
 func computeThresholds(maxVal, near int) (int, int, int) {
 	// defaults for MAXVAL=255 NEAR=0
 	const (
@@ -257,7 +257,7 @@ func computeThresholds(maxVal, near int) (int, int, int) {
 		return t1, t2, t3
 	}
 
-	// maxVal < 128 branch from CharLS
+	// maxVal < 128 branch from the JPEG-LS reference
 	factor := 256 / (maxVal + 1)
 	t1 := clamp(max(2, t1Default/factor+3*near), near+1, maxVal)
 	t2 := clamp(max(3, t2Default/factor+5*near), t1, maxVal)
@@ -279,7 +279,7 @@ func bitsLen(n int) int {
 	return length
 }
 
-// MapErrorValue maps signed err to non-negative (ISO/IEC 14495-1 A.5.2, CharLS apply_sign logic).
+// MapErrorValue maps signed err to non-negative (ISO/IEC 14495-1 A.5.2, the JPEG-LS reference apply_sign logic).
 // Equivalent to (err << 1) ^ (err >> 31).
 func MapErrorValue(err int) int {
 	return (err << 1) ^ (err >> 31)

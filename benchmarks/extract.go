@@ -105,6 +105,52 @@ func runExtract(ctx context.Context, args []string, output io.Writer) error {
 	return extractCorpus(ctx, *manifest, *destination, *native, roots, output)
 }
 
+// runFrames writes the pixel payload the matrix feeds to a codec for one
+// fixture, using the same loader the benchmark uses, so the printed hash can be
+// matched against the CSV input_sha256 column and the extraction manifest.
+func runFrames(ctx context.Context, args []string, output io.Writer) error {
+	flags := flag.NewFlagSet("dicom-codec-bench frames", flag.ContinueOnError)
+	fixtures := flags.String("fixtures", "", "override the embedded benchmark fixtures with a local directory")
+	name := flags.String("case", "", "fixture filename stem")
+	index := flags.Int("frame", -1, "fixture frame index; -1 writes every frame")
+	dir := flags.String("out", "", "directory for the raw frame files")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *name == "" || *dir == "" || flags.NArg() != 0 {
+		return fmt.Errorf("frames requires -case and -out and accepts flags only")
+	}
+	if *index < -1 {
+		return fmt.Errorf("-frame must be -1 or a non-negative index")
+	}
+	loaded, err := loadFixture(ctx, *fixtures, *name)
+	if err != nil {
+		return err
+	}
+	if *index >= len(loaded.frames) {
+		return fmt.Errorf("%s has %d frames; -frame %d is out of range", *name, len(loaded.frames), *index)
+	}
+	if err := os.MkdirAll(*dir, 0o755); err != nil {
+		return err
+	}
+	for i, f := range loaded.frames {
+		if *index >= 0 && i != *index {
+			continue
+		}
+		s := layoutOf(f.info)
+		path := filepath.Join(*dir, fmt.Sprintf("%s-f%d.bin", *name, i))
+		if err := os.WriteFile(path, f.data, 0o644); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(output, "%s f%d %dx%dx%d stored=%d allocated=%d signed=%t photo=%s compressed=%t bytes=%d sha256=%s\n",
+			*name, i, s.Width, s.Height, s.Samples, s.Stored, s.Allocated, s.Signed, s.Photo,
+			f.compressed, len(f.data), digest(f.data)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type frameKey struct {
 	syntax, digest string
 	layout         shape

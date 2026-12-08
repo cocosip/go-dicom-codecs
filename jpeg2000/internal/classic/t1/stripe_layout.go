@@ -231,7 +231,7 @@ func (t1 *Decoder) setSignificant(fi, column, stripe, row int, raw bool) {
 	if sign != 0 {
 		mask |= 1 << 32
 	}
-	// A newly significant sample reconstructs at the bit-plane's center (OpenJPEG
+	// A newly significant sample reconstructs at the bit-plane's center (reference
 	// rule) or at the bit-plane itself, so the mode is read once per sample
 	// rather than through a per-sample helper call.
 	value := int32(1) << (uint(t1.bitplane) & 31)

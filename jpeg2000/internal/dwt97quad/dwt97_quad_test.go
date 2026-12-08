@@ -82,35 +82,35 @@ func engines97() []engine97 {
 		{
 			name: "ht",
 			forward: func(data []float32, even bool) {
-				wavelet.Forward97_1DFloat32WithParity(data, even, wavelet.OpenJPH97)
+				wavelet.Forward97_1DFloat32WithParity(data, even, wavelet.HT97)
 			},
 			inverse: func(data []float32, even bool) {
-				wavelet.Inverse97_1DFloat32WithParity(data, even, wavelet.OpenJPH97)
+				wavelet.Inverse97_1DFloat32WithParity(data, even, wavelet.HT97)
 			},
 			lowScale:  float32(wavelet.K97),
-			highScale: wavelet.OpenJPH97.HighScale,
+			highScale: wavelet.HT97.HighScale,
 			forward2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
-				wavelet.Forward97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPH97)
+				wavelet.Forward97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.HT97)
 			},
 			inverse2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
-				wavelet.Inverse97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPH97)
+				wavelet.Inverse97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.HT97)
 			},
 		},
 		{
 			name: "classic",
 			forward: func(data []float32, even bool) {
-				wavelet.Forward97_1DFloat32WithParity(data, even, wavelet.OpenJPEG97)
+				wavelet.Forward97_1DFloat32WithParity(data, even, wavelet.Reference97)
 			},
 			inverse: func(data []float32, even bool) {
-				wavelet.Inverse97_1DFloat32WithParity(data, even, wavelet.OpenJPEG97)
+				wavelet.Inverse97_1DFloat32WithParity(data, even, wavelet.Reference97)
 			},
 			lowScale:  float32(wavelet.K97),
-			highScale: wavelet.OpenJPEG97.HighScale,
+			highScale: wavelet.Reference97.HighScale,
 			forward2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
-				wavelet.Forward97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPEG97)
+				wavelet.Forward97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.Reference97)
 			},
 			inverse2D: func(data []float32, width, height, stride int, evenRow, evenCol bool) {
-				wavelet.Inverse97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.OpenJPEG97)
+				wavelet.Inverse97_2DFloat32WithParity(data, width, height, stride, evenRow, evenCol, wavelet.Reference97)
 			},
 		},
 	}

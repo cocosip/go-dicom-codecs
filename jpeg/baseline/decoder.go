@@ -527,10 +527,10 @@ func (d *Decoder) convertPixelsIdentity(yPlane, cbPlane, crPlane []byte, yWidth,
 	}
 }
 
-// upsampleH2V1 expands one chroma row of n samples to 2n with libjpeg's
+// upsampleH2V1 expands one chroma row of n samples to 2n with the JPEG reference's
 // h2v1_fancy_upsample triangle filter (jdsample.c): each output sample is 3/4
 // of the nearer input and 1/4 of the further one, rounded with the alternating
-// bias that keeps 0.5 from always rounding up. libjpeg only runs the filter
+// bias that keeps 0.5 from always rounding up. JPEG reference only runs the filter
 // when the row is wider than two samples.
 func upsampleH2V1(dst, src []byte, n int) {
 	if n <= 2 {

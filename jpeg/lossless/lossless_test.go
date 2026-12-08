@@ -59,7 +59,7 @@ func TestRGBEncodeCarriesAdobeAPP14(t *testing.T) {
 }
 
 func TestDecodeNativePredictor2(t *testing.T) {
-	// libjpeg-turbo encoded these 3x2 grayscale images with predictor 2.
+	// JPEG reference encoded these 3x2 grayscale images with predictor 2.
 	for _, tc := range []struct {
 		name, stream, pixels string
 	}{
@@ -506,7 +506,7 @@ func TestSigned16BitRoundTrip(t *testing.T) {
 }
 
 func Test16BitLosslessRoundTripAcrossJPEGDiffBoundary(t *testing.T) {
-	// libjpeg stores lossless differences as signed 16-bit values. The first
+	// JPEG reference stores lossless differences as signed 16-bit values. The first
 	// sample produces the reserved -32768 difference, followed by a value that
 	// crosses the signed representation boundary.
 	pixelData := []byte{
@@ -521,7 +521,7 @@ func Test16BitLosslessRoundTripAcrossJPEGDiffBoundary(t *testing.T) {
 		t.Fatalf("Encode() error = %v", err)
 	}
 	if got, want := losslessDHTSymbols(jpegData), []byte{1, 2, 16}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("DHT symbols = %v, want %v from libjpeg's signed 16-bit differences", got, want)
+		t.Fatalf("DHT symbols = %v, want %v from the JPEG reference's signed 16-bit differences", got, want)
 	}
 
 	decoded, _, _, _, _, err := Decode(jpegData)

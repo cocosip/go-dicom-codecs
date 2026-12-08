@@ -23,7 +23,7 @@ This package implements the HTJ2K block coder based on **ISO/IEC 15444-15:2019 /
 ### ⚠️ Partial Implementation
 
 1. **VLC (Variable Length Coding)** - `vlc_tables.go`
-   - CxtVLC_table_0 and CxtVLC_table_1 are loaded from OpenJPH (Annex C)
+   - CxtVLC_table_0 and CxtVLC_table_1 are loaded from HT engine (Annex C)
    - Encoding/decoding integration is still partial (not production-ready)
 
 2. **HT Cleanup Pass**
@@ -84,11 +84,11 @@ decoded, err := decoder.Decode(encoded, numPasses)
 To achieve full HTJ2K compliance:
 
 1. **VLC Table Validation** (High Priority)
-   - Keep CxtVLC tables synced with OpenJPH source
+   - Keep CxtVLC tables synced with HT engine source
    - Expand lookup-generation coverage
 
 2. **Context Integration** (High Priority)
-   - Validate context selection against OpenJPH edge cases
+   - Validate context selection against HT engine edge cases
    - Wire context usage through the full HT cleanup pass
 
 3. **Quad-Pair Interleaving** (Medium Priority)
@@ -98,7 +98,7 @@ To achieve full HTJ2K compliance:
    - Implement unsigned residual VLC decoding (Clause 7.3.6)
 
 5. **Testing and Validation**
-   - Test against reference HTJ2K implementations (OpenJPH, OpenJPEG)
+   - Test against reference HTJ2K implementations (HT engine, reference)
    - Validate with conformance test images
 
 ## Testing
@@ -112,8 +112,8 @@ the optional native comparison.
 
 - **ISO/IEC 15444-15:2019**: Information technology — JPEG 2000 image coding system — Part 15: High-Throughput JPEG 2000
 - **ITU-T T.814 (06/2019)**: Same standard, ITU-T designation
-- **OpenJPH**: Reference C++ implementation by Aous Naman
-- **OpenJPEG 2.5+**: Includes HTJ2K decoding support
+- **HT engine**: Reference C++ implementation by Aous Naman
+- **reference 2.5+**: Includes HTJ2K decoding support
 
 ## License
 

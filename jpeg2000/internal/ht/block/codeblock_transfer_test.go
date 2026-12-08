@@ -70,7 +70,7 @@ func TestCleanupDecoderPreservesIrreversibleBinCenterMagnitude(t *testing.T) {
 		t.Fatalf("decode irreversible cleanup block: %v", err)
 	}
 
-	// OpenJPH reconstructs the center of the encoded bin: (1 + 2) << 8.
+	// HT engine reconstructs the center of the encoded bin: (1 + 2) << 8.
 	// The irreversible tx_from_cb32 path consumes this full magnitude.
 	if got[0] != 768 {
 		t.Fatalf("irreversible cleanup magnitude = %d, want 768", got[0])

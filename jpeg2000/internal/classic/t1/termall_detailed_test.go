@@ -65,7 +65,7 @@ func TestTERMALLDetailed(t *testing.T) {
 	passData0 := completeData[0:passLengths[0]]
 	t.Logf("\nPass 0 data: % 02x", passData0)
 	decoder0.mqc = mqc.NewMQDecoder(passData0, NUMCONTEXTS)
-	// Set initial context states to match OpenJPEG
+	// Set initial context states to match reference
 	decoder0.mqc.SetContextState(CTXUNI, 46)
 	decoder0.mqc.SetContextState(CTXRL, 3)
 	decoder0.mqc.SetContextState(0, 4)

@@ -13,7 +13,7 @@ import (
 
 // QuantizationInfo is the QCD payload a codec family derives. The two families
 // derive it differently (baseline from bit depth and the lossless log2 gain,
-// HTJ2K through the OpenJPH derivation), so the derivation stays with the
+// HTJ2K through the HT engine derivation), so the derivation stays with the
 // engine and only the encoding is shared.
 type QuantizationInfo struct {
 	Style     int
@@ -283,7 +283,7 @@ func PrecinctSizeExponents(p *j2kparams.EncodeParams, resolutionLevel int) (ppx,
 
 	customPrecincts := p.PrecinctWidth > 0 || p.PrecinctHeight > 0
 	if customPrecincts {
-		// OpenJPEG scales precinct sizes down by 2 for each lower resolution.
+		// reference scales precinct sizes down by 2 for each lower resolution.
 		shift := p.NumLevels - resolutionLevel
 		if shift < 0 {
 			shift = 0
@@ -351,7 +351,7 @@ func WriteQCD(buf *bytes.Buffer, h Header) error {
 	if h.Params.Lossless {
 		// Lossless mode: no quantization (style 0)
 		// Sqcd - bits 0-4: quantization type, bits 5-7: guard bits
-		// Match OpenJPEG: qntsty + (numgbits << 5)
+		// Match reference: qntsty + (numgbits << 5)
 		sqcd := uint8(info.GuardBits << 5)
 		if err := binary.Write(qcdData, binary.BigEndian, sqcd); err != nil {
 			return err
@@ -435,7 +435,7 @@ func WriteRGN(buf *bytes.Buffer, h Header) error {
 }
 
 // WriteVersionCOM writes a COM (Comment) marker with version information.
-// This matches OpenJPEG's behavior of including a version string.
+// This matches the reference's behavior of including a version string.
 func WriteVersionCOM(buf *bytes.Buffer, h Header) error {
 	text := h.Params.Comment
 	if text == "" {

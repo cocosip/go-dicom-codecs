@@ -7,7 +7,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/common/codestream"
 )
 
-// referenceInverseICT mirrors OpenJPEG's opj_mct_decode_real scalar loop. It is
+// referenceInverseICT mirrors the reference's mct_decode_real scalar loop. It is
 // written independently of the production code and rounds every float32
 // operation on its own, as the C source does.
 func referenceInverseICT(y, cb, cr float32) (r, g, b float32) {
@@ -28,9 +28,9 @@ func refSub32(a, b float32) float32 { return math.Float32frombits(math.Float32bi
 func refMul32(a, b float32) float32 { return math.Float32frombits(math.Float32bits(a * b)) }
 
 // TestFinalizeIrreversibleSamplesRoundsOnceAfterICT pins the exact integer
-// output of the irreversible finalisation for a synthetic plane: OpenJPEG runs
-// the inverse ICT on float32 samples (opj_tcd_mct_decode) and rounds once
-// afterwards (opj_tcd_dc_level_shift_decode). Rounding each component before
+// output of the irreversible finalisation for a synthetic plane: reference runs
+// the inverse ICT on float32 samples (tcd_mct_decode) and rounds once
+// afterwards (tcd_dc_level_shift_decode). Rounding each component before
 // the ICT, which is what the decoder used to do, changes the pixels.
 func TestFinalizeIrreversibleSamplesRoundsOnceAfterICT(t *testing.T) {
 	const width, height = 4, 3
@@ -76,7 +76,7 @@ func TestFinalizeIrreversibleSamplesRoundsOnceAfterICT(t *testing.T) {
 	for c := range want {
 		for i := range want[c] {
 			if got[c][i] != want[c][i] {
-				t.Fatalf("component %d sample %d = %d, want OpenJPEG %d", c, i, got[c][i], want[c][i])
+				t.Fatalf("component %d sample %d = %d, want reference %d", c, i, got[c][i], want[c][i])
 			}
 		}
 	}

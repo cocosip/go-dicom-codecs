@@ -8,7 +8,7 @@ import (
 	"unsafe"
 )
 
-// The decoder must reproduce libjpeg's output byte for byte, so the AVX2
+// The decoder must reproduce the JPEG reference's output byte for byte, so the AVX2
 // kernel is checked against the scalar islow port rather than against a
 // tolerance.
 

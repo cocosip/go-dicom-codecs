@@ -185,16 +185,16 @@ func parseLUT(t *testing.T, name string, expectedLen int) []int {
 	source := readTableFile(t, "t1_luts.h")
 	start := strings.Index(source, name)
 	if start == -1 {
-		t.Fatalf("OpenJPEG %s not found", name)
+		t.Fatalf("reference %s not found", name)
 	}
 	section := source[start:]
 	open := strings.Index(section, "{")
 	if open == -1 {
-		t.Fatalf("OpenJPEG %s opening brace not found", name)
+		t.Fatalf("reference %s opening brace not found", name)
 	}
 	endIdx := strings.Index(section, "};")
 	if endIdx == -1 {
-		t.Fatalf("OpenJPEG %s closing brace not found", name)
+		t.Fatalf("reference %s closing brace not found", name)
 	}
 	section = section[open+1 : endIdx]
 
@@ -209,7 +209,7 @@ func parseLUT(t *testing.T, name string, expectedLen int) []int {
 		values = append(values, int(value))
 	}
 	if expectedLen > 0 && len(values) != expectedLen {
-		t.Fatalf("OpenJPEG %s length = %d, want %d", name, len(values), expectedLen)
+		t.Fatalf("reference %s length = %d, want %d", name, len(values), expectedLen)
 	}
 	return values
 }
@@ -217,13 +217,13 @@ func parseLUT(t *testing.T, name string, expectedLen int) []int {
 func readTableFile(t *testing.T, name string) string {
 	t.Helper()
 	root := findRepoRoot(t)
-	path := filepath.Join(root, "fo-dicom-codec-code", "Native", "Common", "OpenJPEG", name)
+	path := filepath.Join(root, "fo-dicom-codec-code", "Native", "Common", "reference", name)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			t.Skipf("OpenJPEG source not available (fo-dicom-codec-code not checked out): %s", path)
+			t.Skipf("reference source not available (fo-dicom-codec-code not checked out): %s", path)
 		}
-		t.Fatalf("read OpenJPEG file %s: %v", path, err)
+		t.Fatalf("read reference file %s: %v", path, err)
 	}
 	return string(data)
 }

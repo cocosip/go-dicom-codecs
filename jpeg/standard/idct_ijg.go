@@ -7,7 +7,7 @@ const (
 	idctPass1Bits12 = 1
 )
 
-// idctISlowValues runs libjpeg's integer inverse DCT over one dequantized block
+// idctISlowValues runs the JPEG reference's integer inverse DCT over one dequantized block
 // and leaves the 64 samples, before the level shift, in dst.
 func idctISlowValues(coef []int32, dst *[64]int32, pass1Bits uint) {
 	var workspace [64]int32
@@ -110,7 +110,7 @@ func idctISlowValues(coef []int32, dst *[64]int32, pass1Bits uint) {
 	}
 }
 
-// IDCTISlow performs libjpeg's integer inverse DCT for one 8-bit block.
+// IDCTISlow performs the JPEG reference's integer inverse DCT for one 8-bit block.
 func IDCTISlow(coef []int32, out []byte, stride int) {
 	var values [64]int32
 	idctISlowValues(coef, &values, idctPass1Bits8)
@@ -121,7 +121,7 @@ func IDCTISlow(coef []int32, out []byte, stride int) {
 	}
 }
 
-// IDCT12ISlow performs libjpeg's integer inverse DCT for one 12-bit block.
+// IDCT12ISlow performs the JPEG reference's integer inverse DCT for one 12-bit block.
 // It is the same transform as the 8-bit path, shifted to the 12-bit centre.
 func IDCT12ISlow(coef []int32, out []uint16, stride int) {
 	var values [64]int32

@@ -30,10 +30,10 @@ func TestLossyDefaultRateBuildsFoDicomLayerRates(t *testing.T) {
 
 	wantRates := []float64{1280, 640, 320, 160, 80, 40, 20, 16}
 	if encParams.Lossless {
-		t.Fatalf("lossy OpenJPEG flow must use irreversible 9/7, got Lossless=true")
+		t.Fatalf("lossy reference flow must use irreversible 9/7, got Lossless=true")
 	}
 	if !encParams.UsePCRDOpt {
-		t.Fatalf("lossy OpenJPEG flow must enable rate-distortion allocation")
+		t.Fatalf("lossy reference flow must enable rate-distortion allocation")
 	}
 	if encParams.NumLayers != len(wantRates) {
 		t.Fatalf("NumLayers = %d, want %d", encParams.NumLayers, len(wantRates))

@@ -82,7 +82,7 @@ func TestTagTreeReset(t *testing.T) {
 	// Reset
 	tree.Reset()
 
-	// Verify all values are reset to 999 (matches OpenJPEG's opj_tgt_reset)
+	// Verify all values are reset to 999 (matches the reference's tgt_reset)
 	if tree.GetValue(0, 0) != 999 {
 		t.Errorf("After reset, GetValue(0, 0) = %d, want 999", tree.GetValue(0, 0))
 	}

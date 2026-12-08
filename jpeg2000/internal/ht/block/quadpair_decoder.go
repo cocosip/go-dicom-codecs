@@ -151,7 +151,7 @@ func (d *QuadPairDecoder) DecodeQuadPair(g int, qy int) (*QuadPairResult, error)
 	// Update significance map for second quad
 	d.context.UpdateQuadSignificance(qx2, qy, rho2)
 
-	// Step 4: Decode U-VLC for the quad pair using OpenJPH table rules.
+	// Step 4: Decode U-VLC for the quad pair using HT engine table rules.
 	melEvent := 0
 	if result.IsInitialLinePair && result.ULF1 == 1 && result.ULF2 == 1 && d.mel != nil {
 		bit, ok := d.mel.DecodeMELSym()

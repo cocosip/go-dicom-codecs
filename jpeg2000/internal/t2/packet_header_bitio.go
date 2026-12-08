@@ -2,7 +2,7 @@ package t2
 
 import "bytes"
 
-// bioWriter implements OpenJPEG-style bit I/O with 0xFF bit-stuffing.
+// bioWriter implements reference-style bit I/O with 0xFF bit-stuffing.
 // When the last written byte is 0xFF, the next byte only has 7 usable bits.
 type bioWriter struct {
 	buf bytes.Buffer
@@ -72,7 +72,7 @@ func (bw *bioWriter) byteOut() {
 	bw.buf.WriteByte(byte(bw.out >> 8))
 }
 
-// bioReader implements OpenJPEG-style bit I/O with 0xFF bit-stuffing.
+// bioReader implements reference-style bit I/O with 0xFF bit-stuffing.
 type bioReader struct {
 	data []byte
 	pos  int
@@ -113,7 +113,7 @@ func (br *bioReader) alignToByte() error {
 	if br.ct == 0 {
 		return nil
 	}
-	// If last byte was 0xFF, consume the stuffed bit as in opj_bio_inalign.
+	// If last byte was 0xFF, consume the stuffed bit as in bio_inalign.
 	if (br.buf & 0xff) == 0xff {
 		if err := br.byteIn(); err != nil {
 			return err

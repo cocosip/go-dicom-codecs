@@ -70,7 +70,7 @@ NEAR-dependent quantization of prediction errors.
 ## Interoperability
 
 Checked with `go run ./benchmarks -codec jpegls-near -reference <adapter>`
-against the CharLS implementation used by fo-dicom.Codecs:
+against the JPEG-LS reference implementation used by fo-dicom.Codecs:
 
 - Every encoded stream is byte-identical to the reference encoder
   (`encoded_bytes_equal=true`), including sample-interleaved RGB and 12-bit
@@ -90,7 +90,7 @@ against the CharLS implementation used by fo-dicom.Codecs:
 - Mapping table (LSE type 2/3) segments are not applied.
 - NEAR above 0 is lossy by definition. For archival data use
   [JPEG-LS Lossless](../lossless) (UID .80) or NEAR=0.
-- Roughly 2.1-3.5 times slower than the C++ CharLS implementation; see the
+- Roughly 2.1-3.5 times slower than the C++ the JPEG-LS reference implementation; see the
   validation guide for per-case ratios.
 
 ## References

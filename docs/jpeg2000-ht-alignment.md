@@ -1,4 +1,4 @@
-# JPEG 2000 / HTJ2K Ownership and OpenJPH Alignment Design
+# JPEG 2000 / HTJ2K Ownership and HT Alignment Design
 
 ## Status and authority
 
@@ -13,7 +13,7 @@ go-dicom-codecs: faf55bca3692155f1fde7e25e667d3aa0cece708
 fo-dicom.Codecs: da3fe114fc918756285ce1f25be265e7b74360a3
 fo-dicom.Codecs current reference version: 6.0.0-beta1
 fo-dicom.Codecs accepted package range: [6.0.0-beta1, 7.0.0)
-OpenJPH version: 0.30.1
+HT reference compatibility: 0.30.1
 ```
 
 Future work must update the execution ledger and evidence log in this file.
@@ -23,8 +23,8 @@ Do not restore `j2kcore.Profile`, six global strategy interfaces, or an
 ## Decisions
 
 1. Classic JPEG 2000 and HTJ2K use two concrete pipelines.
-2. Classic `.90` and `.91` behavior is owned by OpenJPEG-aligned code.
-3. HTJ2K `.201`, `.202`, and `.203` behavior is owned by OpenJPH-aligned code.
+2. Classic `.90` and `.91` behavior is owned by reference-aligned code.
+3. HTJ2K `.201`, `.202`, and `.203` behavior is owned by HT-aligned code.
 4. The two pipelines share only mechanisms whose observable semantics have
    been proven identical with focused vectors.
 5. There is no compatibility layer for the old implementation packages
@@ -43,12 +43,12 @@ Do not restore `j2kcore.Profile`, six global strategy interfaces, or an
 ```text
 DICOM .90/.91 adapter
   -> jpeg2000 public facade
-  -> jpeg2000/openjpeg concrete engine
+  -> jpeg2000/internal/classic concrete engine
   -> jpeg2000/internal/common proven shared mechanisms
 
 DICOM .201/.202/.203 adapter
   -> jpeg2000/htj2k
-  -> jpeg2000/htj2k/openjph concrete engine
+  -> jpeg2000/internal/ht concrete engine
   -> jpeg2000/internal/common proven shared mechanisms
 ```
 
@@ -59,7 +59,7 @@ family.
 
 ## Ownership matrix
 
-| Concern | Shared | OpenJPEG-owned | OpenJPH-owned | Rule |
+| Concern | Shared | classic-owned | HT-owned | Rule |
 |---|---|---|---|---|
 | Frame, rectangle, tile data | Yes | No | No | Data only; no defaults or arithmetic |
 | Marker constants and parsed models | Yes | Payload policy | Payload policy | Shared code parses/serializes bounded structures only |
@@ -68,20 +68,20 @@ family.
 | Tile/resolution/subband geometry | Candidate | Until proven | Until proven | Extract only after both vector suites are exact |
 | Code-block/precinct geometry | Candidate | Until proven | Until proven | No `isHTJ2K` branch in shared geometry |
 | Progression and packet record types | Yes | Packet algorithm | Packet algorithm | Records may be shared; header bytes may not |
-| Raw DICOM preprocessing | No | Classic adapter | fo-dicom YBR behavior | YBR fallback belongs to OpenJPH adapter |
-| Sample traversal | No | Interleaved OpenJPEG input | OpenJPH line exchange | 16-bit and multi-component traversal remain separate |
+| Raw DICOM preprocessing | No | Classic adapter | fo-dicom YBR behavior | YBR fallback belongs to HT engine adapter |
+| Sample traversal | No | Interleaved reference input | HT engine line exchange | 16-bit and multi-component traversal remain separate |
 | DC level shift | No | Concrete implementation | Concrete implementation | Operation order and representation are observable |
 | RCT | Candidate | Until proven | Until proven | Share only after signed/odd-size exact vectors |
-| ICT | No | OpenJPEG float path | OpenJPH float path | Coefficients, operation order, and rounding differ |
+| ICT | No | reference float path | HT engine float path | Coefficients, operation order, and rounding differ |
 | Reversible 5/3 DWT | Candidate | Until proven | Until proven | Share only after parity-origin vectors match |
-| Irreversible 9/7 DWT | No | OpenJPEG implementation | OpenJPH implementation | Numeric paths remain separate |
+| Irreversible 9/7 DWT | No | reference implementation | HT engine implementation | Numeric paths remain separate |
 | QCD parsed/serialized model | Yes | Values and defaults | Values, MAGB, and Kmax | Common writer does not calculate steps |
-| Quantization | No | OpenJPEG steps/rates/PCRD | OpenJPH `param_qcd` | Never coexist in one source file |
+| Quantization | No | reference steps/rates/PCRD | HT engine `param_qcd` | Never coexist in one source file |
 | Tier-1 | No | EBCOT and MQC | HT cleanup | These are different coding systems |
-| Tier-2 | Record types only | Tag-tree/pass contribution | OpenJPH precinct preparation | Header/body construction remains separate |
+| Tier-2 | Record types only | Tag-tree/pass contribution | HT engine precinct preparation | Header/body construction remains separate |
 | Tile-part bounded serialization | Yes | Planning policy | Resolution divisions and TLM | `Psot` writing may share; planning may not |
-| CAP/MAGB/TLM | Structure only | Absent | Payload and ordering | OpenJPH-only policy |
-| COM | Structure only | OpenJPEG `2.5.4` | OpenJPH `0.30.1` | Text and placement are private |
+| CAP/MAGB/TLM | Structure only | Absent | Payload and ordering | HT engine-only policy |
+| COM | Structure only | reference `2.5.4` | HT engine `0.30.1` | Text and placement are private |
 | Error values | Yes | Trigger policy | Trigger policy | No shared fallback to the other family |
 
 Candidate-shared code remains duplicated until evidence proves equivalence.
@@ -108,7 +108,7 @@ jpeg2000/
       bounded_reader.go
       bounded_writer.go
       tilepart_writer.go
-  openjpeg/
+  reference/
     engine.go
     sample.go
     levelshift.go
@@ -127,7 +127,7 @@ jpeg2000/
     codec.go
     parameters.go
     native_adapter.go
-    openjph/
+    ht/
       engine.go
       sample.go
       levelshift.go
@@ -153,19 +153,19 @@ jpeg2000/
 Required dependency direction:
 
 ```text
-jpeg2000 facade -> openjpeg -> internal/common
-htj2k adapter   -> openjph  -> internal/common
+jpeg2000 facade -> reference -> internal/common
+htj2k adapter   -> ht  -> internal/common
 ```
 
 Forbidden dependencies:
 
-- `internal/common` importing `openjpeg`, `htj2k`, or `openjph`;
-- `openjpeg` importing `htj2k` or `openjph`;
-- `openjph` importing `openjpeg`;
+- `internal/common` importing `reference`, `htj2k`, or `ht`;
+- `reference` importing `htj2k` or `ht`;
+- `ht` importing `reference`;
 - public/shared orchestration selecting behavior using `HTJ2KMode`,
   `isHTJ2K`, a transfer syntax UID, or marker heuristics.
 
-## OpenJPH reference behavior
+## HT engine behavior
 
 The authoritative adapter is:
 
@@ -173,10 +173,10 @@ The authoritative adapter is:
 D:\Code\dotnet-source\fo-dicom.Codecs\Codec\DicomHtJpeg2000Codec.cs
 ```
 
-The authoritative OpenJPH wrapper is:
+The authoritative HT engine wrapper is:
 
 ```text
-D:\Code\dotnet-source\fo-dicom.Codecs\Native\Common\OpenJPH\interface\ojph_interface.cpp
+D:\Code\dotnet-source\fo-dicom.Codecs\Native\Common\HT engine\interface\interface.cpp
 ```
 
 Required wrapper behavior includes:
@@ -186,19 +186,19 @@ Required wrapper behavior includes:
 - `BitsAllocated`, component count, signedness, and multi-component color
   transform mapping;
 - five decomposition levels and 64x64 code-blocks;
-- OpenJPH default progression when fo-dicom passes `PROG_UNKNOWN` and the
+- HT engine default progression when fo-dicom passes `PROG_UNKNOWN` and the
   explicit `.202` progression parameter;
 - TLM enabled and tile-parts divided by resolution;
 - planar mode selected from color-transform use;
 - the exact 8-bit and 16-bit component-line traversal in the wrapper;
 - encode failure when the codestream is not smaller than the source buffer;
-- resilient OpenJPH decode and exact output traversal.
+- resilient HT engine decode and exact output traversal.
 
 The former developer benchmark used a patched fo-dicom.Codecs build for
 HTJ2K output sizing, sample precision, and decoder layout validation. See the
 [historical reference patch](reference-codec-adjustments.md).
 
-Alignment must also inspect the corresponding OpenJPH `0.30.1` source for
+Alignment must also inspect the corresponding HT engine `0.30.1` source for
 color transforms, DWT, QCD/MAGB/CAP, cleanup, precincts, bit stuffing,
 progression, and tile-parts. The production codec behavior is implemented in Go.
 
@@ -239,9 +239,9 @@ against the saved reference output.
 1. Freeze exact classic and current HTJ2K bytes before moving code.
 2. Add dependency guards before creating new packages.
 3. Extract only proven shared structures and bounded I/O first.
-4. Move OpenJPEG implementation packages without behavior changes.
-5. Build an independent OpenJPH pipeline one observable stage at a time.
-6. Remove each root `HTJ2KMode` branch only after its OpenJPH replacement has
+4. Move reference implementation packages without behavior changes.
+5. Build an independent HT engine pipeline one observable stage at a time.
+6. Remove each root `HTJ2KMode` branch only after its HT engine replacement has
    focused tests and the frozen baseline remains green.
 7. Generate the offline bundle locally after the structural split and
    use it for source-alignment RED tests.
@@ -255,7 +255,7 @@ This section is the implementation plan. It is intentionally maintained in
 this durable document instead of a dated session plan. A future session starts
 by reading the execution ledger, then resumes the first incomplete phase below.
 When a phase completes, update both its ledger status and the evidence log in
-the same change. Do not create another JPEG 2000/OpenJPH plan under
+the same change. Do not create another JPEG 2000/HT engine plan under
 `docs/superpowers/plans`.
 
 All behavioral and ownership changes use RED-GREEN tests. Structural phases
@@ -285,7 +285,7 @@ Last updated: 2026-08-25
 
 Completed design work:
 
-- [x] Define separate concrete OpenJPEG and OpenJPH pipelines.
+- [x] Define separate concrete reference and HT engine pipelines.
 - [x] Classify shared, candidate-shared, and family-owned behavior.
 - [x] Define the `[6.0.0-beta1, 7.0.0)` fo-dicom.Codecs offline artifact flow.
 - [x] Define package migration order, interoperability matrix, and quality
@@ -364,14 +364,14 @@ prove completion.
 - [x] Delete replaced old common paths without forwarding packages.
 - [x] Completion gate: common focused tests plus all frozen-byte tests pass.
 
-### A4 - Establish the concrete OpenJPEG engine
+### A4 - Establish the concrete reference engine
 
-- [x] Move MQC and EBCOT Tier-1 to `jpeg2000/openjpeg/mqc` and
-  `jpeg2000/openjpeg/t1` without arithmetic or pass-order changes.
-- [x] Split OpenJPEG tag-tree/pass-contribution Tier-2 into
-  `jpeg2000/openjpeg/t2`; shared code may retain neutral records only.
-- [x] Move OpenJPEG color transforms, DWT, quantization, rate control, marker
-  policy, and codestream orchestration under `jpeg2000/openjpeg`.
+- [x] Move MQC and EBCOT Tier-1 to `jpeg2000/internal/classic/mqc` and
+  `jpeg2000/internal/classic/t1` without arithmetic or pass-order changes.
+- [x] Split reference tag-tree/pass-contribution Tier-2 into
+  `jpeg2000/internal/classic/t2`; shared code may retain neutral records only.
+- [x] Move reference color transforms, DWT, quantization, rate control, marker
+  policy, and codestream orchestration under `jpeg2000/internal/classic`.
 - [x] Make the classic public facade and `.90/.91` codecs map parameters directly
   into this concrete engine. It must not accept HT cleanup, CAP, or TLM policy.
 - [x] Delete old `mqc`, `t1`, `t2`, `colorspace`, and `wavelet` package paths as
@@ -379,13 +379,13 @@ prove completion.
 - [x] Completion gate: MQC/T1/T2/color/wavelet focused suites and exact classic and
   pre-alignment HTJ2K baselines pass after each move.
 
-### A5 - Establish the independent OpenJPH engine and adapter
+### A5 - Establish the independent HT engine engine and adapter
 
-- [x] Create `jpeg2000/htj2k/openjph` with its own config, engine, sample traversal,
+- [x] Create `jpeg2000/internal/ht` with its own config, engine, sample traversal,
   codestream policy, cleanup coding, packet path, and decoder boundary.
 - [x] Switch `jpeg2000/htj2k` directly to this engine; it must not construct the
-  classic `jpeg2000` encoder or import OpenJPEG code.
-- [x] Move existing HT cleanup, MEL, VLC, UVLC, and MagSgn code under OpenJPH
+  classic `jpeg2000` encoder or import reference code.
+- [x] Move existing HT cleanup, MEL, VLC, UVLC, and MagSgn code under HT engine
   ownership mechanically before changing observable bytes.
 - [x] Implement the fo-dicom adapter's YBR FULL/YBR FULL 422 conversion and
   exception fallback, bit allocation, component count, signedness, transform
@@ -393,44 +393,44 @@ prove completion.
 - [x] Completion gate: the concrete dependency guard passes and `.201/.202/.203`
   still match the frozen pre-alignment Go baseline.
 
-### A6 - Align OpenJPH color and wavelet arithmetic
+### A6 - Align HT engine color and wavelet arithmetic
 
-- [x] Implement OpenJPH-owned RCT, ICT, reversible 5/3, and irreversible 9/7 from
-  OpenJPH `0.30.1` operation order and boundary behavior.
+- [x] Implement HT-owned RCT, ICT, reversible 5/3, and irreversible 9/7 from
+  HT engine `0.30.1` operation order and boundary behavior.
 - [x] Test signed and unsigned level shift, odd origins/dimensions, boundaries,
   float operation order, and final rounding with hand-derived literals.
-- [x] Promote RCT or 5/3 into common only if the complete OpenJPEG and OpenJPH
+- [x] Promote RCT or 5/3 into common only if the complete reference and HT engine
   vector suites prove exact identity; otherwise keep both implementations.
 - [x] Completion gate: focused arithmetic vectors pass and divergence against the
   saved fo-dicom frames is localized to later codestream stages.
 
-### A7 - Align OpenJPH quantization, headers, and cleanup coding
+### A7 - Align HT engine quantization, headers, and cleanup coding
 
-- [x] Implement OpenJPH QCD state, MAGB/Kmax, CAP payload, marker order, and COM
-  behavior without reusing OpenJPEG quantization policy.
+- [x] Implement HT engine QCD state, MAGB/Kmax, CAP payload, marker order, and COM
+  behavior without reusing reference quantization policy.
 - [x] Align cleanup precision and exact MEL/VLC/UVLC/MagSgn bytes for `.201`,
-  `.202`, and `.203` while leaving OpenJPEG MQC/T1 untouched.
+  `.202`, and `.203` while leaving reference MQC/T1 untouched.
 - [x] Derive expected marker and cleanup literals from committed offline reference
   frames and record their hashes in the manifest/evidence log.
 - [x] Completion gate: marker and code-block byte parity passes across the complete
   reference fixture matrix.
 
-### A8 - Align OpenJPH packets, TLM, and tile-parts
+### A8 - Align HT engine packets, TLM, and tile-parts
 
-- [x] Implement OpenJPH precinct preparation, packet header/body construction,
+- [x] Implement HT engine precinct preparation, packet header/body construction,
   inclusion and missing-MSB tag trees, pass lengths, and `0xFF` bit stuffing.
 - [x] Implement default progression when fo-dicom supplies `PROG_UNKNOWN`, explicit
   `.202` progression, TLM entries, `Psot`, and tile-parts divided by resolution.
-- [x] Keep these algorithms separate from OpenJPEG Tier-2.
+- [x] Keep these algorithms separate from reference Tier-2.
 - [x] Completion gate: every committed `.201/.202/.203` frame matches the
   codestream generated by the manifest-recorded fo-dicom.Codecs reference
   version byte for byte.
 
-### A9 - Align the independent OpenJPH decoder
+### A9 - Align the independent HT engine decoder
 
 - [x] Implement cleanup decode, dequantization, inverse DWT, inverse color
   transform, signedness handling, and exact output traversal in the concrete
-  OpenJPH decoder.
+  HT engine decoder.
 - [x] Select the decoder from the DICOM transfer syntax adapter, never from marker
   heuristics or a shared family switch.
 - [x] Completion gate: Go decodes all fo-dicom frames; lossless frames equal source
@@ -467,8 +467,8 @@ prove completion.
 ### A12 - Delete the mixed legacy implementation
 
 - [x] Remove all remaining `HTJ2KMode`, `isHTJ2K`, marker-family inference, block
-  factories, family fallbacks, and mixed OpenJPH helpers from classic files.
-- [x] Remove all OpenJPEG helpers from HTJ2K files and enable every final
+  factories, family fallbacks, and mixed HT engine helpers from classic files.
+- [x] Remove all reference helpers from HTJ2K files and enable every final
   architecture guard without a migration exemption.
 - [x] Delete any remaining flat legacy implementation directories. No deprecated
   forwarding API is retained because compatibility is not a requirement.
@@ -512,9 +512,9 @@ classic/HTJ2K benchmark matrix.
 | A1 | Freeze classic and current HTJ2K exact bytes | 5/5 | Complete | 2026-08-25 A1 log | None |
 | A2 | Add dependency and ownership guards | 4/4 | Complete | 2026-08-25 A2 log | None |
 | A3 | Extract proven common parser, I/O, models, and geometry | 6/6 | Complete | 2026-08-25 A3 log | None |
-| A4 | Establish the concrete OpenJPEG engine | 6/6 | Complete | 2026-08-25 A4 completion log | None |
-| A5 | Establish the independent OpenJPH engine and adapter | 5/5 | Complete | 2026-08-25 A5 completion log | None |
-| A6 | Align OpenJPH color and wavelet arithmetic | 4/4 | Complete | 2026-08-25 A6 completion log | None |
+| A4 | Establish the concrete reference engine | 6/6 | Complete | 2026-08-25 A4 completion log | None |
+| A5 | Establish the independent HT engine engine and adapter | 5/5 | Complete | 2026-08-25 A5 completion log | None |
+| A6 | Align HT engine color and wavelet arithmetic | 4/4 | Complete | 2026-08-25 A6 completion log | None |
 | A7 | Align QCD, MAGB, CAP, and cleanup coding | 4/4 | Complete | 2026-08-25 A7 full-matrix completion log | None |
 | A8 | Align precincts, packets, TLM, and tile-parts | 4/4 | Complete | 2026-08-25 A8 completion log | None |
 | A9 | Align decoder and output traversal | 3/3 | Complete | 2026-08-25 decoder completion log | None |
@@ -621,7 +621,7 @@ retired bundle, generator, validator, and benchmark where those were used.
   NuGet `fo-dicom.Codecs` `PackageReference` in `[6.0.0-beta1, 7.0.0)`. It
   rejects generator `ProjectReference` and direct DLL assembly references.
   The generator test project references only the generator project itself.
-- The root README now describes the concrete OpenJPEG/OpenJPH ownership and the
+- The root README now describes the concrete reference/HT engine ownership and the
   completed schema-v2 exact-byte and four-way HTJ2K evidence rather than the
   removed mixed/experimental pipeline.
 - Fresh `go test -count=1 ./jpeg2000/...` and
@@ -683,8 +683,8 @@ retired bundle, generator, validator, and benchmark where those were used.
 
 - A fresh pure-Go command ran
   `TestAcceptedRangeNativeDecodeMatchesFoDicom`,
-  `TestAcceptedRangeCleanupBytesMatchOpenJPH`, and
-  `TestAcceptedRangePacketAndTilePartStructureMatchesOpenJPH` against the
+  `TestAcceptedRangeCleanupBytesMatchHT engine`, and
+  `TestAcceptedRangePacketAndTilePartStructureMatchesHT engine` against the
   schema-v2 bundle. It passed without C#, dotnet, C++, a DLL, or an external
   process.
 - Across all seven fixtures, nine frames, and `.201/.202/.203` syntaxes, Go
@@ -735,14 +735,14 @@ retired bundle, generator, validator, and benchmark where those were used.
 - Irreversible cleanup decode now preserves the full reconstructed 31-bit
   magnitude and bin-center low bits. Reversible cleanup retains the existing
   `31-Kmax` right shift. The subband transfer uses
-  `get_irrev_delta / 2^(31-Kmax)`, matching OpenJPH `tx_from_cb32`.
+  `get_irrev_delta / 2^(31-Kmax)`, matching HT engine `tx_from_cb32`.
 - A literal cleanup RED for quantized magnitude `512`, `Kmax=22` initially failed
-  because no irreversible decoder mode existed. GREEN reconstructs the OpenJPH
+  because no irreversible decoder mode existed. GREEN reconstructs the HT engine
   bin center `768`; the QCD `0xB6EA` HL transfer remains exactly
   `0.010974055 (0x3C33CC86)`.
 - Mono `.203` became byte-exact after the cleanup transfer correction. Remaining
   8-bit RGB/YBR differences localized to integer conversion before ICT.
-  OpenJPH `tile::pull` performs `ict_backward` on float lines before
+  HT engine `tile::pull` performs `ict_backward` on float lines before
   `irv_convert_to_integer`; Go now preserves inverse 9/7 float32 samples through
   ICT and performs x64 Native nearest-even conversion afterward. A focused RED
   changed the old `[26 26 26]` result to `[26 25 26]`.
@@ -752,8 +752,8 @@ retired bundle, generator, validator, and benchmark where those were used.
   equality remains strict except the previously proven Native YBR conversion and
   16-bit multi-component traversal behavior; fo-from-fo equality is never
   relaxed.
-- `go test -count=1 ./jpeg2000/htj2k/openjph/...` passed all five concrete
-  OpenJPH packages. The accepted-range decoder command and focused transfer
+- `go test -count=1 ./jpeg2000/internal/ht/...` passed all five concrete
+  HT engine packages. The accepted-range decoder command and focused transfer
   syntax/round-trip/ownership command passed. `git diff --check` exited zero.
 - The wider `go test -count=1 ./jpeg2000/htj2k/...` still fails the intentionally
   frozen A1 pre-alignment bytes and old pre-range `interop` COM bytes. It also
@@ -766,21 +766,21 @@ retired bundle, generator, validator, and benchmark where those were used.
 ### 2026-08-25 - A9 Native decode RED and irreversible transfer checkpoint
 
 - `TestAcceptedRangeNativeDecodeMatchesFoDicom` decodes every committed Native
-  frame with the concrete Go OpenJPH decoder and reports the first differing
+  frame with the concrete Go HT engine decoder and reports the first differing
   byte with sample, component, row, and column coordinates. `.201/.202` match
   fo-from-fo for every frame. Every `.203` fixture initially differed; the
   representative mono-u16 frame 0 first sample was `Go=50`, `Native=0`.
-- OpenJPH `tx_from_cb32` retains a sign-magnitude code-block word and multiplies
+- HT engine `tx_from_cb32` retains a sign-magnitude code-block word and multiplies
   it by `get_irrev_delta / 2^(31-Kmax)`. Go cleanup already right-shifts that
   word to a signed quantized integer, so its equivalent subband multiplier is
-  exactly `get_irrev_delta`, including the OpenJPH LL/HL/LH/HH band scales
+  exactly `get_irrev_delta`, including the HT engine LL/HL/LH/HH band scales
   `1/2/2/4` and excluding bit depth.
 - The literal QCD `0xB6EA`, guard-bit, HL-band, and quantized-coefficient `12345`
-  RED produced `359.59784 (0x43B3CC86)` instead of the OpenJPH float32 result
-  `0.010974055 (0x3C33CC86)`. A second RED showed the old OpenJPEG finalizer
+  RED produced `359.59784 (0x43B3CC86)` instead of the HT engine float32 result
+  `0.010974055 (0x3C33CC86)`. A second RED showed the old reference finalizer
   returned `[0 0 0 0]` instead of the x64 Native result `[0 0 64 -64]` because
   it neither scaled by bit depth nor used SSE2/AVX2 nearest-even rounding.
-- GREEN keeps dequantized coefficients in OpenJPH's normalized float32 domain,
+- GREEN keeps dequantized coefficients in the HT engine's normalized float32 domain,
   applies the band scale, runs inverse 9/7, and only then scales by bit depth
   and applies x64 Native nearest-even conversion. Both focused tests pass.
 - The accepted-range rerun reduced mono-u16 frame 0 sample 0 from `Go=50` to
@@ -792,13 +792,13 @@ retired bundle, generator, validator, and benchmark where those were used.
 
 ### 2026-08-25 - A8 packet, TLM, tile-part, and exact-byte completion; A9 started
 
-- `TestAcceptedRangePacketAndTilePartStructureMatchesOpenJPH` scans raw
+- `TestAcceptedRangePacketAndTilePartStructureMatchesHT engine` scans raw
   codestream structure without relying on the shared parser's merged tile view.
   Across all 27 schema-v2 frame/syntax cases it compares TLM entry values,
   tile-part count/order and `Isot/TPsot/TNsot/Psot`, tile-part headers, SOD
   boundaries and data, packet coordinates and raw headers, inclusion and
   missing-MSB values, pass counts/lengths, packet bodies, and finally the whole
-  codestream. Every Go frame matched its Native/OpenJPH frame byte for byte.
+  codestream. Every Go frame matched its Native/HT engine frame byte for byte.
 - The first structural acceptance test was already green because the A7
   quantization and cleanup corrections also made the current accepted-range
   packet bodies, lengths, TLM entries, and tile-part bytes exact. It is retained
@@ -808,10 +808,10 @@ retired bundle, generator, validator, and benchmark where those were used.
   `.202` ignored an explicit LRCP parameter and wrote RPCL (`2`) instead of
   LRCP (`0`). GREEN adds the five public progression values and defaults to
   RPCL; only `.202` forwards the parameter, while `.201` and `.203` retain the
-  effective OpenJPH `PROG_UNKNOWN` default RPCL behavior.
-- `go test -count=1 ./jpeg2000/htj2k/openjph/...` passed all five OpenJPH-owned
-  packages. Focused HTJ2K progression/parameter tests and the OpenJPEG-no-HT /
-  OpenJPH-direct-cleanup ownership guards passed. `git diff --check` exited zero
+  effective HT engine `PROG_UNKNOWN` default RPCL behavior.
+- `go test -count=1 ./jpeg2000/internal/ht/...` passed all five HT-owned
+  packages. Focused HTJ2K progression/parameter tests and the reference-no-HT /
+  HT engine-direct-cleanup ownership guards passed. `git diff --check` exited zero
   with Windows line-ending warnings only.
 - A8 is complete at 4/4. A9 is `In progress` at 0/3. The exact next action is
   the accepted-range Native decode/output RED described above.
@@ -844,12 +844,12 @@ retired bundle, generator, validator, and benchmark where those were used.
   `[54,26,4]`; YBR FULL 422 `(40,42,116,140)` changed from
   `[57,37,20,59,39,22]` to `[57,36,19,59,38,21]`. Focused adapter RED/GREEN
   now passes without modifying the general go-dicom dependency.
-- `TestAcceptedRangeCleanupBytesMatchOpenJPH` reads schema v2 and ran 27
+- `TestAcceptedRangeCleanupBytesMatchHT engine` reads schema v2 and ran 27
   per-frame cases. Main-header marker order and raw `SIZ/CAP/COD/QCD/COM`
   segments matched, and every included cleanup contribution matched for `.201`,
   `.202`, and `.203` across all seven fixtures and nine frames.
 - The generator suite passed 22/22 tests. `go test -count=1
-  ./jpeg2000/htj2k/openjph/...` passed all five OpenJPH-owned packages, and
+  ./jpeg2000/internal/ht/...` passed all five HT-owned packages, and
   `git diff --check` exited zero. The wider `./jpeg2000/htj2k/...` and
   `./jpeg2000/...` commands still fail only the intentionally frozen A1
   pre-alignment bytes, the old pre-range `test-data/htj2k/interop` COM bytes,
@@ -865,17 +865,17 @@ retired bundle, generator, validator, and benchmark where those were used.
   block `(0,0)`, local coefficient `(19,9)`: Go `121`, Native `122`.
 - Go's pre-quantization coefficient is float32 bits `0x38E37023`; HL
   `delta_inv` is `0x4E0951F0`, and their float32 product is `62463.613`
-  (`0x4773FF9D`). OpenJPH's generic scalar path truncates, but the authority's
+  (`0x4773FF9D`). the HT engine's generic scalar path truncates, but the authority's
   selected x64 AVX2/SSE2 `tx_to_cb32` uses `_mm256_cvtps_epi32`/
   `_mm_cvtps_epi32`, which rounds to nearest even and produces `62464`.
 - A literal RED for those two float32 inputs first failed with `62463`, then
   passed after irreversible QCD-to-code-block conversion adopted the actual
   Native SIMD rounding rule. The 9/7 transform and cleanup writer were not
   changed.
-- `TestAcceptedRangeCleanupBytesMatchOpenJPH` compares every included cleanup
+- `TestAcceptedRangeCleanupBytesMatchHT engine` compares every included cleanup
   contribution for `.201`, `.202`, and `.203`; all three passed for the current
   `888x459`, signed 16-bit, single-frame MONOCHROME2 authority fixture.
-  `go test -count=1 ./jpeg2000/htj2k/openjph/...` passed all five OpenJPH-owned
+  `go test -count=1 ./jpeg2000/internal/ht/...` passed all five HT-owned
   packages with the task-local `GOCACHE`.
 - A7 is `In progress` at 3/4. The completion gate remains unchecked because the
   committed bundle does not yet cover the full fixture matrix required above.
@@ -891,7 +891,7 @@ retired bundle, generator, validator, and benchmark where those were used.
   encode/decode of `sample-01.dcm`.
 - `test-data/htj2k/interop-v1` was generated from authority commit
   `80d8103d394aeed8ce70141c742d7d53620ef90e`, managed informational version
-  `6.0.0+80d8103d394aeed8ce70141c742d7d53620ef90e`, and OpenJPH `0.30.1`.
+  `6.0.0+80d8103d394aeed8ce70141c742d7d53620ef90e`, and HT engine `0.30.1`.
   Independent manifest verification reported 14 artifacts and zero failures.
 - The one-frame, signed 16-bit MONOCHROME2 fixture is `888x459`. Native `.201`
   and `.202` frames are each 185351 bytes with SHA256
@@ -910,11 +910,11 @@ retired bundle, generator, validator, and benchmark where those were used.
   packet/band geometry to block 1, decode the differing coefficient, and trace
   its pre-cleanup value back through irreversible 9/7 and QCD multiplication.
 
-### 2026-08-25 - A7 OpenJPH quantization, Kmax/MAGB, CAP, and COM checkpoint
+### 2026-08-25 - A7 HT engine quantization, Kmax/MAGB, CAP, and COM checkpoint
 
-- RED/GREEN vectors derived from OpenJPH `ojph_params.cpp`,
-  `ojph_subband.cpp`, `ojph_codestream_gen.cpp`, and
-  `ojph_codeblock_fun.cpp` cover QCD-decoded float32 `delta`/`delta_inv`,
+- RED/GREEN vectors derived from HT engine `params.cpp`,
+  `subband.cpp`, `codestream_gen.cpp`, and
+  `codeblock_fun.cpp` cover QCD-decoded float32 `delta`/`delta_inv`,
   `Kmax`, truncation, sign-magnitude conversion, and OR-reduced magnitude.
   The Native `.203` first-step vector remains literal: QCD `0xB718`,
   `Kmax=22`, `delta=0x30718000`, and `delta_inv=0x4E87AF70`.
@@ -927,19 +927,19 @@ retired bundle, generator, validator, and benchmark where those were used.
   `[-1073741824, 1073741824]`. The lossy `.203` codestream grew from the A6
   255-byte empty-cleanup result to 2038 bytes; the frozen pre-alignment Go
   baseline is 2102 bytes and is not treated as a fo-dicom reference.
-- CAP now derives `MAGB` from QCD exactly as OpenJPH `param_cap` does. A lossy
+- CAP now derives `MAGB` from QCD exactly as HT engine `param_cap` does. A lossy
   16-bit RGB RED exposed the old component-count guess as `0x002B`; GREEN writes
-  the OpenJPH value `0x002A`. Version COM changed from stale `0.21.2` to the
-  authoritative OpenJPH `0.30.1`, and the main-header marker order is frozen as
+  the HT engine value `0x002A`. Version COM changed from stale `0.21.2` to the
+  authoritative HT engine `0.30.1`, and the main-header marker order is frozen as
   `SOC,SIZ,CAP,COD,QCD,COM,TLM,SOT`.
-- `go test -count=1 ./jpeg2000/htj2k/openjph/...` passed. Focused QCD/CAP/COM/
+- `go test -count=1 ./jpeg2000/internal/ht/...` passed. Focused QCD/CAP/COM/
   marker-order tests and existing `.201/.202` fo-dicom exact-byte tests passed.
   `go test -count=1 ./jpeg2000/htj2k/...` now fails only the intentionally stale
   `.203` Go baseline and lossy round-trip error bounds; irreversible decoder
   dequantization remains assigned to A9.
 - The live authority checkout is clean at
   `80d8103d394aeed8ce70141c742d7d53620ef90e`, reports managed version `6.0.0`,
-  and contains OpenJPH `0.30.1`. This is within the approved
+  and contains HT engine `0.30.1`. This is within the approved
   `[6.0.0-beta1, 7.0.0)` range, but differs from the design-time commit recorded
   above; the generated manifest must record the actually resolved version and
   commit.
@@ -948,44 +948,44 @@ retired bundle, generator, validator, and benchmark where those were used.
   cleanup/codestream artifacts. The existing `5.16.5.1` lossless-only manifest
   cannot satisfy the A7 artifact or completion gates.
 
-### 2026-08-25 - A6 OpenJPH color and wavelet arithmetic complete; A7 started
+### 2026-08-25 - A6 HT engine color and wavelet arithmetic complete; A7 started
 
 - Scalar sample RED/GREEN vectors now cover unsigned level shift, signed input,
   irreversible normalization by `1 << bitDepth`, x64 Native nearest-even output
   rounding, and signed/unsigned clamping.
 - RCT/ICT vectors use literal integer values and float32 bit patterns from
-  OpenJPH `transform/ojph_colour.cpp`; the lossy encoder normalizes every
-  component before applying OpenJPH ICT.
+  HT engine `transform/colour.cpp`; the lossy encoder normalizes every
+  component before applying HT engine ICT.
 - Reversible 5/3 and irreversible 9/7 vectors cover even and odd origin parity,
   single-sample boundaries, odd/even lengths, and a `3x5` two-dimensional case
-  with both origins odd. The inverse 9/7 path uses OpenJPH `K`/`K_inv`, lifting
+  with both origins odd. The inverse 9/7 path uses HT engine `K`/`K_inv`, lifting
   order, symmetric extension, and float32 operation order; the obsolete
-  OpenJPEG `BUG_WEIRD_TWO_INVK` inverse path and its self-referential tests were
+  reference `BUG_WEIRD_TWO_INVK` inverse path and its self-referential tests were
   removed. RCT and 5/3 remain family-owned because complete cross-family
   bit-identity has not been established.
-- `go test -count=1 ./jpeg2000/htj2k/openjph/colorspace
-  ./jpeg2000/htj2k/openjph/wavelet ./jpeg2000/htj2k/openjph` passed with a
+- `go test -count=1 ./jpeg2000/internal/ht/colorspace
+  ./jpeg2000/internal/ht/wavelet ./jpeg2000/internal/ht` passed with a
   task-specific `GOCACHE`.
 - `go test -count=1 ./jpeg2000/htj2k/...` passed `.201`, `.202`, and every
-  OpenJPH-owned package. Its remaining failures are confined to lossy `.203`:
+  HT-owned package. Its remaining failures are confined to lossy `.203`:
   the codestream is 255 bytes instead of the frozen 2102-byte pre-alignment
   baseline and round-trip pixels collapse to unsigned midpoint 128. The new
-  normalized `[-0.5, 0.5)` coefficients still enter the old OpenJPEG-scaled
+  normalized `[-0.5, 0.5)` coefficients still enter the old reference-scaled
   quantization/code-block transfer, localizing the divergence to A7 rather than
   color or wavelet arithmetic.
 - A6 is complete at 4/4. A7 is `In progress`; next action is the normalized
-  irreversible subband-to-code-block RED vector suite derived from OpenJPH
-  `ojph_codeblock_fun.cpp`.
+  irreversible subband-to-code-block RED vector suite derived from HT engine
+  `codeblock_fun.cpp`.
 
-### 2026-08-25 - A5 independent OpenJPH engine and adapter complete; A6 started
+### 2026-08-25 - A5 independent HT engine engine and adapter complete; A6 started
 
-- The structural RED required OpenJPH to construct cleanup coding directly.
+- The structural RED required HT engine to construct cleanup coding directly.
   HT cleanup, MEL, VLC, UVLC, and MagSgn now live under
-  `jpeg2000/htj2k/openjph/cleanup`; copied MQC/EBCOT packages and externally
+  `jpeg2000/internal/ht/cleanup`; copied MQC/EBCOT packages and externally
   supplied block factories were removed.
-- OpenJPH owns HT marker, quantization, packet, tile-part, dequantization, and
-  decoder choices directly. `TestOpenJPHOwnsCleanupDirectly` passes and the
-  OpenJPH tree imports no classic OpenJPEG engine package.
+- HT engine owns HT marker, quantization, packet, tile-part, dequantization, and
+  decoder choices directly. `TestHT engineOwnsCleanupDirectly` passes and the
+  HT engine tree imports no classic reference engine package.
 - Adapter RED/GREEN tests cover YBR FULL and YBR FULL 422 conversion, conversion
   failure fallback, BitsAllocated/component/signedness/transform/lossless
   mappings, native output-smaller-than-input failure, 8-bit pixel interleaving,
@@ -993,55 +993,55 @@ retired bundle, generator, validator, and benchmark where those were used.
 - The output-size contract changed old small-image tests: 4x4 and 16x16 success
   expectations were replaced by a focused rejection test and compressible
   64x64 round-trip coverage.
-- `go test -count=1 ./jpeg2000/htj2k/openjph/cleanup`,
+- `go test -count=1 ./jpeg2000/internal/ht/cleanup`,
   `go test -count=1 -run TestCurrentGoHTJ2KPreAlignmentBytes
   ./jpeg2000/htj2k`, `go test -count=1 ./jpeg2000/htj2k/...`, and
   `go test -count=1 ./jpeg2000/...` all passed with a task-specific `GOCACHE`.
   `git diff --check` exited 0 with Windows line-ending warnings only.
 - A5 is complete at 5/5. A6 is `In progress`; next action is the scalar
-  OpenJPH `ojph_colour.cpp` reversible/irreversible color RED vector suite.
+  HT engine `colour.cpp` reversible/irreversible color RED vector suite.
 
-### 2026-08-25 - A4 concrete OpenJPEG engine complete and A5 started
+### 2026-08-25 - A4 concrete reference engine complete and A5 started
 
-- The OpenJPEG AST guard first failed with 34 HTJ2K/OpenJPH identifiers in
+- The reference AST guard first failed with 34 HTJ2K/HT engine identifiers in
   dead tile-part, quantization, precinct/tag-tree, and missing-MSB helpers.
-  Those declarations and the classic facade's OpenJPH quantization forwarder
+  Those declarations and the classic facade's HT engine quantization forwarder
   were deleted; the guard now rejects all such identifiers.
 - A second structural RED found `BlockEncoderFactory` and the unused
-  `BlockDecoderFactory`. OpenJPEG now constructs its EBCOT Tier-1 encoder and
+  `BlockDecoderFactory`. reference now constructs its EBCOT Tier-1 encoder and
   decoder directly and exposes no cleanup, CAP, or TLM policy through the
   classic facade.
 - `go test -count=1 -run
   'TestClassicJPEG2000PreMigrationBytes|TestCurrentGoHTJ2KPreAlignmentBytes'
   ./jpeg2000 ./jpeg2000/htj2k` passed.
-- `go test -count=1 ./jpeg2000/openjpeg/...` passed for OpenJPEG, color, MQC,
+- `go test -count=1 ./jpeg2000/internal/classic/...` passed for reference, color, MQC,
   Tier-1, Tier-2, and wavelet packages.
 - `go test -count=1 ./jpeg2000/...` passed for all 18 current JPEG 2000
   packages. `git diff --check` exited 0 with Windows line-ending warnings only.
 - A4 is complete at 6/6. A5 is `In progress`; next action is the structural RED
-  requiring OpenJPH to own cleanup coding directly and contain no MQC/EBCOT
+  requiring HT engine to own cleanup coding directly and contain no MQC/EBCOT
   implementation or externally supplied block factories.
 
 ### 2026-08-25 - A4 concrete-engine transition checkpoint
 
-- Classic implementation and white-box tests moved under `jpeg2000/openjpeg`;
+- Classic implementation and white-box tests moved under `jpeg2000/internal/classic`;
   root `jpeg2000` now forwards its public encoder, decoder, ROI, MCT,
   quantization, rate-control, and tile APIs to that concrete engine.
 - Old `jpeg2000/{mqc,t1,t2,colorspace,wavelet}` paths are absent and no
   compatibility packages were added.
-- RED required the concrete OpenJPEG ownership paths and later reported 33
-  HT family selectors in the classic engine. The reachable OpenJPEG encode and
+- RED required the concrete reference ownership paths and later reported 33
+  HT family selectors in the classic engine. The reachable reference encode and
   decode paths now contain no family selector and the selector guard is green.
-- A mechanically independent `jpeg2000/htj2k/openjph` transition engine exists,
-  imports none of `jpeg2000/openjpeg`, and `htj2k/codec.go` uses it directly.
+- A mechanically independent `jpeg2000/internal/ht` transition engine exists,
+  imports none of `jpeg2000/internal/classic`, and `htj2k/codec.go` uses it directly.
   Current-Go `.201/.202/.203` frozen bytes remain exact after the switch.
-- A4 remains `In progress`: unused OpenJPH quantization, HT tile-part, and HT
-  precinct helpers still need deletion from `openjpeg`; its Tier-2 split is not
-  complete. The transition OpenJPH engine still contains copied MQC/EBCOT code
+- A4 remains `In progress`: unused HT engine quantization, HT tile-part, and HT
+  precinct helpers still need deletion from `reference`; its Tier-2 split is not
+  complete. The transition HT engine engine still contains copied MQC/EBCOT code
   that A5 must delete after moving cleanup ownership.
-- Next action: strengthen the OpenJPEG ownership guard to reject every HTJ2K or
-  OpenJPH declaration, delete those dead helpers, and rerun classic frozen bytes
-  plus `go test -count=1 ./jpeg2000/openjpeg/...`.
+- Next action: strengthen the reference ownership guard to reject every HTJ2K or
+  HT engine declaration, delete those dead helpers, and rerun classic frozen bytes
+  plus `go test -count=1 ./jpeg2000/internal/classic/...`.
 
 ### 2026-08-25 - A3 common mechanisms complete
 
@@ -1060,7 +1060,7 @@ retired bundle, generator, validator, and benchmark where those were used.
   color, wavelet, code-block, or precinct arithmetic moved to common.
 - `go test -count=1 ./jpeg2000/...` passed for all 11 current JPEG 2000 packages.
 - `git diff --check` exited 0 with only Windows LF-to-CRLF warnings.
-- A3 is complete. A4 is `In progress`; next action is the OpenJPEG ownership
+- A3 is complete. A4 is `In progress`; next action is the reference ownership
   structural RED test.
 
 ### 2026-08-25 - A2 architecture guard complete
@@ -1132,7 +1132,7 @@ retired bundle, generator, validator, and benchmark where those were used.
 - The working tree was clean after rollback.
 - `go test -count=1 ./...` passed at the rollback baseline.
 - The current reference project reports version `6.0.0-beta1`, source commit
-  `da3fe114fc918756285ce1f25be265e7b74360a3`, and OpenJPH `0.30.1`.
+  `da3fe114fc918756285ce1f25be265e7b74360a3`, and HT engine `0.30.1`.
 - The accepted fo-dicom.Codecs range is `[6.0.0-beta1, 7.0.0)`. Each offline
   bundle records its exact resolved version and source commit for
   reproducibility.

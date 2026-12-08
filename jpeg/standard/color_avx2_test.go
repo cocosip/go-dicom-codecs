@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The AVX2 colour kernel must round exactly like libjpeg, so it is checked
+// The AVX2 colour kernel must round exactly like JPEG reference, so it is checked
 // against the scalar conversion rather than against a tolerance.
 func TestYCbCrToRGBAVX2MatchesScalar(t *testing.T) {
 	if !HasAVX2() {

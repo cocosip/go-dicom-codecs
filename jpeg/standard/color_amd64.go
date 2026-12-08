@@ -3,7 +3,7 @@
 package standard
 
 // yCbCrRowAVX2 converts count luma samples of one row to interleaved RGB with
-// libjpeg's rounding. Chroma must be full width and count a multiple of 8.
+// the JPEG reference's rounding. Chroma must be full width and count a multiple of 8.
 //
 //go:noescape
 func yCbCrRowAVX2(y, cb, cr, out *byte, count int)

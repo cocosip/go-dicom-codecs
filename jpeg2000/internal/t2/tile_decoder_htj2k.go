@@ -9,7 +9,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 )
 
-// newHTJ2KBlockDecoder creates the OpenJPH block decoder for one code-block.
+// newHTJ2KBlockDecoder creates the HT engine block decoder for one code-block.
 func (td *TileDecoder) newHTJ2KBlockDecoder(comp *ComponentDecoder, res, band int, info cbInfo, width, height int) BlockDecoder {
 	decoder := block.NewDecoder(width, height)
 	decoder.SetIrreversible(td.cod.Transformation == 0)
@@ -29,7 +29,7 @@ func (td *TileDecoder) htj2kMissingMSBs(info cbInfo, bandNumbps int) int {
 	return bandNumbps - 1
 }
 
-// applyHTJ2KIDWT applies the OpenJPH reconstruction path.
+// applyHTJ2KIDWT applies the HT engine reconstruction path.
 func (td *TileDecoder) applyHTJ2KIDWT(comp *ComponentDecoder) error {
 	switch td.cod.Transformation {
 	case 1:
@@ -47,11 +47,11 @@ func (td *TileDecoder) applyHTJ2KIDWT(comp *ComponentDecoder) error {
 		}
 		if qType == 1 || qType == 2 {
 			floatCoeffs = td.applyHTJ2KDequantizationBySubbandFloat(comp.coefficients, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
-			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.OpenJPH97)
+			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.HT97)
 			comp.floatSamples = floatCoeffs
 		} else {
 			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
-			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.OpenJPH97)
+			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.HT97)
 			comp.floatSamples = floatCoeffs
 		}
 		// The integer coefficients only fed the float conversion.

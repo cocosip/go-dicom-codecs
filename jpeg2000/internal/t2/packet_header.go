@@ -41,7 +41,7 @@ type CodeBlockState struct {
 	ZeroBitPlanes  int    // Number of MSB zero bit-planes
 	NumPassesTotal int    // Total number of passes decoded
 	DataAccum      []byte // Accumulated compressed data
-	NumLenBits     int    // Length indicator bits (OpenJPEG: numlenbits)
+	NumLenBits     int    // Length indicator bits (reference: numlenbits)
 }
 
 type packetHeaderBand struct {
@@ -163,7 +163,7 @@ func (php *PacketHeaderParser) ParseHeader() (*Packet, error) {
 			cbState.FirstLayer = firstLayer
 			cbState.NumLenBits = 3
 
-			// Decode zero bit-planes using tag-tree (matches encoder/OpenJPEG)
+			// Decode zero bit-planes using tag-tree (matches encoder/reference)
 			zbp, err := php.zbpTagTree.DecodeZeroBitPlanes(cbx, cby, php.readBit)
 			if err != nil {
 				return nil, fmt.Errorf("failed to decode ZBP for CB[%d,%d]: %w", cbx, cby, err)

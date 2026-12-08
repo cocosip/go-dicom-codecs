@@ -256,7 +256,7 @@ func TestMarkStripeSignificant(t *testing.T) {
 func TestContextTables(t *testing.T) {
 	t.Run("Sign Context LUT", func(t *testing.T) {
 		// All values should be in valid absolute range [9, 13] (CTX_SC_START to CTX_SC_END)
-		// Updated: lut_ctxno_sc now stores absolute values from OpenJPEG
+		// Updated: lut_ctxno_sc now stores absolute values from reference
 		for i, v := range lutCtxnoSc {
 			if v < CTXSCSTART || v > CTXSCEND {
 				t.Errorf("lut_ctxno_sc[%d] = %d, out of range [%d, %d]", i, v, CTXSCSTART, CTXSCEND)

@@ -113,7 +113,7 @@ func EncodeWithNear(pixelData []byte, width, height, components, bitDepth, near 
 	return encoder.encode(pixelData)
 }
 
-// computeErrorValue implements CharLS compute_error_value: narrow to sample precision.
+// computeErrorValue implements the JPEG-LS reference compute_error_value: narrow to sample precision.
 // computeErrorValue delegates to the standard error quantisation, which for
 // NEAR=0 reduces to a modulo-range wrap of the sample precision.
 func (enc *Encoder) computeErrorValue(delta int) int {
@@ -455,12 +455,12 @@ func (enc *Encoder) sampleNeighbors(pixels []int, x, y, comp, previousLineFirst,
 }
 
 // encodeComponent encodes a single component
-// This matches CharLS do_line encoding logic with RUN mode support
+// This matches the JPEG-LS reference do_line encoding logic with RUN mode support
 func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) error {
 	stride := enc.components
 	offset := comp
 
-	// Track edge state to mimic CharLS current_line[-1]/previous_line[-1].
+	// Track edge state to mimic the JPEG-LS reference current_line[-1]/previous_line[-1].
 	prevFirstPrev := 0 // first pixel of previous line (y-1), or 0 when y=0
 	prevNeg1 := 0      // stored value for rc when x=0: line (y-2) first pixel, or 0
 
@@ -482,7 +482,7 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 			// Get neighboring pixels (ra=left, rb=top, rc=top-left, rd=top-right)
 			var ra, rb, rc, rd int
 			if x == 0 {
-				// CharLS: current_line[-1] = previous_line[0]; previous_line[-1] carries line-2 first pixel.
+				// the JPEG-LS reference: current_line[-1] = previous_line[0]; previous_line[-1] carries line-2 first pixel.
 				ra = prevFirstPrev
 				rb = 0
 				if y > 0 {
@@ -512,7 +512,7 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 
 			// Check if we should use RUN mode (qs == 0 means flat region)
 			if qs != 0 {
-				// Regular mode - matches CharLS do_regular
+				// Regular mode - matches the JPEG-LS reference do_regular
 				sign := BitwiseSign(qs)
 				// Resolve from the quantized gradients; GetContext applies the sign
 				// symmetry itself and clamps out-of-range IDs.
@@ -521,17 +521,17 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 				// Get Golomb parameter
 				k := ctx.ComputeGolombParameter()
 
-				// Apply prediction correction (CharLS: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
+				// Apply prediction correction (the JPEG-LS reference: traits_.correct_prediction(predicted + apply_sign(context.c(), sign)))
 				correctionC := ApplySign(int(ctx.C), sign)
 				predictedValue := enc.traits.CorrectPrediction(predicted + correctionC)
 
-				// Compute error value (CharLS: traits_.compute_error_value(apply_sign(x - predicted_value, sign)))
+				// Compute error value (the JPEG-LS reference: traits_.compute_error_value(apply_sign(x - predicted_value, sign)))
 				// CRITICAL: Sign must be applied BEFORE modulo/wrapping, not after!
 				rawErr := xSample - predictedValue
 				signedErr := ApplySign(rawErr, sign)
 				errorValue := enc.computeErrorValue(signedErr)
 
-				// Apply error correction and map (CharLS: map_error_value(context.get_error_correction(k | NEAR) ^ error_value))
+				// Apply error correction and map (the JPEG-LS reference: map_error_value(context.get_error_correction(k | NEAR) ^ error_value))
 				errorCorrection := ctx.GetErrorCorrection(k|enc.near, enc.near)
 				correctedError := errorCorrection ^ errorValue
 				mappedError := MapErrorValue(correctedError)
@@ -572,7 +572,7 @@ func (enc *Encoder) encodeComponent(gw *GolombWriter, pixels []int, comp int) er
 	return nil
 }
 
-// encodeRunInterruptionPixel encodes the pixel that interrupts a run (CharLS: encode_run_interruption_pixel)
+// encodeRunInterruptionPixel encodes the pixel that interrupts a run (the JPEG-LS reference: encode_run_interruption_pixel)
 func (enc *Encoder) encodeRunInterruptionPixel(gw *GolombWriter, x, ra, rb int) (int, error) {
 	if runmode.Abs(ra-rb) <= enc.traits.Near {
 		// Use run mode context 1
@@ -591,7 +591,7 @@ func (enc *Encoder) encodeRunInterruptionPixel(gw *GolombWriter, x, ra, rb int) 
 }
 
 // doRunMode handles encoding in run mode (when qs == 0)
-// This matches CharLS do_run_mode for encoder
+// This matches the JPEG-LS reference do_run_mode for encoder
 func (enc *Encoder) doRunMode(gw *GolombWriter, pixels []int, x, y, comp int, ra int) (int, error) {
 	stride := enc.components
 	offset := comp
@@ -599,7 +599,7 @@ func (enc *Encoder) doRunMode(gw *GolombWriter, pixels []int, x, y, comp int, ra
 	startIdx := y*enc.width + x
 	remainingInLine := enc.width - x
 
-	// Count run length - CharLS: while (traits_.is_near(type_cur_x[run_length], ra))
+	// Count run length - the JPEG-LS reference: while (traits_.is_near(type_cur_x[run_length], ra))
 	runLength := 0
 	for runLength < remainingInLine {
 		currIdx := (startIdx+runLength)*stride + offset
@@ -619,7 +619,7 @@ func (enc *Encoder) doRunMode(gw *GolombWriter, pixels []int, x, y, comp int, ra
 		runLength++
 	}
 
-	// Encode run length using RunModeScanner - CharLS: encode_run_pixels(run_length, run_length == count_type_remain)
+	// Encode run length using RunModeScanner - the JPEG-LS reference: encode_run_pixels(run_length, run_length == count_type_remain)
 	endOfLine := (runLength == remainingInLine)
 	if err := enc.runModeScanner.EncodeRunLength(gw, runLength, endOfLine); err != nil {
 		return 0, err
@@ -629,7 +629,7 @@ func (enc *Encoder) doRunMode(gw *GolombWriter, pixels []int, x, y, comp int, ra
 		return runLength, nil
 	}
 
-	// Handle run interruption - CharLS: type_cur_x[run_length] = encode_run_interruption_pixel(...)
+	// Handle run interruption - the JPEG-LS reference: type_cur_x[run_length] = encode_run_interruption_pixel(...)
 	interruptIdx := (startIdx+runLength)*stride + offset
 	xInterrupt := pixels[interruptIdx]
 
@@ -649,7 +649,7 @@ func (enc *Encoder) doRunMode(gw *GolombWriter, pixels []int, x, y, comp int, ra
 	// Store reconstructed value
 	pixels[interruptIdx] = reconstructed
 
-	// Decrement run index - CharLS: decrement_run_index()
+	// Decrement run index - the JPEG-LS reference: decrement_run_index()
 	enc.runModeScanner.DecRunIndex()
 
 	return runLength + 1, nil
@@ -665,14 +665,14 @@ func (enc *Encoder) getNeighbors(pixels []int, x, y, comp int) (int, int, int, i
 	a, b, c, d := 0, 0, 0, 0
 
 	// a = left pixel (West)
-	// CharLS: current_line_[-1] is initialized to previous_line_[0] for first pixel of row
+	// the JPEG-LS reference: current_line_[-1] is initialized to previous_line_[0] for first pixel of row
 	if x > 0 {
 		idx := (y*enc.width+(x-1))*stride + offset
 		if idx < len(pixels) {
 			a = pixels[idx]
 		}
 	} else if y > 0 {
-		// Special case: x=0, y>0 - CharLS uses previous_line_[0] as current_line_[-1]
+		// Special case: x=0, y>0 - the JPEG-LS reference uses previous_line_[0] as current_line_[-1]
 		idx := ((y-1)*enc.width+0)*stride + offset
 		if idx < len(pixels) {
 			a = pixels[idx]
@@ -688,7 +688,7 @@ func (enc *Encoder) getNeighbors(pixels []int, x, y, comp int) (int, int, int, i
 	}
 
 	// c = top-left pixel (North-West)
-	// CharLS: when x=0, rc = previous_line_[-1], which gets updated at END of each row to current_line_[0]
+	// the JPEG-LS reference: when x=0, rc = previous_line_[-1], which gets updated at END of each row to current_line_[0]
 	// So for row y at x=0: previous_line_[-1] = current_line_[0] from row y-1 = pixels[y-1, 0]
 	if x > 0 && y > 0 {
 		idx := ((y-1)*enc.width+(x-1))*stride + offset
@@ -696,12 +696,12 @@ func (enc *Encoder) getNeighbors(pixels []int, x, y, comp int) (int, int, int, i
 			c = pixels[idx]
 		}
 	} else if x == 0 && y > 0 {
-		// Special case: x=0, y>0 - CharLS uses previous_line_[-1] which is kept at 0
+		// Special case: x=0, y>0 - the JPEG-LS reference uses previous_line_[-1] which is kept at 0
 		c = 0
 	}
 
 	// d = top-right pixel (North-East)
-	// CharLS: previous_line_[width_] = previous_line_[width_ - 1]
+	// the JPEG-LS reference: previous_line_[width_] = previous_line_[width_ - 1]
 	if y > 0 {
 		if x < enc.width-1 {
 			idx := ((y-1)*enc.width+(x+1))*stride + offset

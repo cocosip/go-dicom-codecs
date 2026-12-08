@@ -6,7 +6,7 @@ import (
 )
 
 // Reverse VLC decoding for HTJ2K VLC segments that grow backward.
-// Matches OpenJPH's rev_init/rev_fetch/rev_advance implementation:
+// Matches the HT engine's rev_init/rev_fetch/rev_advance implementation:
 // - Scup is packed into the last 12 bits of the cleanup suffix
 // - VLC reading starts from the upper nibble of the penultimate byte
 // - Bytes are read from end to start and consumed LSB-first from tmp

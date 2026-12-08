@@ -33,9 +33,9 @@ func loadMQCTables(t *testing.T) mqcTables {
 
 func parseMQCEntries(t *testing.T, source string) []mqcEntry {
 	t.Helper()
-	start := strings.Index(source, "static const opj_mqc_state_t mqc_states")
+	start := strings.Index(source, "static const mqc_state_t mqc_states")
 	if start == -1 {
-		t.Fatal("mqc_states table not found in OpenJPEG mqc.c")
+		t.Fatal("mqc_states table not found in reference mqc.c")
 	}
 	block := source[start:]
 	open := strings.Index(block, "{")
@@ -131,13 +131,13 @@ func buildMQCTables(t *testing.T, entries []mqcEntry) mqcTables {
 func readTableFile(t *testing.T, name string) string {
 	t.Helper()
 	root := findRepoRoot(t)
-	path := filepath.Join(root, "fo-dicom-codec-code", "Native", "Common", "OpenJPEG", name)
+	path := filepath.Join(root, "fo-dicom-codec-code", "Native", "Common", "reference", name)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			t.Skipf("OpenJPEG source not available (fo-dicom-codec-code not checked out): %s", path)
+			t.Skipf("reference source not available (fo-dicom-codec-code not checked out): %s", path)
 		}
-		t.Fatalf("read OpenJPEG file %s: %v", path, err)
+		t.Fatalf("read reference file %s: %v", path, err)
 	}
 	return string(data)
 }

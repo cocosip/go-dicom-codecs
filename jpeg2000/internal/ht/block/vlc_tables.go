@@ -1,8 +1,8 @@
 package block
 
-// VLC tables extracted from OpenJPH (table0.h/table1.h).
-// Source: fo-dicom-codec-code/Native/Common/OpenJPH/coding/table0.h
-// and fo-dicom-codec-code/Native/Common/OpenJPH/coding/table1.h.
+// VLC tables extracted from HT engine (table0.h/table1.h).
+// Source: fo-dicom-codec-code/Native/Common/HT engine/coding/table0.h
+// and fo-dicom-codec-code/Native/Common/HT engine/coding/table1.h.
 
 // VLCEntry represents one entry in the VLC table
 // Structure: {c_q, rho, u_off, e_k, e_1, cwd, cwd_len}
@@ -827,7 +827,7 @@ var VLCTbl1 = []VLCEntry{
 }
 
 // VLCLookupEntry represents a packed VLC lookup table entry
-// Packed format (from OpenJPH ojph_block_common.cpp):
+// Packed format (from HT engine block_common.cpp):
 //
 //	bits 0-2:   cwd_len (3 bits) - VLC codeword length
 //	bit 3:      u_off (1 bit) - u_offset flag
@@ -873,7 +873,7 @@ func init() {
 
 // InitVLCTables initializes the VLC lookup tables from the source tables
 // This must be called before using the VLC tables (e.g., in init() or at startup)
-// Implementation matches OpenJPH's vlc_init_tables() in ojph_block_common.cpp
+// Implementation matches the HT engine's vlc_init_tables() in block_common.cpp
 func InitVLCTables() {
 	// Initialize table 0 (initial row of quads)
 	// For each possible lookup index (1024 = 8 contexts × 128 codeword prefixes)

@@ -3,7 +3,7 @@ package standard
 const maxHuffmanCodeLength = 32
 
 // BuildOptimalHuffmanTable builds the length-limited optimal table used by
-// libjpeg when optimize_coding is enabled.
+// JPEG reference when optimize_coding is enabled.
 func BuildOptimalHuffmanTable(frequencies [256]uint64) *HuffmanTable {
 	var freq [257]uint64
 	copy(freq[:], frequencies[:])
@@ -94,7 +94,7 @@ type frequencyEntry struct {
 }
 
 // frequencyHeap keeps the smallest frequency on top, breaking ties toward the
-// highest symbol index so the merge order matches libjpeg.
+// highest symbol index so the merge order matches JPEG reference.
 type frequencyHeap []frequencyEntry
 
 func (h *frequencyHeap) less(i, j int) bool {

@@ -41,7 +41,7 @@ func fillRunBytes(cur []byte, start, count int, v byte) {
 	}
 }
 
-// RunModeContext matches CharLS context_run_mode
+// RunModeContext matches the JPEG-LS reference context_run_mode
 type RunModeContext struct {
 	runInterruptionType int
 	A                   int
@@ -60,7 +60,7 @@ func NewRunModeContext(runInterruptionType int, rangeVal int) *RunModeContext {
 	}
 }
 
-// GetGolombCode computes k for run interruption (CharLS get_golomb_code)
+// GetGolombCode computes k for run interruption (the JPEG-LS reference get_golomb_code)
 func (ctx *RunModeContext) GetGolombCode() int {
 	temp := ctx.A + (ctx.N>>1)*ctx.runInterruptionType
 	nTest := ctx.N
@@ -140,7 +140,7 @@ func NewRunModeScanner(traits Traits) *RunModeScanner {
 }
 
 // ResetLine is kept for API compatibility but does nothing.
-// Per JPEG-LS standard and CharLS implementation (scan.h:520-544),
+// Per JPEG-LS standard and the JPEG-LS reference implementation (scan.h:520-544),
 // RunIndex should NOT be reset at the start of each line.
 // It maintains state across lines and is only reset:
 // 1. At scan initialization (reset_parameters)
@@ -161,7 +161,7 @@ func (r *RunModeScanner) DecRunIndex() {
 	}
 }
 
-// EncodeRunLength encodes a run of given length (CharLS encode_run_pixels)
+// EncodeRunLength encodes a run of given length (the JPEG-LS reference encode_run_pixels)
 func (r *RunModeScanner) EncodeRunLength(gw *GolombWriter, runLength int, endOfLine bool) error {
 	for runLength >= (1 << uint(J[r.RunIndex])) {
 		if err := gw.WriteBit(1); err != nil {
@@ -177,16 +177,16 @@ func (r *RunModeScanner) EncodeRunLength(gw *GolombWriter, runLength int, endOfL
 			}
 		}
 		// Note: RunIndex is NOT reset here. It should only be reset:
-		// 1. At scan initialization (reset_parameters in CharLS)
+		// 1. At scan initialization (reset_parameters in the JPEG-LS reference)
 		// 2. After a restart marker
-		// CharLS scan.h:832-852 does not reset run_index_ at end of line
+		// the JPEG-LS reference scan.h:832-852 does not reset run_index_ at end of line
 		return nil
 	}
 	nBits := J[r.RunIndex] + 1
 	return gw.WriteBits(uint32(runLength), nBits)
 }
 
-// DecodeRunLength decodes run length (CharLS decode_run_pixels)
+// DecodeRunLength decodes run length (the JPEG-LS reference decode_run_pixels)
 func (r *RunModeScanner) DecodeRunLength(gr *GolombReader, remainingInLine int) (int, error) {
 	runLength := 0
 	for {
@@ -251,7 +251,7 @@ func (r *RunModeScanner) DecodeRunLength(gr *GolombReader, remainingInLine int) 
 	return runLength, nil
 }
 
-// EncodeRunInterruption encodes interruption error (CharLS encode_run_interruption_error)
+// EncodeRunInterruption encodes interruption error (the JPEG-LS reference encode_run_interruption_error)
 func (r *RunModeScanner) EncodeRunInterruption(gw *GolombWriter, ctx *RunModeContext, errorValue int) error {
 	k := ctx.GetGolombCode()
 	mapBit := ctx.ComputeMap(errorValue, k)
@@ -259,7 +259,7 @@ func (r *RunModeScanner) EncodeRunInterruption(gw *GolombWriter, ctx *RunModeCon
 	if mapBit {
 		eMapped--
 	}
-	// CharLS scan.h:775 uses limit - J[run_index_] - 1 directly without bounds checking
+	// the JPEG-LS reference scan.h:775 uses limit - J[run_index_] - 1 directly without bounds checking
 	limitMinusJ := r.traits.Limit - J[r.RunIndex] - 1
 	if err := gw.EncodeMappedValue(k, eMapped, limitMinusJ, r.traits.Qbpp); err != nil {
 		return err
@@ -268,10 +268,10 @@ func (r *RunModeScanner) EncodeRunInterruption(gw *GolombWriter, ctx *RunModeCon
 	return nil
 }
 
-// DecodeRunInterruption decodes interruption error (CharLS decode_run_interruption_error)
+// DecodeRunInterruption decodes interruption error (the JPEG-LS reference decode_run_interruption_error)
 func (r *RunModeScanner) DecodeRunInterruption(gr *GolombReader, ctx *RunModeContext) (int, error) {
 	k := ctx.GetGolombCode()
-	// CharLS scan.h:672 uses limit - J[run_index_] - 1 directly without bounds checking
+	// the JPEG-LS reference scan.h:672 uses limit - J[run_index_] - 1 directly without bounds checking
 	limitMinusJ := r.traits.Limit - J[r.RunIndex] - 1
 	mapped, err := gr.decodeValueFast(k, limitMinusJ, r.traits.Qbpp)
 	if err != nil {

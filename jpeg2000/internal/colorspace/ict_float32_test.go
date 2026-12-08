@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-// openJPEGReferenceInverseICT is an independent transcription of
-// opj_mct_decode_real's scalar loop. It shares no helper with the production
+// referenceInverseICT is an independent transcription of
+// mct_decode_real's scalar loop. It shares no helper with the production
 // code and rounds every float32 operation separately, the way the C source
 // does, so a fused multiply-add cannot hide a difference.
-func openJPEGReferenceInverseICT(y, cb, cr float32) (r, g, b float32) {
+func referenceInverseICT(y, cb, cr float32) (r, g, b float32) {
 	const (
 		vr float32 = 1.402
 		gu float32 = 0.34413
@@ -30,7 +30,7 @@ func ref32Add(a, b float32) float32 { return math.Float32frombits(math.Float32bi
 func ref32Sub(a, b float32) float32 { return math.Float32frombits(math.Float32bits(a - b)) }
 func ref32Mul(a, b float32) float32 { return math.Float32frombits(math.Float32bits(a * b)) }
 
-func TestICTInverseFloat32MatchesOpenJPEG(t *testing.T) {
+func TestICTInverseFloat32MatchesReference(t *testing.T) {
 	tests := []struct {
 		y, cb, cr           float32
 		rBits, gBits, bBits uint32
@@ -45,8 +45,8 @@ func TestICTInverseFloat32MatchesOpenJPEG(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		gotR, gotG, gotB := ICTInverseFloat32OpenJPEG(tt.y, tt.cb, tt.cr)
-		wantR, wantG, wantB := openJPEGReferenceInverseICT(tt.y, tt.cb, tt.cr)
+		gotR, gotG, gotB := ICTInverseFloat32Reference(tt.y, tt.cb, tt.cr)
+		wantR, wantG, wantB := referenceInverseICT(tt.y, tt.cb, tt.cr)
 
 		if math.Float32bits(gotR) != math.Float32bits(wantR) ||
 			math.Float32bits(gotG) != math.Float32bits(wantG) ||
@@ -76,7 +76,7 @@ func TestApplyInverseICTToFloatComponentsInPlace(t *testing.T) {
 	wantG := make([]float32, len(y))
 	wantB := make([]float32, len(y))
 	for i := range y {
-		wantR[i], wantG[i], wantB[i] = openJPEGReferenceInverseICT(y[i], cb[i], cr[i])
+		wantR[i], wantG[i], wantB[i] = referenceInverseICT(y[i], cb[i], cr[i])
 	}
 
 	ApplyInverseICTToFloatComponents(y, cb, cr)

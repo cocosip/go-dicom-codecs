@@ -12,7 +12,7 @@ func TestLLDimensions(t *testing.T) {
 	}{
 		{name: "No levels", width: 888, height: 459, levels: 0, expectedWidth: 888, expectedHeight: 459},
 		{name: "One level odd height", width: 888, height: 459, levels: 1, expectedWidth: 444, expectedHeight: 230},
-		{name: "OpenJPEG parity match", width: 888, height: 459, levels: 5, expectedWidth: 28, expectedHeight: 15},
+		{name: "reference parity match", width: 888, height: 459, levels: 5, expectedWidth: 28, expectedHeight: 15},
 		{name: "Power of two", width: 512, height: 512, levels: 4, expectedWidth: 32, expectedHeight: 32},
 		{name: "Tiny with many levels", width: 2, height: 1, levels: 10, expectedWidth: 1, expectedHeight: 1},
 	}

@@ -25,7 +25,7 @@ func (td *TileDecoder) newClassicBlockDecoder(cur BlockDecoder, width, height, b
 	return decoder
 }
 
-// applyClassicIDWT applies the OpenJPEG reconstruction path.
+// applyClassicIDWT applies the reference reconstruction path.
 func (td *TileDecoder) applyClassicIDWT(comp *ComponentDecoder) error {
 	if comp.numLevels == 0 {
 		// No wavelet transform - coefficients are samples
@@ -53,9 +53,9 @@ func (td *TileDecoder) applyClassicIDWT(comp *ComponentDecoder) error {
 		} else {
 			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
 		}
-		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.OpenJPEG97)
+		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.Reference97)
 		// Keep the float32 samples: the inverse ICT runs on them before the one
-		// rounding step, matching opj_tcd_mct_decode then opj_tcd_dc_level_shift_decode.
+		// rounding step, matching tcd_mct_decode then tcd_dc_level_shift_decode.
 		comp.floatSamples = floatCoeffs
 		planepool.Release(comp.coefficients)
 		comp.coefficients = nil
@@ -67,8 +67,8 @@ func (td *TileDecoder) applyClassicIDWT(comp *ComponentDecoder) error {
 }
 
 // finalizeClassicIrreversibleSamples applies the standard inverse ICT to the
-// float32 samples, as opj_tcd_mct_decode does, and only then rounds them to
-// integers with opj_lrintf semantics. Both steps happen per tile in the
+// float32 samples, as tcd_mct_decode does, and only then rounds them to
+// integers with lrintf semantics. Both steps happen per tile in the
 // reference.
 func (td *TileDecoder) finalizeClassicIrreversibleSamples(floats [][]float32) [][]int32 {
 	if td.standardMCT && td.cod.MultipleComponentTransform == 1 && len(floats) == 3 &&

@@ -29,7 +29,7 @@ func Predict(a, b, c int) int {
 }
 
 // GradientQuantizer encapsulates adaptive thresholds (T1/T2/T3) and NEAR.
-// It mirrors the CharLS quantization logic but allows thresholds to come
+// It mirrors the JPEG-LS reference quantization logic but allows thresholds to come
 // from the computed defaults or the LSE segment.
 type GradientQuantizer struct {
 	T1   int
@@ -185,14 +185,14 @@ func (g *GradientQuantizer) quantizeGradient(d int) int {
 }
 
 // ComputeContextID converts (Q1, Q2, Q3) to a single context ID
-// This matches CharLS: compute_context_id(q1, q2, q3) = (q1 * 9 + q2) * 9 + q3
+// This matches the JPEG-LS reference: compute_context_id(q1, q2, q3) = (q1 * 9 + q2) * 9 + q3
 // The result can be negative (uses sign symmetry to reduce contexts)
 func ComputeContextID(q1, q2, q3 int) int {
 	return (q1*9+q2)*9 + q3
 }
 
 // BitwiseSign returns the sign bit of an integer
-// BitwiseSign matches CharLS: bit_wise_sign(i) = i >> 31
+// BitwiseSign matches the JPEG-LS reference: bit_wise_sign(i) = i >> 31
 // Returns -1 if i < 0, else 0
 // Note: In Go, int size is platform-dependent (32-bit or 64-bit)
 // We use a platform-independent implementation
@@ -205,7 +205,7 @@ func BitwiseSign(i int) int {
 }
 
 // ApplySign applies sign symmetry
-// Matches CharLS: apply_sign(i, sign) = (sign ^ i) - sign
+// Matches the JPEG-LS reference: apply_sign(i, sign) = (sign ^ i) - sign
 // This maps negative context IDs to positive ones
 func ApplySign(i, sign int) int {
 	return (sign ^ i) - sign

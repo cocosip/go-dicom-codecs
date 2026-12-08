@@ -6,7 +6,7 @@ This is the single design document for the JPEG 2000 restructure. It replaced tw
 earlier drafts: a layout-B plan that kept an alias facade (rejected, because an
 alias layer is the defect being removed), and an interim proposal that invented a
 `jpeg2000/params` package (rejected, because no other codec in this repo has one).
-Keeps authoritative: `docs/jpeg2000-openjph-alignment.md` for ownership rules,
+Keeps authoritative: `docs/jpeg2000-ht-alignment.md` for ownership rules,
 reference versions, and the interoperability ledger.
 
 ## Part 1 — What the code actually is
@@ -16,34 +16,34 @@ Every number below was measured on this tree with non-test files.
 ### 1.1 Size and import graph
 
 ```
-jpeg2000/htj2k/openjph                 6120   encoder/decoder/RD/ROI orchestration
-jpeg2000/openjpeg                      6082   classic engine
-jpeg2000/htj2k/openjph/cleanup         5488   HT block coder kernel
-jpeg2000/htj2k/openjph/t2              4671   HT packet/T2 layer
-jpeg2000/openjpeg/t2                   4538   classic packet/T2 layer
+jpeg2000/internal/ht                 6120   encoder/decoder/RD/ROI orchestration
+jpeg2000/internal/classic                      6082   classic engine
+jpeg2000/internal/ht/cleanup         5488   HT block coder kernel
+jpeg2000/internal/ht/t2              4671   HT packet/T2 layer
+jpeg2000/internal/classic/t2                   4538   classic packet/T2 layer
 jpeg2000/internal/common/codestream    1978   segments, markers, shared models
-jpeg2000/openjpeg/t1                   1878   MQ / EBCOT block coder
-jpeg2000/openjpeg/wavelet               874   5/3 and 9/7 transforms
+jpeg2000/internal/classic/t1                   1878   MQ / EBCOT block coder
+jpeg2000/internal/classic/wavelet               874   5/3 and 9/7 transforms
 jpeg2000/htj2k                          869   DICOM adapter
-jpeg2000/htj2k/openjph/wavelet          861   5/3 and 9/7 transforms
+jpeg2000/internal/ht/wavelet          861   5/3 and 9/7 transforms
 jpeg2000/testdata                       846   synthetic codestream generators
 jpeg2000/lossy                          675   DICOM adapter
-jpeg2000/openjpeg/mqc                   661   MQ arithmetic coder
+jpeg2000/internal/classic/mqc                   661   MQ arithmetic coder
 jpeg2000/lossless                       641   DICOM adapter
-jpeg2000/htj2k/openjph/colorspace       223   RCT/ICT
-jpeg2000/openjpeg/colorspace            187   RCT/ICT
+jpeg2000/internal/ht/colorspace       223   RCT/ICT
+jpeg2000/internal/classic/colorspace            187   RCT/ICT
 jpeg2000                                 99   alias facade
                                     ─────
                                      36691
 ```
 
 ```
-jpeg2000            -> openjpeg, internal/common/codestream
+jpeg2000            -> reference, internal/common/codestream
 jpeg2000/lossless   -> internal/common/codestream
 jpeg2000/lossy      -> (nothing inside jpeg2000)
-jpeg2000/htj2k      -> htj2k/openjph
-openjpeg            -> openjpeg/{colorspace,t1,t2,wavelet}, internal/common/codestream
-htj2k/openjph       -> htj2k/openjph/{cleanup,colorspace,t2,wavelet}, internal/common/codestream
+jpeg2000/htj2k      -> htj2k/ht
+reference            -> reference/{colorspace,t1,t2,wavelet}, internal/common/codestream
+htj2k/ht       -> htj2k/ht/{cleanup,colorspace,t2,wavelet}, internal/common/codestream
 ```
 
 ### 1.2 Finding: the duplication is 68.7%, not 29.5%
@@ -52,9 +52,9 @@ The earlier design claimed "29.5% of the classic engine is duplicated inside the
 HT engine". Measured per function body (whitespace-normalised, exact match):
 
 ```
-openjpeg functions:            508
-openjph functions:             615
-byte-identical bodies:         349   (68.7% of openjpeg)
+reference functions:            508
+ht functions:             615
+byte-identical bodies:         349   (68.7% of reference)
 duplicated lines counted once: 7504
 ```
 
@@ -85,8 +85,8 @@ The earlier design called it "an entire superseded generation ... reachable only
 from its own tests". That is false. It is on the encode and decode path:
 
 ```
-htj2k/openjph/encoder.go:3195         blockEnc := cleanup.NewEncoder(width, height)
-htj2k/openjph/t2/tile_decoder.go:589  t1Decoder: cleanup.NewDecoder(...)
+htj2k/ht/encoder.go:3195         blockEnc := cleanup.NewEncoder(width, height)
+htj2k/ht/t2/tile_decoder.go:589  t1Decoder: cleanup.NewDecoder(...)
 ```
 
 `cleanup.Encoder` / `cleanup.Decoder` are the HT block coder. The name is a
@@ -94,8 +94,8 @@ transliteration leftover. Rename it; do not delete it.
 
 ### 1.4 Finding: the engines are not the public API, the facade is
 
-Verified: nothing outside `jpeg2000/` imports `openjpeg`, `openjph`, or
-`htj2k/openjph`. All external use goes through either `codec.Codec` or the
+Verified: nothing outside `jpeg2000/` imports `reference`, `ht`, or
+`htj2k/ht`. All external use goes through either `codec.Codec` or the
 `jpeg2000` facade.
 
 The facade is documented API, used by two examples:
@@ -114,16 +114,16 @@ An earlier claim of "1 exported C-style name" came from a case-insensitive searc
 that also matched unexported helpers. Correct, case-sensitive:
 
 ```
-openjpeg        13 exported,  13 unexported
-htj2k/openjph   18 exported,  18 unexported
+reference        13 exported,  13 unexported
+htj2k/ht   18 exported,  18 unexported
 ```
 
-Examples: `CalculateOpenJPEGQuantizationParams`,
-`AllocateLayersOpenJPEGThreshold`, `MeasureOpenJPEGLayerSelectionBytes`,
-`Inverse97_2DOpenJPEGWithParity`, `ConvertFloat32ToInt32OpenJPH`,
-`decodeOpenJPHCleanup`.
+Examples: `CalculatereferenceQuantizationParams`,
+`AllocateLayersreferenceThreshold`, `MeasurereferenceLayerSelectionBytes`,
+`Inverse97_2DreferenceWithParity`, `ConvertFloat32ToInt32HT engine`,
+`decodeHT engineCleanup`.
 
-`openjpeg` and `openjph` are importable today, so a user *could* name these, even
+`reference` and `ht` are importable today, so a user *could* name these, even
 though nothing in `codec/`, `examples/`, `benchmarks/`, or the docs does.
 **Consequence: rename after the engines move to `internal/`, not before.**
 
@@ -144,8 +144,8 @@ files:
 
 ```
 jpeg2000/benchmark_test.go
-jpeg2000/openjpeg/decoder_rgb_test.go
-jpeg2000/openjpeg/decoder_test.go
+jpeg2000/internal/classic/decoder_rgb_test.go
+jpeg2000/internal/classic/decoder_test.go
 ```
 
 Because its package name is `testdata` rather than `xxx_test`, `./...` skips it, so
@@ -228,7 +228,7 @@ jpegls/nearlossless/      parameters.go
 
 ```
 lossless/codec.go:92   configureLosslessEncodeParams(frameInfo, losslessParams) *jpeg2000.EncodeParams
-htj2k/codec.go:192     openJPHEncodeParams(frameInfo, params, lossless, explicitProgression) *openjph.EncodeParams
+htj2k/codec.go:174     encodeParams(frameInfo, params, lossless, explicitProgression) *j2kparams.EncodeParams
 ```
 
 **Decision: Layer C stays inside each adapter.** It is real translation logic, not
@@ -238,8 +238,8 @@ duplication — measured: `lossless` and `lossy` share only 2 identical function
 ### Why the two engines have near-identical EncodeParams
 
 ```
-openjpeg.EncodeParams   37 fields
-openjph.EncodeParams    38 fields
+reference.EncodeParams   37 fields
+ht.EncodeParams    38 fields
 identical               37
 difference              InputBitsAllocated only
 ```
@@ -278,16 +278,16 @@ them:
 
 ```
 Quantization (6):
-  OpenJPEGRuntimeQuantizationSteps   CalculateQuantizationParams
-  CalculateOpenJPEGQuantizationParams DecodeQuantizationStep
+  referenceRuntimeQuantizationSteps   CalculateQuantizationParams
+  CalculatereferenceQuantizationParams DecodeQuantizationStep
   QuantizeCoefficients               DequantizeCoefficients
 
 Layer allocation (10):
   AllocateLayersSimple               AllocateLayersRateDistortion
   AllocateLayersRateDistortionPasses FindOptimalLambda
   ComputeLayerBudgets                AllocateLayersWithLambda
-  AllocateLayersOpenJPEGThreshold    AllocateLayersOpenJPEGThresholdMeasured
-  MeasureOpenJPEGLayerSelectionBytes PacketPayloadLen
+  AllocateLayersreferenceThreshold    AllocateLayersreferenceThresholdMeasured
+  MeasurereferenceLayerSelectionBytes PacketPayloadLen
 ```
 
 They remain available inside the engine, unexported, where the encoder uses them.
@@ -353,9 +353,9 @@ lossless/  lossy/  htj2k/    DICOM adapters, public API unchanged
 Package renames:
 
 ```
-openjpeg                -> internal/classic
-openjph                 -> internal/ht
-openjph/cleanup         -> internal/ht/block
+reference                -> internal/classic
+ht                 -> internal/ht
+ht/cleanup         -> internal/ht/block
 testdata                -> internal/codestreamgen
 ```
 
@@ -389,7 +389,7 @@ at any depth, so a directory with that name stays invisible to `go test ./...`
 even under `internal/`.
 
 **P2 — rename the HT kernel.**
-`htj2k/openjph/cleanup` → `internal/ht/block`, export set unchanged. `architecture_test.go`
+`htj2k/ht/cleanup` → `internal/ht/block`, export set unchanged. `architecture_test.go`
 updated to assert the new path.
 
 **P3 — single `EncodeParams`.**
@@ -415,7 +415,7 @@ byte-identical subset would split each coder across two packages for a
 net-zero readability gain. The duplication stays, deliberately.
 
 **P5 — move the engines.**
-`openjpeg` → `internal/classic`, `openjph` → `internal/ht`. Move only; keep names so
+`reference` → `internal/classic`, `ht` → `internal/ht`. Move only; keep names so
 the move is provably behaviour-free.
 
 **P6 — rename provenance names.**

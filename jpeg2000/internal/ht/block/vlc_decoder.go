@@ -1,7 +1,7 @@
 package block
 
-// VLCDecoder implements VLC decoding based on OpenJPEG's approach
-// Reference: OpenJPEG t1_ht_generate_luts.c
+// VLCDecoder implements VLC decoding based on the reference's approach
+// Reference: reference t1_ht_generate_luts.c
 type VLCDecoder struct {
 	data      []byte
 	pos       int    // Current byte position (grows backward)

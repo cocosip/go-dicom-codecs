@@ -419,7 +419,7 @@ func (e *Encoder) convertSamples(pixelData []byte, dcShift int32) error {
 			plane[i] = (raw << shift >> shift) - dcShift
 		}
 	} else {
-		// Match the fo-dicom OpenJPH wrapper: each component restarts at the
+		// Match the fo-dicom HT engine wrapper: each component restarts at the
 		// same row offset for greater-than-8-bit input, so every component of a
 		// pixel receives the same sample. One sequential pass therefore reads
 		// each 16-bit word once and stores it to every plane, instead of
@@ -1249,7 +1249,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 	subbands := irreversibleSubbands(e.params.NumLevels, width, height, x0, y0)
 	for c := 0; c < len(tileData); c++ {
 		if e.params.NumLevels > 0 {
-			wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.OpenJPH97)
+			wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.HT97)
 		}
 		transformed[c] = quant.ApplyIrreversibleQuantization(
 			tileData[c], width, subbands, quantization.Steps, quantization.GuardBits,
@@ -1259,7 +1259,7 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 	return transformed
 }
 
-// irreversibleSubbands lists the subband rectangles in OpenJPEG subband order
+// irreversibleSubbands lists the subband rectangles in reference subband order
 // so the per-band QCD state can be indexed.
 func irreversibleSubbands(numLevels, width, height, x0, y0 int) []quant.Subband {
 	subbands := make([]quant.Subband, 0, 3*numLevels+1)
@@ -1430,14 +1430,14 @@ func (e *Encoder) encodeTilePackets(tileData [][]int32, width, height int) []t2.
 }
 
 func (e *Encoder) packetsToBytes(packets []t2.Packet) []byte {
-	// OpenJPEG applies bit-stuffing only to packet headers (handled during header encoding).
+	// reference applies bit-stuffing only to packet headers (handled during header encoding).
 	total := 0
 	for i := range packets {
 		total += len(packets[i].Header) + rd.PacketLen(packets[i])
 	}
 	buf := bytes.NewBuffer(make([]byte, 0, total))
 	for i := range packets {
-		// Header already contains OpenJPEG-style bit stuffing.
+		// Header already contains reference-style bit stuffing.
 		buf.Write(packets[i].Header)
 		// Body is raw code-block data (no byte stuffing).
 		for j := range packets[i].CodeBlockIncls {
@@ -1616,7 +1616,7 @@ func (e *Encoder) layerBudgets(fullBudget float64) []float64 {
 			rate = e.params.LayerRates[i]
 		}
 		if rate <= 0 {
-			// A zero rate explicitly requests the OpenJPEG all-pass layer.
+			// A zero rate explicitly requests the reference all-pass layer.
 			budgets[i] = 0
 			continue
 		}
@@ -1933,7 +1933,7 @@ func (e *Encoder) getSubbandsForResolution(data []int32, width, height, resoluti
 	// Resolution 0 contains only the LL subband (approximation).
 	// Resolution r > 0 contains the HL, LH and HH subbands of level r.
 	if resolution == 0 {
-		// Use ceiling division to match the JPEG 2000 standard and OpenJPEG.
+		// Use ceiling division to match the JPEG 2000 standard and reference.
 		divisor := 1 << e.params.NumLevels
 		llWidth := (width + divisor - 1) / divisor   // Ceiling division
 		llHeight := (height + divisor - 1) / divisor // Ceiling division
@@ -1950,12 +1950,12 @@ func (e *Encoder) getSubbandsForResolution(data []int32, width, height, resoluti
 		}}
 	}
 
-	// OpenJPEG uses levelDiff = numResolutions - 1 - resno.
+	// reference uses levelDiff = numResolutions - 1 - resno.
 	level := e.params.NumLevels - resolution
 	if level < 0 {
 		level = 0
 	}
-	// OpenJPEG band geometry (see tcd.c): bandno 1=HL, 2=LH, 3=HH, with
+	// reference band geometry (see tcd.c): bandno 1=HL, 2=LH, 3=HH, with
 	// x0b = bandno&1, y0b = bandno>>1 and
 	// width = ceildivpow2(image_width-(x0b<<level), level+1).
 	ceildivpow2 := func(a, b int) int {
@@ -2094,7 +2094,7 @@ func (e *Encoder) partitionIntoCodeBlocks(subband subbandInfo, compIdx int) []co
 	return codeBlocks
 }
 
-// encodeCodeBlock encodes one OpenJPH cleanup pass.
+// encodeCodeBlock encodes one HT engine cleanup pass.
 func (e *Encoder) encodeCodeBlock(cb codeBlockInfo, _ int) *t2.PrecinctCodeBlock {
 	// Use provided dimensions
 	actualWidth := cb.width

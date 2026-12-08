@@ -74,7 +74,7 @@ func TestGolombRoundTrip(t *testing.T) {
 				t.Fatalf("Flush failed: %v", err)
 			}
 
-			// Read back directly from stuffed data (CharLS way)
+			// Read back directly from stuffed data (the JPEG-LS reference way)
 			// The new GolombReader handles byte stuffing and markers internally
 			stuffedData := buf.Bytes()
 

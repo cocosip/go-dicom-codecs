@@ -89,7 +89,7 @@ type Encoder struct {
 }
 
 // classicPlan is the baseline JPEG 2000 variation of the shared codestream
-// syntax: no Rsiz capability, cblksty 0, the OpenJPEG colour transform rule
+// syntax: no Rsiz capability, cblksty 0, the reference colour transform rule
 // and the baseline subband mapping.
 var classicPlan = j2kstream.Plan{
 	RSIZ:           0,
@@ -150,8 +150,8 @@ func (e *Encoder) Encode(pixelData []byte) ([]byte, error) {
 	}
 	defer e.releaseComponentPlanes()
 
-	// Apply DC level shift BEFORE MCT (to match OpenJPEG order)
-	// OpenJPEG: DC shift -> MCT -> DWT -> T1
+	// Apply DC level shift BEFORE MCT (to match reference order)
+	// reference: DC shift -> MCT -> DWT -> T1
 	e.applyDCLevelShift()
 	e.irreversibleMCTData = nil
 
@@ -204,8 +204,8 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 		copy(e.data[i], componentData[i])
 	}
 
-	// Apply DC level shift BEFORE MCT (to match OpenJPEG order)
-	// OpenJPEG: DC shift -> MCT -> DWT -> T1
+	// Apply DC level shift BEFORE MCT (to match reference order)
+	// reference: DC shift -> MCT -> DWT -> T1
 	e.applyDCLevelShift()
 	e.irreversibleMCTData = nil
 
@@ -232,13 +232,13 @@ func (e *Encoder) EncodeComponents(componentData [][]int32) ([]byte, error) {
 	return codestream, nil
 }
 
-// applyOpenJPEGIrreversibleMCT keeps the irreversible ICT result in float32,
-// matching opj_tcd_dc_level_shift_encode and opj_mct_encode_real.
+// applyReferenceIrreversibleMCT keeps the irreversible ICT result in float32,
+// matching tcd_dc_level_shift_encode and mct_encode_real.
 func (e *Encoder) applyIrreversibleMCT() [][]float32 {
 	r := wavelet.ConvertInt32ToFloat32(e.data[0])
 	g := wavelet.ConvertInt32ToFloat32(e.data[1])
 	b := wavelet.ConvertInt32ToFloat32(e.data[2])
-	colorspace.ApplyICTForwardFloat32OpenJPEG(r, g, b)
+	colorspace.ApplyICTForwardFloat32Reference(r, g, b)
 	return [][]float32{r, g, b}
 }
 
@@ -906,7 +906,7 @@ func (e *Encoder) writeQCD(buf *bytes.Buffer) error {
 func DefaultComment() string { return version.Comment() }
 
 // writeVersionCOM writes a COM (Comment) marker with version information.
-// This matches OpenJPEG's behavior of including a version string.
+// This matches the reference's behavior of including a version string.
 func (e *Encoder) writeVersionCOM(buf *bytes.Buffer) error {
 	return j2kstream.WriteVersionCOM(buf, e.header())
 }
@@ -1009,9 +1009,9 @@ func (e *Encoder) applyIrreversibleWaveletTransform(tileData [][]float32, width,
 	stepSizes := quant.RuntimeQuantizationSteps(quantParams.EncodedSteps, e.params.NumLevels, e.params.BitDepth)
 	subbands := e.quantizationSubbands(width, height, x0, y0)
 	for c := 0; c < len(tileData); c++ {
-		// OpenJPEG stores irreversible tile samples as OPJ_FLOAT32 through DWT and T1 input.
+		// reference stores irreversible tile samples as FLOAT32 through DWT and T1 input.
 		// Apply forward multilevel 9/7 DWT
-		wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.OpenJPEG97)
+		wavelet.ForwardMultilevel97Float32WithParity(tileData[c], width, height, e.params.NumLevels, x0, y0, wavelet.Reference97)
 		// Apply quantization per subband using float coefficients
 		transformed[c] = quant.QuantizeFloatSubbands(tileData[c], width, subbands, stepSizes)
 	}
@@ -1194,10 +1194,10 @@ func (e *Encoder) encodeTilePackets(tileData [][]int32, width, height int) []t2.
 }
 
 func (e *Encoder) packetsToBytes(packets []t2.Packet) []byte {
-	// OpenJPEG applies bit-stuffing only to packet headers (handled during header encoding).
+	// reference applies bit-stuffing only to packet headers (handled during header encoding).
 	buf := &bytes.Buffer{}
 	for _, packet := range packets {
-		// Header already contains OpenJPEG-style bit stuffing.
+		// Header already contains reference-style bit stuffing.
 		buf.Write(packet.Header)
 		// Body is raw code-block data (no byte stuffing).
 		buf.Write(packet.Body)
@@ -1231,10 +1231,10 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 	}
 
 	if len(e.params.LayerRates) > 0 {
-		// The ladder is allocated from the collected pass lengths: the earlier
-		// rate-targeted layers and the final all-pass lossless layer both fall
-		// out of the same cumulative selection without re-encoding a packet.
-		e.applyRateDistortionWithBudget(blocks, 0)
+		// The threshold search measures the encoded packets like the reference's
+		// t2_encode_packets(THRESH_CALC), so a layer cannot overshoot its
+		// byte target by the packet headers.
+		e.applyRateDistortionWithBudget(blocks, packetEncs, 0)
 		return
 	}
 
@@ -1250,7 +1250,7 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 		// same budget.
 		targetData := targetTotal - fixed
 		budget := targetData
-		e.applyRateDistortionWithBudget(blocks, budget)
+		e.applyRateDistortionWithBudget(blocks, packetEncs, budget)
 		if pktBytes, err := sumPacketBytes(packetEncs); err == nil && pktBytes > 0 {
 			if math.Abs(float64(pktBytes)-targetData)/targetData > 0.05 {
 				scale := targetData / float64(pktBytes)
@@ -1260,7 +1260,7 @@ func (e *Encoder) applyRateDistortionGlobal(blocks []*t2.PrecinctCodeBlock, pack
 				if scale > 1.5 {
 					scale = 1.5
 				}
-				e.applyRateDistortionWithBudget(blocks, budget*scale)
+				e.applyRateDistortionWithBudget(blocks, packetEncs, budget*scale)
 			}
 		}
 		return
@@ -1289,11 +1289,17 @@ func sumPacketBytes(packetEncs []*t2.PacketEncoder) (int, error) {
 }
 
 // applyRateDistortionWithBudget performs allocation using a target total packet-data budget in bytes.
-func (e *Encoder) applyRateDistortionWithBudget(blocks []*t2.PrecinctCodeBlock, targetBudget float64) {
+func (e *Encoder) applyRateDistortionWithBudget(blocks []*t2.PrecinctCodeBlock, packetEncs []*t2.PacketEncoder, targetBudget float64) {
 	numLayers, appendLossless := e.initRDLayerConfig()
 	passesPerBlock, totalRate := e.collectRDPassesAndRate(blocks)
 	budget := e.computeRDBudget(targetBudget, totalRate)
-	alloc := e.computeRDLayerAllocation(passesPerBlock, numLayers, budget)
+	var measurer rd.PacketRateMeasurer
+	if len(packetEncs) > 0 {
+		measurer = func(layer int, selected []int, committed [][]int) (int, error) {
+			return rd.MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
+		}
+	}
+	alloc := e.computeRDLayerAllocation(passesPerBlock, measurer, numLayers, budget)
 	for idx, cb := range blocks {
 		e.finalizeRDCodeBlockLayers(cb, idx, numLayers, alloc, appendLossless)
 	}
@@ -1336,10 +1342,10 @@ func (e *Encoder) computeRDBudget(targetBudget, totalRate float64) float64 {
 	return budget
 }
 
-func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t1.PassData, numLayers int, budget float64) *rd.LayerAllocation {
+func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t1.PassData, measurer rd.PacketRateMeasurer, numLayers int, budget float64) *rd.LayerAllocation {
 	if len(e.params.LayerRates) > 0 {
 		layerBudgets := e.layerBudgets(budget)
-		return rd.AllocateLayersThreshold(passesPerBlock, layerBudgets)
+		return rd.AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, measurer)
 	}
 	if e.params.UsePCRDOpt && e.params.TargetRatio > 8.0 {
 		layerBudgets := rd.ComputeLayerBudgets(budget, numLayers, e.params.LayerBudgetStrategy)
@@ -1369,7 +1375,7 @@ func (e *Encoder) layerBudgets(fullBudget float64) []float64 {
 			rate = e.params.LayerRates[i]
 		}
 		if rate <= 0 {
-			// A zero rate explicitly requests the OpenJPEG all-pass layer.
+			// A zero rate explicitly requests the reference all-pass layer.
 			budgets[i] = 0
 			continue
 		}
@@ -1686,7 +1692,7 @@ func (e *Encoder) getSubbandsForResolution(data []int32, width, height, resoluti
 	// Resolution 0 contains only the LL subband (approximation).
 	// Resolution r > 0 contains the HL, LH and HH subbands of level r.
 	if resolution == 0 {
-		// Use ceiling division to match the JPEG 2000 standard and OpenJPEG.
+		// Use ceiling division to match the JPEG 2000 standard and reference.
 		divisor := 1 << e.params.NumLevels
 		llWidth := (width + divisor - 1) / divisor   // Ceiling division
 		llHeight := (height + divisor - 1) / divisor // Ceiling division
@@ -1703,12 +1709,12 @@ func (e *Encoder) getSubbandsForResolution(data []int32, width, height, resoluti
 		}}
 	}
 
-	// OpenJPEG uses levelDiff = numResolutions - 1 - resno.
+	// reference uses levelDiff = numResolutions - 1 - resno.
 	level := e.params.NumLevels - resolution
 	if level < 0 {
 		level = 0
 	}
-	// OpenJPEG band geometry (see tcd.c): bandno 1=HL, 2=LH, 3=HH, with
+	// reference band geometry (see tcd.c): bandno 1=HL, 2=LH, 3=HH, with
 	// x0b = bandno&1, y0b = bandno>>1 and
 	// width = ceildivpow2(image_width-(x0b<<level), level+1).
 	ceildivpow2 := func(a, b int) int {
@@ -1856,7 +1862,7 @@ func (e *Encoder) encodeCodeBlock(cb codeBlockInfo, _ int) *t2.PrecinctCodeBlock
 
 	if e.params.Lossless {
 		// Apply T1 NMSEDEC FRACBITS scaling (left shift 6 bits).
-		// This matches OpenJPEG's representation for classic EBCOT T1 coding.
+		// This matches the reference's representation for classic EBCOT T1 coding.
 		for i := range cbData {
 			cbData[i] <<= t1NMSEDecFracBits
 		}
@@ -1869,7 +1875,7 @@ func (e *Encoder) encodeCodeBlock(cb codeBlockInfo, _ int) *t2.PrecinctCodeBlock
 	}
 	numPasses, zeroBitPlanes := e.codeBlockPassLayout(cblkNumbps, bandNumbps)
 
-	// Create the OpenJPEG EBCOT Tier-1 block encoder.
+	// Create the reference EBCOT Tier-1 block encoder.
 	blockEnc := e.newCodeBlockEncoder(actualWidth, actualHeight, cb.compIdx, cb.resLevel, cb.band, bandNumbps)
 	defer releaseBlockEncoder(blockEnc)
 
@@ -1968,7 +1974,7 @@ func (e *Encoder) newCodeBlockEncoder(width, height, component, res, band, _ int
 }
 
 func irreversibleMCTNorm(component int) float64 {
-	// opj_mct_norms_real in OpenJPEG's mct.c.
+	// mct_norms_real in the reference's mct.c.
 	const defaultNorm = 1.0
 	var norms = [...]float64{1.732, 1.805, 1.573}
 	if component < 0 || component >= len(norms) {
@@ -2217,7 +2223,7 @@ func log2(n int) int {
 	return result
 }
 
-// encodeQuantStepsFromFloats converts floating quantization steps to OpenJPEG-encoded form.
+// encodeQuantStepsFromFloats converts floating quantization steps to reference-encoded form.
 func encodeQuantStepsFromFloats(steps []float64, bitDepth int) []uint16 {
 	if len(steps) == 0 {
 		return nil

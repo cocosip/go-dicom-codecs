@@ -178,7 +178,7 @@ func (mqe *MQEncoder) byteout() {
 // Flush finalizes encoding and returns the encoded data
 func (mqe *MQEncoder) Flush() []byte {
 	// setbits: fill remaining bits with 1's for flushing
-	// Mirror OpenJPEG's opj_mqc_setbits()
+	// Mirror the reference's mqc_setbits()
 	tempC := mqe.c + mqe.a
 	mqe.c |= 0xFFFF
 	if mqe.c >= tempC {
@@ -211,7 +211,7 @@ func (mqe *MQEncoder) GetBuffer() []byte {
 }
 
 // NumBytes returns the current number of bytes in the output buffer
-// This is used for rate tracking in multi-layer encoding (following OpenJPEG)
+// This is used for rate tracking in multi-layer encoding (following reference)
 func (mqe *MQEncoder) NumBytes() int {
 	if mqe.bp < mqe.start {
 		return 0
@@ -223,7 +223,7 @@ func (mqe *MQEncoder) NumBytes() int {
 // This is used for pass termination in multi-layer encoding
 func (mqe *MQEncoder) FlushToOutput() {
 	// setbits: fill remaining bits with 1's for flushing
-	// Mirror OpenJPEG's opj_mqc_setbits()
+	// Mirror the reference's mqc_setbits()
 	tempC := mqe.c + mqe.a
 	mqe.c |= 0xFFFF
 	if mqe.c >= tempC {
@@ -359,7 +359,7 @@ func (mqe *MQEncoder) SetContextState(contextID int, state uint8) {
 }
 
 // RestartInitEnc reinitializes MQC state after a terminated pass.
-// Mirrors OpenJPEG opj_mqc_restart_init_enc().
+// Mirrors reference mqc_restart_init_enc().
 func (mqe *MQEncoder) RestartInitEnc() {
 	mqe.a = 0x8000
 	mqe.c = 0

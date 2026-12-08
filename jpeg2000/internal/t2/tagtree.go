@@ -6,7 +6,7 @@ import (
 
 // TagTree represents a hierarchical data structure for encoding/decoding
 // inclusion and zero bitplane information in JPEG 2000 packet headers.
-// Implementation follows ISO/IEC 15444-1 Section B.10.2 and OpenJPEG's tgt.c
+// Implementation follows ISO/IEC 15444-1 Section B.10.2 and the reference's tgt.c
 //
 // Every level's node state lives in one backing slice: the per-level widths and
 // offsets are stored in front of the nodes, so a tree costs at most two
@@ -19,7 +19,7 @@ type TagTree struct {
 	// data holds [level widths][level offsets][nodes][low][known]. The views
 	// below all point into it.
 	data  []int
-	nodes []int // Node values at each level (matches OpenJPEG's opj_tgt_node_t)
+	nodes []int // Node values at each level (matches the reference's tgt_node_t)
 	low   []int // Lower bound known so far
 	known []int // 1 once the exact value has been written
 }
@@ -89,7 +89,7 @@ type BitWriter interface {
 
 // Decode decodes the tag tree value for the specified leaf position (x, y)
 // up to the threshold value. Returns the decoded value.
-// Implementation follows OpenJPEG's opj_tgt_decode().
+// Implementation follows the reference's tgt_decode().
 func (tt *TagTree) Decode(br BitReader, x, y, threshold int) (int, error) {
 	if x < 0 || x >= tt.width || y < 0 || y >= tt.height {
 		return 0, fmt.Errorf("tag tree position out of bounds: (%d,%d) not in [0,%d)x[0,%d)",
@@ -176,7 +176,7 @@ func (tt *TagTree) GetValue(x, y int) int {
 }
 
 // SetValue sets the value at position (x, y) and propagates to parent nodes
-// This matches OpenJPEG's opj_tgt_setvalue
+// This matches the reference's tgt_setvalue
 func (tt *TagTree) SetValue(x, y, value int) {
 	if x < 0 || x >= tt.width || y < 0 || y >= tt.height {
 		return
@@ -213,19 +213,19 @@ func (tt *TagTree) SetValue(x, y, value int) {
 }
 
 // Reset resets all node states and values (for decoding a new packet or resetting the tree)
-// Matches OpenJPEG's opj_tgt_reset behavior
+// Matches the reference's tgt_reset behavior
 func (tt *TagTree) Reset() {
 	tt.reset()
 }
 
 // ResetEncoding resets encoding state (low and known) for a new packet
-// This matches OpenJPEG's opj_tgt_reset
+// This matches the reference's tgt_reset
 func (tt *TagTree) ResetEncoding() {
 	tt.reset()
 }
 
 // reset puts every node back to its initial state: value 999 (matches
-// OpenJPEG's opj_tgt_reset), low bound 0 and "not yet known".
+// the reference's tgt_reset), low bound 0 and "not yet known".
 func (tt *TagTree) reset() {
 	for i := range tt.nodes {
 		tt.nodes[i] = 999
@@ -236,7 +236,7 @@ func (tt *TagTree) reset() {
 
 // Encode encodes the tag tree value for the specified leaf position (x, y)
 // up to the threshold value
-// This matches OpenJPEG's opj_tgt_encode
+// This matches the reference's tgt_encode
 func (tt *TagTree) Encode(bw BitWriter, x, y, threshold int) error {
 	if x < 0 || x >= tt.width || y < 0 || y >= tt.height {
 		return fmt.Errorf("tag tree position out of bounds: (%d,%d) not in [0,%d)x[0,%d)",
@@ -262,7 +262,7 @@ func (tt *TagTree) Encode(bw BitWriter, x, y, threshold int) error {
 	}
 
 	// Process from root to leaf with low value propagation
-	// This matches OpenJPEG's algorithm exactly
+	// This matches the reference's algorithm exactly
 	low := 0 // Start with low=0 at root
 	for i := len(stack) - 1; i >= 0; i-- {
 		node := stack[i]

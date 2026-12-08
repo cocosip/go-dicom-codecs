@@ -29,7 +29,7 @@ func TestEncoderUsesMinimumCleanupForZeroBlock(t *testing.T) {
 	block, decoded := encodeDecodeCleanupForTest(t, 4, 4, make([]int32, 16))
 
 	if len(block) != 0 {
-		t.Fatalf("encoded zero block length = %d, want 0 because OpenJPH omits empty codeblocks", len(block))
+		t.Fatalf("encoded zero block length = %d, want 0 because HT engine omits empty codeblocks", len(block))
 	}
 	for i, v := range decoded {
 		if v != 0 {

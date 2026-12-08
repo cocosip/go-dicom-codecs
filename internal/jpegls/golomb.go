@@ -70,7 +70,7 @@ func (gw *GolombWriter) writeBitsFast(bits uint32, bitCount int) bool {
 	return true
 }
 
-// WriteBits writes n bits (matches CharLS append_to_bit_stream)
+// WriteBits writes n bits (matches the JPEG-LS reference append_to_bit_stream)
 func (gw *GolombWriter) WriteBits(bits uint32, bitCount int) error {
 	gw.freeBitCount -= bitCount
 	if gw.freeBitCount >= 0 {
@@ -95,7 +95,7 @@ func (gw *GolombWriter) WriteBits(bits uint32, bitCount int) error {
 	return nil
 }
 
-// flush writes buffered bits to output (matches CharLS flush())
+// flush writes buffered bits to output (matches the JPEG-LS reference flush())
 func (gw *GolombWriter) flush() error {
 	for i := 0; i < 4; i++ {
 		if gw.freeBitCount >= 32 {
@@ -141,16 +141,16 @@ func (gw *GolombWriter) writeBuf() error {
 	return nil
 }
 
-// Flush flushes remaining bits and completes the bitstream (matches CharLS end_scan())
+// Flush flushes remaining bits and completes the bitstream (matches the JPEG-LS reference end_scan())
 func (gw *GolombWriter) Flush() error {
-	// CharLS end_scan logic - exactly matches encoder_strategy.h:79-91
+	// the JPEG-LS reference end_scan logic - exactly matches encoder_strategy.h:79-91
 	// First flush: write out buffered data
 	if err := gw.flush(); err != nil {
 		return err
 	}
 
 	// If a 0xFF was written, flush() will force one unset bit anyway
-	// Add padding to align properly (CharLS line 86)
+	// Add padding to align properly (the JPEG-LS reference line 86)
 	if gw.isFFWritten {
 		padBits := (gw.freeBitCount - 1) % 8
 		if err := gw.WriteBits(0, padBits); err != nil {
@@ -170,9 +170,9 @@ func (gw *GolombWriter) Flush() error {
 }
 
 // WriteUnary writes a unary code: n zeros followed by one 1
-// Matches CharLS append_to_bit_stream(1, n+1) which writes n zeros then one 1
+// Matches the JPEG-LS reference append_to_bit_stream(1, n+1) which writes n zeros then one 1
 func (gw *GolombWriter) WriteUnary(n int) error {
-	// CharLS optimization: write all bits at once
+	// the JPEG-LS reference optimization: write all bits at once
 	// append_to_bit_stream(1, n+1) writes value 1 with n+1 bits
 	// This produces n zeros followed by one 1
 	return gw.WriteBits(1, n+1)
@@ -195,9 +195,9 @@ func (gw *GolombWriter) WriteZeros(n int) error {
 	return nil
 }
 
-// WriteOnes writes n one bits (matches CharLS append_ones_to_bit_stream)
+// WriteOnes writes n one bits (matches the JPEG-LS reference append_ones_to_bit_stream)
 func (gw *GolombWriter) WriteOnes(n int) error {
-	// CharLS: append_to_bit_stream((1U << length) - 1U, length)
+	// the JPEG-LS reference: append_to_bit_stream((1U << length) - 1U, length)
 	// Creates a value with n one bits
 	const maxChunk = 31 // Maximum safe bits per write
 	for n > 0 {
@@ -214,13 +214,13 @@ func (gw *GolombWriter) WriteOnes(n int) error {
 	return nil
 }
 
-// EncodeMappedValue encodes a mapped error value with limit handling (CharLS encode_mapped_value).
+// EncodeMappedValue encodes a mapped error value with limit handling (the JPEG-LS reference encode_mapped_value).
 func (gw *GolombWriter) EncodeMappedValue(k, mappedError, limit, quantizedBitsPerPixel int) error {
 	highBits := mappedError >> uint(k)
 
 	// Normal case: high_bits < limit - (qbpp + 1)
 	if highBits < limit-(quantizedBitsPerPixel+1) {
-		// CharLS optimization: split unary code if too long (> 31 bits)
+		// the JPEG-LS reference optimization: split unary code if too long (> 31 bits)
 		if highBits+1 > 31 {
 			// Write half as zeros first
 			if err := gw.WriteZeros(highBits / 2); err != nil {
@@ -245,7 +245,7 @@ func (gw *GolombWriter) EncodeMappedValue(k, mappedError, limit, quantizedBitsPe
 	// Escape case: write (limit - qbpp) zeros then 1, then mappedError-1 with qbpp bits
 	escapeBits := limit - quantizedBitsPerPixel
 
-	// CharLS optimization: split escape code if too long (> 31 bits)
+	// the JPEG-LS reference optimization: split escape code if too long (> 31 bits)
 	if escapeBits > 31 {
 		// Write 31 zeros first
 		if err := gw.WriteZeros(31); err != nil {
@@ -267,9 +267,9 @@ func (gw *GolombWriter) EncodeMappedValue(k, mappedError, limit, quantizedBitsPe
 }
 
 // GolombReader reads Golomb-Rice encoded data with JPEG-LS byte stuffing
-// Matches CharLS decoder_strategy implementation exactly
+// Matches the JPEG-LS reference decoder_strategy implementation exactly
 type GolombReader struct {
-	readCache   uint64 // read_cache_ - bit buffer (64-bit like CharLS size_t on 64-bit systems)
+	readCache   uint64 // read_cache_ - bit buffer (64-bit like the JPEG-LS reference size_t on 64-bit systems)
 	validBits   int32  // valid_bits_ - number of valid bits in cache
 	data        []byte // scan data buffer
 	position    int    // position_ - current read position
@@ -284,9 +284,9 @@ const (
 	jpegMarkerStartByte  = 0xFF
 )
 
-// NewGolombReader creates a new Golomb-Rice reader matching CharLS
+// NewGolombReader creates a new Golomb-Rice reader matching the JPEG-LS reference
 func NewGolombReader(r io.Reader) *GolombReader {
-	// Read all data upfront (CharLS operates on byte arrays)
+	// Read all data upfront (the JPEG-LS reference operates on byte arrays)
 	data, err := io.ReadAll(r)
 	if err != nil {
 		// Shouldn't happen in normal usage
@@ -315,7 +315,7 @@ func newGolombReaderBytes(data []byte) *GolombReader {
 }
 
 // DecodeValue reads a Golomb-encoded value with limit handling
-// This matches CharLS decode_value (scan.h)
+// This matches the JPEG-LS reference decode_value (scan.h)
 func (gr *GolombReader) DecodeValue(k, limit, quantizedBitsPerPixel int) (int, error) {
 	// Read high bits (unary code - count of 0's before the 1)
 	highBits := 0
@@ -333,7 +333,7 @@ func (gr *GolombReader) DecodeValue(k, limit, quantizedBitsPerPixel int) (int, e
 		}
 	}
 
-	// CharLS: if (high_bits >= limit - (quantized_bits_per_pixel + 1))
+	// the JPEG-LS reference: if (high_bits >= limit - (quantized_bits_per_pixel + 1))
 	//             return Strategy::read_value(quantized_bits_per_pixel) + 1;
 	if highBits >= limit-(quantizedBitsPerPixel+1) {
 		val, err := gr.ReadBits(quantizedBitsPerPixel)
@@ -343,12 +343,12 @@ func (gr *GolombReader) DecodeValue(k, limit, quantizedBitsPerPixel int) (int, e
 		return int(val) + 1, nil
 	}
 
-	// CharLS: if (k == 0) return high_bits;
+	// the JPEG-LS reference: if (k == 0) return high_bits;
 	if k == 0 {
 		return highBits, nil
 	}
 
-	// CharLS: return (high_bits << k) + Strategy::read_value(k);
+	// the JPEG-LS reference: return (high_bits << k) + Strategy::read_value(k);
 	remainder, err := gr.ReadBits(k)
 	if err != nil {
 		return 0, fmt.Errorf("read remainder after %d bits: %w", gr.bitsRead, err)
@@ -388,7 +388,7 @@ func (gr *GolombReader) ReadGolomb(k int) (int, error) {
 }
 
 // ReadBit reads a single bit
-// Matches CharLS read_bit logic
+// Matches the JPEG-LS reference read_bit logic
 func (gr *GolombReader) ReadBit() (int, error) {
 	if gr.validBits == 0 {
 		if err := gr.fillReadCache(); err != nil {
@@ -405,7 +405,7 @@ func (gr *GolombReader) ReadBit() (int, error) {
 }
 
 // ReadBits reads n bits from the stream
-// Matches CharLS read_value logic
+// Matches the JPEG-LS reference read_value logic
 func (gr *GolombReader) ReadBits(n int) (uint32, error) {
 	if n == 0 {
 		return 0, nil
@@ -437,7 +437,7 @@ func (gr *GolombReader) ReadBits(n int) (uint32, error) {
 }
 
 // findJPEGMarkerStartByte finds the next 0xFF byte for optimization
-// Matches CharLS find_jpeg_marker_start_byte (decoder_strategy.h:272-280)
+// Matches the JPEG-LS reference find_jpeg_marker_start_byte (decoder_strategy.h:272-280)
 func (gr *GolombReader) findJPEGMarkerStartByte() {
 	// Search for next 0xFF byte from current position
 	for i := gr.position; i < gr.endPosition; i++ {
@@ -451,7 +451,7 @@ func (gr *GolombReader) findJPEGMarkerStartByte() {
 }
 
 // fillReadCacheOptimistic tries to read multiple bytes quickly when no 0xFF is nearby
-// Matches CharLS fill_read_cache_optimistic (decoder_strategy.h:257-270)
+// Matches the JPEG-LS reference fill_read_cache_optimistic (decoder_strategy.h:257-270)
 func (gr *GolombReader) fillReadCacheOptimistic() bool {
 	// Fast path: if there's no 0xFF byte nearby, read multiple bytes at once
 	// positionFF points to next 0xFF, so we can safely read up to that point
@@ -491,7 +491,7 @@ func (gr *GolombReader) fillReadCacheOptimistic() bool {
 }
 
 // fillReadCache fills the read cache with bits from the stream
-// Matches CharLS fill_read_cache (decoder_strategy.h:206-255)
+// Matches the JPEG-LS reference fill_read_cache (decoder_strategy.h:206-255)
 func (gr *GolombReader) fillReadCache() error {
 	// Try optimistic (fast) path first
 	if gr.fillReadCacheOptimistic() {

@@ -8,7 +8,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
-// BlockDecoder is the OpenJPEG EBCOT Tier-1 decoder boundary.
+// BlockDecoder is the reference EBCOT Tier-1 decoder boundary.
 type BlockDecoder interface {
 	// DecodeWithBitplane decodes a code-block with known max bitplane
 	DecodeWithBitplane(data []byte, numPasses int, maxBitplane int, roishift int) error
@@ -73,7 +73,7 @@ type ComponentDecoder struct {
 	samples []int32
 
 	// Irreversible samples kept in the float32 domain until the inverse ICT
-	// has run, so a sample is rounded once, like opj_tcd_dc_level_shift_decode.
+	// has run, so a sample is rounded once, like tcd_dc_level_shift_decode.
 	floatSamples []float32
 }
 
@@ -316,7 +316,7 @@ func NewTileDecoder(
 }
 
 // NewHTTileDecoder creates a tile decoder for the HTJ2K engine: it uses the
-// HTJ2K block decoder and the OpenJPH irreversible reconstruction path.
+// HTJ2K block decoder and the HT engine irreversible reconstruction path.
 func NewHTTileDecoder(
 	tile *codestream.Tile,
 	siz *codestream.SIZSegment,
@@ -452,7 +452,7 @@ func (td *TileDecoder) Decode() ([][]int32, error) {
 		}
 
 		// Level shift - DISABLED: DC shift should be applied at codec level (decoder.go), not here
-		// to match OpenJPEG pipeline: T1^-1 -> DWT^-1 -> MCT^-1 -> DC shift^-1
+		// to match reference pipeline: T1^-1 -> DWT^-1 -> MCT^-1 -> DC shift^-1
 		// td.levelShift(comp)
 
 		// Irreversible samples stay in the float32 domain until the inverse ICT

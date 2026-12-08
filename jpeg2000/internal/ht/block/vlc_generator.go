@@ -1,7 +1,7 @@
 package block
 
 // VLC Table Generator for HTJ2K
-// Based on ISO/IEC 15444-15:2019 Annex F and OpenJPH implementation
+// Based on ISO/IEC 15444-15:2019 Annex F and HT engine implementation
 //
 // This file generates complete VLC lookup tables (1024 entries each) from
 // the compact source tables defined in vlc_tables.go
@@ -47,7 +47,7 @@ func init() {
 //   - 7 LSBs: codeword (which might be shorter than 7 bits)
 //   - 3 MSBs: context (0-7)
 //
-// Algorithm (from OpenJPH ojph_block_common.cpp:154-189):
+// Algorithm (from HT engine block_common.cpp:154-189):
 //  1. For each of the 1024 possible combinations
 //  2. Extract context (3 MSBs) and codeword (7 LSBs)
 //  3. Search through source table for matching entry

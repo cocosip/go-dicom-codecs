@@ -28,7 +28,7 @@ A Go library providing image compression/decompression codecs for medical imagin
 - ✅ **HTJ2K RPCL Lossless** [1.2.840.10008.1.2.4.202]
 - ✅ **HTJ2K** (Lossy) [1.2.840.10008.1.2.4.203]
 
-HTJ2K uses an independent OpenJPH-aligned Go engine. The committed schema-v2
+HTJ2K uses an independent HT-aligned Go engine. The committed schema-v2
 interop bundle covers `.201`, `.202`, and `.203` across mono, RGB, YBR, signed,
 odd-dimension, and multi-frame inputs. Go CI validates exact per-frame
 codestream parity and four-way decoded artifacts generated locally with the
@@ -60,9 +60,9 @@ The library is organized into the following packages:
 - `jpeg2000/` - JPEG 2000 public facade and codec adapters
   - `jpeg2000/lossless/` - JPEG 2000 Lossless codec (UIDs .90, .92)
   - `jpeg2000/lossy/` - JPEG 2000 Lossy codec (UIDs .91, .93)
-  - `jpeg2000/openjpeg/` - Concrete classic JPEG 2000 engine
+  - `jpeg2000/internal/classic/` - Concrete classic JPEG 2000 engine
   - `jpeg2000/htj2k/` - HTJ2K DICOM adapters (UIDs .201-.203)
-  - `jpeg2000/htj2k/openjph/` - Independent OpenJPH-aligned HTJ2K engine
+  - `jpeg2000/internal/ht/` - Independent HT-aligned HTJ2K engine
   - `jpeg2000/internal/common/` - Family-neutral parser, I/O, models, and proven shared geometry
 
 Auto-registration happens via blank imports. Including any codec package side-effect registers it with the go-dicom global registry:
@@ -259,7 +259,7 @@ params.AppendLosslessLayer = true
 
 ### HTJ2K
 
-HTJ2K uses the DICOM registry adapter and a separate OpenJPH-aligned Go
+HTJ2K uses the DICOM registry adapter and a separate HT-aligned Go
 engine. Importing the package registers all three HTJ2K transfer syntaxes:
 
 ```go
@@ -361,8 +361,8 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
   - `.201`: HTJ2K Lossless
   - `.202`: HTJ2K Lossless with RPCL progression
   - `.203`: HTJ2K lossy
-- **Engine**: Independent pure-Go engine aligned with OpenJPH and
-  ISO/IEC 15444-15 / ITU-T T.814
+- **Engine**: Independent pure-Go engine aligned with ISO/IEC 15444-15 /
+  ITU-T T.814
 - **Wavelet**: Reversible 5/3 for lossless transfer syntaxes; irreversible
   9/7 for `.203` lossy encoding
 - **Pixel data**: Mono, RGB, and YBR inputs; 8-bit and 16-bit, signed and
@@ -370,7 +370,7 @@ exposes code-block dimensions and the number of wavelet decomposition levels.
 - **Encoding controls**: Lossy quality (1-100; default 80), code-block width
   and height (default 64x64), and 0-6 wavelet decomposition levels (default 5)
 - **Progression**: `.202` forwards the configured LRCP, RLCP, RPCL, PCRL, or
-  CPRL progression order; `.201` and `.203` use the OpenJPH-aligned RPCL
+  CPRL progression order; `.201` and `.203` use the HT-aligned RPCL
   default
 - **Interoperability**: The committed `fo-dicom.Codecs` fixture bundle verifies
   exact per-frame codestreams and four-way decoded raw-pixel equality for all

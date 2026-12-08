@@ -526,7 +526,7 @@ func AllocateLayersWithLambda(passesPerBlock [][]t2.PassData, numLayers int, lay
 	return alloc
 }
 
-// AllocateLayersThreshold approximates OpenJPEG's opj_tcd_makelayer loop:
+// AllocateLayersThreshold approximates the reference's tcd_makelayer loop:
 // each positive-rate layer selects all remaining passes whose incremental
 // distortion/rate slope is above a searched threshold; a zero-rate layer takes
 // all remaining passes.
@@ -543,9 +543,9 @@ func AllocateLayersThreshold(passesPerBlock [][]t2.PassData, layerBudgets []floa
 // PacketRateMeasurer reports cumulative packet bytes through a candidate layer.
 type PacketRateMeasurer func(layer int, selected []int, committed [][]int) (int, error)
 
-// AllocateLayersThresholdMeasured mirrors OpenJPEG's threshold search.
+// AllocateLayersThresholdMeasured mirrors the reference's threshold search.
 // When measurer is provided it validates each temporary makelayer selection
-// with packet header+body bytes, equivalent to opj_t2_encode_packets(THRESH_CALC).
+// with packet header+body bytes, equivalent to t2_encode_packets(THRESH_CALC).
 func AllocateLayersThresholdMeasured(passesPerBlock [][]t2.PassData, layerBudgets []float64, measurer PacketRateMeasurer) *LayerAllocation {
 	numBlocks := len(passesPerBlock)
 	numLayers := len(layerBudgets)
@@ -591,7 +591,7 @@ func AllocateLayersThresholdMeasured(passesPerBlock [][]t2.PassData, layerBudget
 		cur := make([]int, numBlocks)
 		prev := make([]int, numBlocks)
 		if budget >= fullRate {
-			// A positive OpenJPEG rate target still applies the threshold rule.
+			// A positive reference rate target still applies the threshold rule.
 			// This retains all rate-bearing passes while excluding trailing passes
 			// with neither bytes nor distortion reduction.
 			tables.selectThreshold(selected, cur, 0)
@@ -921,7 +921,7 @@ func adjustSelectionToBudget(passesPerBlock [][]t2.PassData, prev []int, selecte
 }
 
 // MeasureLayerSelectionBytes measures packet bytes for a candidate
-// OpenJPEG-style layer selection without mutating the final block assignments.
+// reference-style layer selection without mutating the final block assignments.
 func MeasureLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) (int, error) {
 	snapshots := snapshotLayerAssignments(blocks)
 	applyCandidateLayerAssignments(blocks, numLayers, layer, selected, committed)

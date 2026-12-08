@@ -4,7 +4,7 @@ package standard
 
 import "unsafe"
 
-// IDCT12AVX2 applies libjpeg's 12-bit integer inverse DCT to one dequantized
+// IDCT12AVX2 applies the JPEG reference's 12-bit integer inverse DCT to one dequantized
 // block and writes 8 rows of 8 uint16 samples, advancing output rows by
 // byteStride bytes.
 //

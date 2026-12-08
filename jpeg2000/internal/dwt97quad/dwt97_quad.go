@@ -14,7 +14,7 @@ import "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 // scatters back into the image.
 //
 // The engines differ only in the high-pass scale: HT uses 1/K and the classic
-// engine uses OpenJPEG's two_invK. A line of two samples or fewer and the cas1
+// engine uses the reference's two_invK. A line of two samples or fewer and the cas1
 // parity stay on the caller's scalar line transform, and the gather pads the
 // trailing columns of a group to a full quad.
 func Inverse97Quads(block, out []float32, quads, height int, kLow, kHigh float32) {

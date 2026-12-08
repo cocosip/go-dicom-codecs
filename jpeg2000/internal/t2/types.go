@@ -83,7 +83,7 @@ type PrecinctCodeBlock struct {
 	Passes       []t1.PassData // Detailed per-pass data (rate/distortion)
 	CompleteData []byte        // Full MQ bitstream for all passes
 
-	// Packet header state (OpenJPEG: numlenbits)
+	// Packet header state (reference: numlenbits)
 	NumLenBits int
 }
 

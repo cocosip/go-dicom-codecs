@@ -29,7 +29,7 @@ frame.
   so two's-complement data is preserved)
 - One or three components, no chroma subsampling
 - Per-image optimal Huffman tables; three-component frames share one DC table,
-  matching libjpeg
+  matching JPEG reference
 - Grayscale frames carry a JFIF APP0 segment; RGB frames omit it so they cannot
   be misread as YCbCr
 - Exact reconstruction: the encoder and decoder are lossless by construction
@@ -92,7 +92,7 @@ No predictor wins everywhere; choose one from the data or use auto-select.
 ## Interoperability
 
 Checked with `go run ./benchmarks -codec jpeg -reference <adapter>` against
-libjpeg-turbo:
+JPEG reference:
 
 - `mono16-unsigned` (predictor 2) and `mono16-signed` (SV1) streams are
   byte-identical to the reference encoder, and both decoders reproduce the
@@ -100,7 +100,7 @@ libjpeg-turbo:
 - The RGB Process 14 stream is 16 bytes smaller than the reference stream
   (104277 vs 104293). All four encoder/decoder pairings still reproduce the
   source with maximum sample error 0.
-- Frozen libjpeg-turbo streams (`ref-jpeg-lossless-p14`, `ref-jpeg70`) decode
+- Frozen JPEG reference streams (`ref-jpeg-lossless-p14`, `ref-jpeg70`) decode
   with maximum sample error 0.
 
 See the [validation guide](../../docs/codec-performance-validation.md) for the

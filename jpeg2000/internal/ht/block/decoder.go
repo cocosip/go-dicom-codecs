@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-// Decoder is the OpenJPH-compatible HTJ2K block decoder used by the JPEG 2000 pipeline.
+// Decoder is the HT engine-compatible HTJ2K block decoder used by the JPEG 2000 pipeline.
 type Decoder struct {
 	// Block dimensions
 	width  int
@@ -37,13 +37,13 @@ func (h *Decoder) Decode(codeblock []byte, _ int) ([]int32, error) {
 	}
 
 	if h.bandNumbps <= 0 {
-		return nil, fmt.Errorf("HTJ2K OpenJPH cleanup decoding requires band precision context")
+		return nil, fmt.Errorf("HTJ2K HT engine cleanup decoding requires band precision context")
 	}
 	decoded, err := decodeCleanupWithMode(
 		codeblock, h.width, h.height, h.bandNumbps, h.zeroBitplanes, h.irreversible,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("decode OpenJPH cleanup pass: %w", err)
+		return nil, fmt.Errorf("decode HT engine cleanup pass: %w", err)
 	}
 	h.data = decoded
 	return h.data, nil
@@ -89,7 +89,7 @@ func (h *Decoder) SetCodingContext(bandNumbps int, zeroBitplanes int) {
 	h.zeroBitplanes = zeroBitplanes
 }
 
-// SetIrreversible selects OpenJPH's irreversible code-block transfer, which
+// SetIrreversible selects the HT engine's irreversible code-block transfer, which
 // preserves the full reconstructed magnitude for float dequantization.
 func (h *Decoder) SetIrreversible(irreversible bool) {
 	h.irreversible = irreversible

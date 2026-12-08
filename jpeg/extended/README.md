@@ -16,8 +16,8 @@ Lossy sequential DCT for 8-bit and 12-bit samples (ITU-T T.81 Process 2 and 4).
   monochrome only (`components == 1`).
 
 In the benchmark corpus, the 12-bit encoder output is byte-identical to
-libjpeg-turbo through the C/C++ reference adapter. The 12-bit decoder differs
-from libjpeg-turbo by at most one sample per pixel because of IDCT rounding.
+JPEG reference through the C/C++ reference adapter. The 12-bit decoder differs
+from JPEG reference by at most one sample per pixel because of IDCT rounding.
 
 ## Usage
 

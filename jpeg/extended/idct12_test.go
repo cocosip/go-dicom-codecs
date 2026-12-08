@@ -37,7 +37,7 @@ func slowIDCT12(coef *[64]int32) [64]float64 {
 	return out
 }
 
-// The integer transform is libjpeg's islow, so a block can be a few counts away
+// The integer transform is the JPEG reference's islow, so a block can be a few counts away
 // from the exact float transform; that is far below the quantization step of a
 // 12-bit lossy JPEG, and the conformance fixtures pin the byte-exact result.
 func TestIDCT12MatchesSlow(t *testing.T) {

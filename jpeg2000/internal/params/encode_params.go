@@ -53,7 +53,7 @@ type EncodeParams struct {
 
 	// Layer parameters
 	NumLayers int // Number of quality layers (default 1)
-	// LayerRates mirrors OpenJPEG tcp_rates before tile byte-budget conversion.
+	// LayerRates mirrors reference tcp_rates before tile byte-budget conversion.
 	// Values > 0 are compression rates; 0 means a final lossless/full layer.
 	LayerRates []float64
 

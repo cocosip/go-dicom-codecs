@@ -2,8 +2,8 @@ package block
 
 // UVLCDecodeEntry describes a packed decode entry used by HTJ2K UVLC tables.
 // The packed layout encodes total prefix/suffix lengths and per-quad prefixes/suffixes.
-// Generated based on OpenJPH references.
-// (ojph_block_common.cpp::uvlc_init_tables).
+// Generated based on HT engines.
+// (block_common.cpp::uvlc_init_tables).
 // These tables help decode U-VLC prefix/suffix lengths and initial-row biases.
 // UVLCDecodeEntry packs per-quad prefix/suffix lengths and prefixes as:
 //

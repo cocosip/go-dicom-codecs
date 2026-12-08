@@ -27,7 +27,7 @@ func TestLosslessMultiLayerCODDoesNotEnableTERMALL(t *testing.T) {
 		t.Fatalf("COD segment too short: %d bytes", len(data))
 	}
 	if got := data[codeBlockStyleOffset]; got != 0x00 {
-		t.Fatalf("classic OpenJPEG/fo-dicom lossless uses cblksty=0x00, got 0x%02X", got)
+		t.Fatalf("classic reference/fo-dicom lossless uses cblksty=0x00, got 0x%02X", got)
 	}
 }
 
@@ -119,6 +119,6 @@ func TestLossyDistortionWeightUsesRuntimeStepAndDWTNorm(t *testing.T) {
 	want := 8192.0 * blockDistortionWeight(false, params.NumLevels-4, 1, step)
 
 	if got := passes[0].Distortion; got != want {
-		t.Fatalf("distortion = %.12g, want OpenJPEG weighted MSE %.12g", got, want)
+		t.Fatalf("distortion = %.12g, want reference weighted MSE %.12g", got, want)
 	}
 }

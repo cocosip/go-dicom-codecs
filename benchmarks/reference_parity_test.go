@@ -12,12 +12,12 @@ import (
 )
 
 // TestInteropLosslessCodestreamMatchesReference compares the JPEG 2000 lossless
-// codestream this module writes with the one the native OpenJPEG reference
+// codestream this module writes with the one the native reference
 // writes for the same pixels.
 //
 // The comparison is byte for byte. The only stream metadata allowed to differ
 // is the encoder-identity COM (0xFF64) comment: the reference names itself and
-// its OpenJPEG version, while this encoder writes its own module version. The
+// its reference version, while this encoder writes its own module version. The
 // test therefore checks both directions:
 //
 //   - with the reference's comment text supplied as our own, the complete

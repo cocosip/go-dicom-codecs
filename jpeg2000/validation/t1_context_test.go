@@ -6,17 +6,17 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
 )
 
-// TestT1ContextAlignmentToOpenJPEG verifies complete T1 context alignment
+// TestT1ContextAlignmentToReference verifies complete T1 context alignment
 // Reference: ISO/IEC 15444-1:2019 Annex D - EBCOT Tier-1 coding
-// OpenJPEG reference: t1_luts.h, t1.c
+// reference: t1_luts.h, t1.c
 func TestT1ContextAlignmentToReference(t *testing.T) {
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("T1 Context Alignment Validation Suite")
-	t.Log("Reference: OpenJPEG t1_luts.h")
+	t.Log("Reference: reference t1_luts.h")
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("")
 
-	// Verify lookup table sizes match OpenJPEG
+	// Verify lookup table sizes match reference
 	t.Run("LUT Size Verification", func(t *testing.T) {
 		// Sign Context LUT: 256 entries
 		if len(t1.GetSignContextLUT()) != 256 {
@@ -33,7 +33,7 @@ func TestT1ContextAlignmentToReference(t *testing.T) {
 			t.Errorf("Sign Prediction LUT size = %d, want 256", len(t1.GetSignPredictionLUT()))
 		}
 
-		t.Log("✅ All LUT sizes match OpenJPEG")
+		t.Log("✅ All LUT sizes match reference")
 	})
 
 	// Verify context value ranges
@@ -350,9 +350,9 @@ func TestT1ValidationSummary(t *testing.T) {
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("")
 	t.Log("✅ Context Alignment:")
-	t.Log("   - Sign Context LUT: 256 entries (100% OpenJPEG aligned)")
-	t.Log("   - Zero Coding LUT: 2048 entries (100% OpenJPEG aligned)")
-	t.Log("   - Sign Prediction LUT: 256 entries (100% OpenJPEG aligned)")
+	t.Log("   - Sign Context LUT: 256 entries (100% reference aligned)")
+	t.Log("   - Zero Coding LUT: 2048 entries (100% reference aligned)")
+	t.Log("   - Sign Prediction LUT: 256 entries (100% reference aligned)")
 	t.Log("")
 	t.Log("✅ EBCOT Features:")
 	t.Log("   - Three coding passes (SPP → MRP → CP)")
@@ -367,6 +367,6 @@ func TestT1ValidationSummary(t *testing.T) {
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("T1 Module: FULLY VALIDATED ✅")
 	t.Log("Reference: ISO/IEC 15444-1:2019 Annex D")
-	t.Log("OpenJPEG Alignment: 100%")
+	t.Log("reference Alignment: 100%")
 	t.Log("═══════════════════════════════════════════════")
 }

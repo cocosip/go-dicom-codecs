@@ -3,7 +3,7 @@ package t1
 
 // EBCOT Tier-1 Context Modeling
 // Reference: ISO/IEC 15444-1:2019 Annex D
-// Based on OpenJPEG t1.c implementation
+// Based on reference t1.c implementation
 
 // Context labels for EBCOT encoding/decoding
 // There are 19 context types (0-18) used in the three coding passes
@@ -89,7 +89,7 @@ const (
 // Each orientation is 512 entries for all 9-bit neighbor significance patterns
 // Index: orientation_offset + (flags & T1_SIGMA_NEIGHBOURS)
 //   where orientation_offset = orientation * 512
-// Reference: OpenJPEG t1_luts.h
+// Reference: reference t1_luts.h
 var lutCtxnoZc = [2048]uint8{
 	// Orientation 0 (0-511)
 	0, 1, 3, 3, 1, 2, 3, 3, 5, 6, 7, 7, 6, 6, 7, 7, 0, 1, 3, 3, 1, 2, 3, 3, 5, 6, 7, 7, 6, 6, 7, 7,
@@ -163,7 +163,7 @@ var lutCtxnoZc = [2048]uint8{
 
 // lutCtxnoSc - Sign Coding context lookup
 // Maps neighbor signs to context 9-13
-// Indexed by OpenJPEG bit layout (8 bits):
+// Indexed by reference bit layout (8 bits):
 //   Bit 0: T1_LUT_SGN_W - West neighbor sign
 //   Bit 1: T1_LUT_SIG_N - North neighbor significance
 //   Bit 2: T1_LUT_SGN_E - East neighbor sign
@@ -172,7 +172,7 @@ var lutCtxnoZc = [2048]uint8{
 //   Bit 5: T1_LUT_SIG_E - East neighbor significance
 //   Bit 6: T1_LUT_SGN_S - South neighbor sign
 //   Bit 7: T1_LUT_SIG_S - South neighbor significance
-// Reference: OpenJPEG t1_luts.h
+// Reference: reference t1_luts.h
 var lutCtxnoSc = [256]uint8{
 	0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xd, 0xb, 0xc, 0xc, 0xd, 0xb,
 	0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xb, 0xd, 0xc, 0xc, 0xb, 0xd,
@@ -202,9 +202,9 @@ var lutCtxnoSc = [256]uint8{
 
 // lutSpb - Sign bit prediction lookup
 // Predicts the sign bit based on neighbor signs
-// Uses same indexing as lut_ctxno_sc (OpenJPEG bit layout)
+// Uses same indexing as lut_ctxno_sc (reference bit layout)
 // 0 = predict positive, 1 = predict negative
-// Reference: OpenJPEG t1_luts.h
+// Reference: reference t1_luts.h
 var lutSpb = [256]int{
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1,
 	0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1,
@@ -224,12 +224,12 @@ var lutSpb = [256]int{
 // Used in rate-distortion optimization (for future encoder implementation)
 // var lut_nmsedec_ref = [1 << 14]int32{}
 
-// Note: lut_ctxno_sc and lut_spb are now pre-initialized with OpenJPEG values
+// Note: lut_ctxno_sc and lut_spb are now pre-initialized with reference values
 // No init() function needed
 
 // getSignCodingContext returns the sign coding context for a coefficient
 // based on its neighbor signs and significance
-// Uses OpenJPEG bit layout for LUT indexing:
+// Uses reference bit layout for LUT indexing:
 //   Bit 0: West sign, Bit 1: North sig, Bit 2: East sign, Bit 3: West sig
 //   Bit 4: North sign, Bit 5: East sig, Bit 6: South sign, Bit 7: South sig
 func getSignCodingContext(flags uint32) uint8 {
@@ -301,7 +301,7 @@ func getZeroCodingContext(flags uint32, orient int) uint8 {
 }
 
 // getMagRefinementContext returns the magnitude refinement context.
-// OpenJPEG logic: neighbor significance selects ctx 14/15, and MU/REFINE selects ctx 16.
+// reference logic: neighbor significance selects ctx 14/15, and MU/REFINE selects ctx 16.
 func getMagRefinementContext(flags uint32) uint8 {
 	ctx := uint8(CTXMRSTART)
 	if flags&T1SigNeighbors != 0 {

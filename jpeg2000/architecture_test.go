@@ -84,9 +84,9 @@ func TestHTBlockCoderOwnsTheKernelDirectly(t *testing.T) {
 		"htj2k/magsgn.go",
 		"htj2k/uvlc_encoder.go",
 		"htj2k/vlc_encoder.go",
-		"htj2k/openjph/mqc",
-		"htj2k/openjph/t1",
-		"htj2k/openjph",
+		"htj2k/ht/mqc",
+		"htj2k/ht/t1",
+		"htj2k/ht",
 	} {
 		if _, err := os.Stat(filepath.FromSlash(path)); !os.IsNotExist(err) {
 			t.Errorf("legacy path %s must be deleted, stat error = %v", path, err)

@@ -28,7 +28,7 @@ func TestIrreversibleDecodeTransferMatchesTxFromCodeblock32(t *testing.T) {
 		t.Fatalf("decoded step count = %d, want 4", len(steps))
 	}
 
-	// OpenJPH tx_from_cb32 receives the full cleanup magnitude. This literal
+	// HT engine tx_from_cb32 receives the full cleanup magnitude. This literal
 	// excludes bin centering so the transfer input is exactly 12345 << 9.
 	got := float32(12345<<9) * float32(steps[1])
 	if bits := math.Float32bits(got); bits != 0x3c33cc86 {

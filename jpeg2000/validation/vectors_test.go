@@ -8,11 +8,11 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/wavelet"
 )
 
-// TestOpenJPEGVectorIntegration performs integration testing across all core modules
+// TestReferenceVectorIntegration performs integration testing across all core modules
 // Reference: ISO/IEC 15444-1:2019 - Complete encoding pipeline
 func TestReferenceVectorIntegration(t *testing.T) {
 	t.Log("═══════════════════════════════════════════════")
-	t.Log("OpenJPEG Integration Validation")
+	t.Log("reference Integration Validation")
 	t.Log("Testing: DWT → Quantization → T1 → MQ")
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("")
@@ -182,11 +182,11 @@ func TestReferenceVectorIntegration(t *testing.T) {
 	})
 }
 
-// TestOpenJPEGAlignmentStatus provides overall alignment status
+// TestReferenceAlignmentStatus provides overall alignment status
 func TestAlignmentStatus(t *testing.T) {
 	t.Log("")
 	t.Log("═══════════════════════════════════════════════")
-	t.Log("JPEG 2000 OpenJPEG Alignment Status Report")
+	t.Log("JPEG 2000 reference Alignment Status Report")
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("")
 	t.Log("📊 Core Module Validation Status:")
@@ -205,7 +205,7 @@ func TestAlignmentStatus(t *testing.T) {
 	t.Log("   - Reference: ISO/IEC 15444-1 Annex C")
 	t.Log("")
 	t.Log("✅ T1 (EBCOT Block Encoder):")
-	t.Log("   - 100% context alignment to OpenJPEG")
+	t.Log("   - 100% context alignment to reference")
 	t.Log("   - Sign Context LUT: 256/256 entries ✓")
 	t.Log("   - Zero Coding LUT: 2048/2048 entries ✓")
 	t.Log("   - Sign Prediction LUT: 256/256 entries ✓")
@@ -226,7 +226,7 @@ func TestAlignmentStatus(t *testing.T) {
 	t.Log("Overall Alignment Status")
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("")
-	t.Log("🎯 OpenJPEG Alignment: 100%")
+	t.Log("🎯 reference Alignment: 100%")
 	t.Log("🎯 Standard Compliance: ISO/IEC 15444-1:2019")
 	t.Log("🎯 Validation Suite: Complete")
 	t.Log("")
@@ -247,7 +247,7 @@ func TestValidationSuiteMetrics(t *testing.T) {
 	t.Log("   - dwt_precision_test.go (5 test functions)")
 	t.Log("   - mqc_states_test.go (5 test functions)")
 	t.Log("   - t1_context_test.go (4 test functions)")
-	t.Log("   - openjpeg_vectors_test.go (3 test functions)")
+	t.Log("   - reference_vectors_test.go (3 test functions)")
 	t.Log("   - Total: 17 validation test functions")
 	t.Log("")
 	t.Log("🔍 Test Categories:")
@@ -262,7 +262,7 @@ func TestValidationSuiteMetrics(t *testing.T) {
 	t.Log("   - DWT 5/3: error = 0 (perfect reversibility)")
 	t.Log("   - DWT 9/7: error < 10^-6 (high precision)")
 	t.Log("   - MQ: 100% bit-accurate round-trip")
-	t.Log("   - T1: 100% OpenJPEG LUT alignment")
+	t.Log("   - T1: 100% reference LUT alignment")
 	t.Log("   - Integration: 100% lossless reconstruction")
 	t.Log("")
 	t.Log("═══════════════════════════════════════════════")

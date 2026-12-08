@@ -7,7 +7,7 @@ The sections below record the historical fo-dicom.Codecs patch used by the
 former `.cache/benchcmp/` harness, including its managed and native changes.
 
 The JPEG 2000 and HTJ2K codec architecture is owned by
-[jpeg2000-openjph-alignment.md](jpeg2000-openjph-alignment.md); this document
+[jpeg2000-ht-alignment.md](jpeg2000-ht-alignment.md); this document
 only records the benchmark reference adjustments.
 
 ## 1. Why the Reference Is Patched
@@ -35,8 +35,8 @@ so existing callers keep working.
 - Base commit: `d026cec` (`prepare new patch release`, 2026-11-16)
 - Patched files:
   - `Codec/DicomHtJpeg2000Codec.cs`
-  - `Native/Common/OpenJPH/interface/ojph_interface.cpp`
-  - `Native/Common/OpenJPH/interface/ojph_interface.h`
+  - `Native/Common/HT engine/interface/interface.cpp`
+  - `Native/Common/HT engine/interface/interface.h`
   - `Native/Dicom.Imaging.Codec.HtJpeg2000.cpp`
 - Added test (untracked in the reference checkout):
   `Tests/Unit/HtJpeg2000SampleUnitTest.cs`
@@ -49,7 +49,7 @@ and check its timestamp before recording a baseline with it.
 
 ## 3. What the Patch Changes
 
-### Native encoder (`ojph_interface.cpp`)
+### Native encoder (`interface.cpp`)
 
 - Reads each sample through `storageBytes` (1 or 2), applies the high-bit
   `shift`, masks to `precision` (BitsStored), sign-extends signed samples, and
@@ -63,7 +63,7 @@ and check its timestamp before recording a baseline with it.
   test, which turned a larger codestream into a failure and encouraged
   oversized output buffers.
 
-### Native decoder (`ojph_interface.cpp`)
+### Native decoder (`interface.cpp`)
 
 - Takes `capacity`, `storageBytes`, `stored`, the expected sign, and the
   expected component count.
@@ -118,12 +118,12 @@ The former harness used the x64 Release native output:
 ```powershell
 # Native build output consumed by the benchmark:
 # Native\Windows64\build_x64\bin\x64\Release\Dicom.Native\Dicom.Native.dll
-dumpbin /exports <that dll> | Select-String 'InvokeHTJ2K|Opj_|Charls_'
+dumpbin /exports <that dll> | Select-String 'InvokeHTJ2K'
 ```
 
 The current build exports `InvokeHTJ2KEncode`, `InvokeHTJ2KEncodeFrame`,
-`InvokeHTJ2KDecode`, `InvokeHTJ2KDecodeFrame`, and the `Opj_*` / `Charls_*`
-entry points. Exports of the fo-dicom wrappers such as `JpegLSEncode` depend on
+`InvokeHTJ2KDecode`, `InvokeHTJ2KDecodeFrame`, and the classic codec entry
+points. Exports of the fo-dicom wrappers such as `JpegLSEncode` depend on
 which native projects the local CMake configuration builds; confirm the exports
 the harness needs before starting the JPEG or JPEG-LS family.
 
@@ -149,12 +149,12 @@ header. The Go encoders write one unconditionally, with their own default text:
 
 | Family | Reference COM text | Go default COM text | Match |
 | --- | --- | --- | --- |
-| JPEG 2000 | `Created by OpenJPEG version 2.5.4` | `go-dicom-codecs <version>` | no (set it to the reference text) |
-| HTJ2K | `OpenJPH Ver 0.32.0.` | `go-dicom-codecs <version>` | no (set it to the reference text) |
-| JPEG (libjpeg-turbo) | no COM (JFIF APP0 only) | no COM | n/a |
-| JPEG-LS (CharLS) | no COM with default options | no COM | n/a |
+| JPEG 2000 | `Created by reference version 2.5.4` | `go-dicom-codecs <version>` | no (set it to the reference text) |
+| HTJ2K | `HT engine Ver 0.32.0.` | `go-dicom-codecs <version>` | no (set it to the reference text) |
+| JPEG (JPEG reference) | no COM (JFIF APP0 only) | no COM | n/a |
+| JPEG-LS (the JPEG-LS reference) | no COM with default options | no COM | n/a |
 
-The default is `openjpeg.DefaultComment` / `openjph.DefaultComment`
+The default is `reference.DefaultComment` / `ht.DefaultComment`
 (`go-dicom-codecs <version>`), so the Go output identifies itself rather than
 copying an upstream version string. `<version>` comes from the module version
 recorded in the build (`internal/version`, via `debug.ReadBuildInfo`): for
@@ -171,7 +171,7 @@ build version.
 
 Tests can set the comment to the reference text without changing the default:
 
-- `openjpeg.EncodeParams.Comment` and `openjph.EncodeParams.Comment` override
+- `reference.EncodeParams.Comment` and `ht.EncodeParams.Comment` override
   the text written by `writeVersionCOM`.
 - The high-level parameter sets expose the same field (`Comment`, also
   settable through `SetParameter("comment", ...)` or `WithComment`), so the
@@ -208,9 +208,10 @@ while True:
 ```
 
 For JPEG (JPEG-LS included) the segment is `0xFFFE` with a two-byte length and
-plain text; CharLS writes `charls X.Y.Z` (with a trailing NUL) when the
-`include_version_number` option is enabled. The default CharLS options do not
-enable it, and the Go JPEG-LS encoder writes no comment, so both sides agree.
+plain text; the JPEG-LS reference writes its own name and version (with a
+trailing NUL) when the `include_version_number` option is enabled. The default
+options of the JPEG-LS reference do not enable it, and the Go JPEG-LS encoder
+writes no comment, so both sides agree.
 Confirm against the frozen stream when the JPEG-LS family starts.
 
 ## Appendix A: Full Patch
@@ -226,7 +227,7 @@ index e93e100..5b91580 100644
      {
 +        [DllImport("Dicom.Native", EntryPoint = "InvokeHTJ2KEncodeFrame")]
 +        private static extern unsafe EncodeStatus EncodeFrame(ref Htj2k_outdata output, byte* source,
-+            ulong length, ref Frameinfo info, OPJ_PROG_ORDER order, ulong capacity, uint storageBytes,
++            ulong length, ref Frameinfo info, PROG_ORDER order, ulong capacity, uint storageBytes,
 +            uint shift, uint planar);
 +
 +        [DllImport("Dicom.Native", EntryPoint = "InvokeHTJ2KDecodeFrame")]
@@ -235,7 +236,7 @@ index e93e100..5b91580 100644
 +
          // Encode HTJ2K for win_x64
          [DllImport("Dicom.Native.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.StdCall, EntryPoint = "InvokeHTJ2KEncode")]
-         public static extern unsafe EncodeStatus InvokeHTJ2KEncode_win(ref Htj2k_outdata j2c_outinfo, byte* source, ulong sourceLength, ref Frameinfo frameinfo, OPJ_PROG_ORDER progressionOrder = OPJ_PROG_ORDER.PROG_UNKNOWN);
+         public static extern unsafe EncodeStatus InvokeHTJ2KEncode_win(ref Htj2k_outdata j2c_outinfo, byte* source, ulong sourceLength, ref Frameinfo frameinfo, PROG_ORDER progressionOrder = PROG_ORDER.PROG_UNKNOWN);
 @@ -196,6 +205,16 @@ namespace FellowOakDicom.Imaging.NativeCodec
                              "Use a lossless transfer syntax or convert the pixel data to RGB before encoding.");
                  }
@@ -372,10 +373,10 @@ index e93e100..5b91580 100644
 -}
 \ No newline at end of file
 +}
-diff --git a/Native/Common/OpenJPH/interface/ojph_interface.cpp b/Native/Common/OpenJPH/interface/ojph_interface.cpp
+diff --git a/Native/Common/HT engine/interface/interface.cpp b/Native/Common/HT engine/interface/interface.cpp
 index 5efa01d..c5721ee 100644
---- a/Native/Common/OpenJPH/interface/ojph_interface.cpp
-+++ b/Native/Common/OpenJPH/interface/ojph_interface.cpp
+--- a/Native/Common/HT engine/interface/interface.cpp
++++ b/Native/Common/HT engine/interface/interface.cpp
 @@ -11,8 +11,14 @@
  using namespace ojph;
  using namespace std;
@@ -672,10 +673,10 @@ index 5efa01d..c5721ee 100644
 \ No newline at end of file
 +    return;
 +}
-diff --git a/Native/Common/OpenJPH/interface/ojph_interface.h b/Native/Common/OpenJPH/interface/ojph_interface.h
+diff --git a/Native/Common/HT engine/interface/interface.h b/Native/Common/HT engine/interface/interface.h
 index fcef04b..8add7eb 100644
---- a/Native/Common/OpenJPH/interface/ojph_interface.h
-+++ b/Native/Common/OpenJPH/interface/ojph_interface.h
+--- a/Native/Common/HT engine/interface/interface.h
++++ b/Native/Common/HT engine/interface/interface.h
 @@ -85,5 +85,5 @@ enum EncodeStatus
      Unknown = -1
  };
@@ -691,20 +692,20 @@ index 15f2371..b950ff1 100644
 +++ b/Native/Dicom.Imaging.Codec.HtJpeg2000.cpp
 @@ -30,12 +30,36 @@ extern "C" {
  
- EXPORT_OpenJPH EncodeStatus InvokeHTJ2KEncode(struct Htj2k_outdata* j2c_outinfo, const unsigned char *source, size_t sourceLength, const struct Frameinfo *finfo, ojph::PROGRESSION_ORDER progression_order)
+ EXPORT_HT engine EncodeStatus InvokeHTJ2KEncode(struct Htj2k_outdata* j2c_outinfo, const unsigned char *source, size_t sourceLength, const struct Frameinfo *finfo, ojph::PROGRESSION_ORDER progression_order)
  {
 -    return HTJpeg2000EncodeStream(j2c_outinfo, source, sourceLength, finfo, progression_order);
 +    return HTJpeg2000EncodeStream(j2c_outinfo, source, sourceLength, finfo, progression_order,
 +        sourceLength, (finfo->bitsPerSample + 7) / 8, 0, false);
  }
  
- EXPORT_OpenJPH void InvokeHTJ2KDecode(struct Decoded_outdata* raw_outinfo, const unsigned char* source, size_t sourceLength)
+ EXPORT_HT engine void InvokeHTJ2KDecode(struct Decoded_outdata* raw_outinfo, const unsigned char* source, size_t sourceLength)
  {
 -    HTJpeg2000DecodeStream(raw_outinfo, source, sourceLength);
 +    HTJpeg2000DecodeStream(raw_outinfo, source, sourceLength, SIZE_MAX, 0, 0, -1, 0);
 +}
 +
-+EXPORT_OpenJPH EncodeStatus InvokeHTJ2KEncodeFrame(Htj2k_outdata* output, const unsigned char* source,
++EXPORT_HT engine EncodeStatus InvokeHTJ2KEncodeFrame(Htj2k_outdata* output, const unsigned char* source,
 +    size_t length, const Frameinfo* info, ojph::PROGRESSION_ORDER order, size_t capacity,
 +    unsigned storageBytes, unsigned shift, unsigned planar)
 +{
@@ -716,7 +717,7 @@ index 15f2371..b950ff1 100644
 +    }
 +}
 +
-+EXPORT_OpenJPH void InvokeHTJ2KDecodeFrame(Decoded_outdata* output, const unsigned char* source,
++EXPORT_HT engine void InvokeHTJ2KDecodeFrame(Decoded_outdata* output, const unsigned char* source,
 +    size_t length, size_t capacity, unsigned storageBytes, unsigned stored, int isSigned, unsigned components)
 +{
 +    output->size_outbuffer = 0;
@@ -728,7 +729,7 @@ index 15f2371..b950ff1 100644
  }
  
  
-@@ -45,4 +69,4 @@ EXPORT_OpenJPH void InvokeHTJ2KDecode(struct Decoded_outdata* raw_outinfo, const
+@@ -45,4 +69,4 @@ EXPORT_HT engine void InvokeHTJ2KDecode(struct Decoded_outdata* raw_outinfo, const
  
  }//Codec
  }//Imaging

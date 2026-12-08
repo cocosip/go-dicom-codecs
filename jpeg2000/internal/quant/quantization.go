@@ -7,8 +7,8 @@ import (
 	"math/bits"
 )
 
-// OpenJPEG 5-3 wavelet norms for the reversible path. The HTJ2K engine derives
-// its 5/3 steps from OpenJPH's BIBO gains instead, but the norms are still
+// reference 5-3 wavelet norms for the reversible path. The HTJ2K engine derives
+// its 5/3 steps from the HT engine's BIBO gains instead, but the norms are still
 // needed for the classic distortion weights.
 var dwtNorms53 = [4][10]float64{
 	{1.000, 1.500, 2.750, 5.375, 10.68, 21.34, 42.67, 85.33, 170.7, 341.3},
@@ -17,7 +17,7 @@ var dwtNorms53 = [4][10]float64{
 	{.7186, .9218, 1.586, 3.043, 6.019, 12.01, 24.00, 47.97, 95.93, 0.0},
 }
 
-// OpenJPEG 9-7 wavelet norms (opj_dwt_norms_real).
+// reference 9-7 wavelet norms (dwt_norms_real).
 var dwtNorms97 = [4][10]float64{
 	{1.000, 1.965, 4.177, 8.403, 16.90, 33.84, 67.69, 135.3, 270.6, 540.9},
 	{2.022, 3.989, 8.355, 17.04, 34.27, 68.63, 137.3, 274.6, 549.0, 0.0},
@@ -99,7 +99,7 @@ func calcStepSizes97(numLevels int, scale float64) []float64 {
 }
 
 // EncodeQuantizationStep encodes a step size as the 16-bit QCD exponent and
-// mantissa pair OpenJPEG writes.
+// mantissa pair reference writes.
 func EncodeQuantizationStep(stepSize float64, numbps int) uint16 {
 	if stepSize <= 0 {
 		return 0
@@ -135,9 +135,9 @@ func decodeQuantizationStepWithGain(encoded uint16, bitDepth, log2Gain int) floa
 	return math.Ldexp(1.0+mant/2048.0, rb-expn)
 }
 
-// RuntimeQuantizationSteps mirrors OpenJPEG tcd.c band-to-step-size initialization.
-// OpenJPEG writes QCD as mantissa/exponent, then decodes those encoded values
-// back into OPJ_FLOAT32 band steps before T1 quantization.
+// RuntimeQuantizationSteps mirrors reference tcd.c band-to-step-size initialization.
+// reference writes QCD as mantissa/exponent, then decodes those encoded values
+// back into FLOAT32 band steps before T1 quantization.
 func RuntimeQuantizationSteps(encoded []uint16, numLevels, bitDepth int) []float64 {
 	steps := make([]float64, len(encoded))
 	for idx, step := range encoded {
@@ -196,11 +196,11 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 		EncodedSteps: make([]uint16, numSubbands),
 	}
 
-	// Convert quality to a global scale and apply OpenJPEG norms for 9/7.
+	// Convert quality to a global scale and apply reference norms for 9/7.
 	scale := qualityScale(quality)
 	params.StepSizes = calcStepSizes97(numLevels, scale)
 
-	// Encode step sizes using OpenJPEG's stepsize encoding.
+	// Encode step sizes using the reference's stepsize encoding.
 	for i, stepSize := range params.StepSizes {
 		params.EncodedSteps[i] = EncodeQuantizationStep(stepSize, bitDepth)
 	}
@@ -208,7 +208,7 @@ func CalculateQuantizationParams(quality, numLevels, bitDepth int) *Quantization
 	return params
 }
 
-// CalculateDefaultQuantizationParams mirrors OpenJPEG's opj_dwt_calc_explicit_stepsizes
+// CalculateDefaultQuantizationParams mirrors the reference's dwt_calc_explicit_stepsizes
 // for the default irreversible 9/7 encoder path used by fo-dicom.Codecs.
 func CalculateDefaultQuantizationParams(numLevels, bitDepth int) *QuantizationParams {
 	if numLevels < 0 {
@@ -255,7 +255,7 @@ func QuantizeCoefficients(coefficients []int32, stepSize float64) []int32 {
 
 	quantized := make([]int32, len(coefficients))
 	for i, coeff := range coefficients {
-		// Quantize: round-to-even(coeff / stepSize) to match OpenJPEG's lrintf.
+		// Quantize: round-to-even(coeff / stepSize) to match the reference's lrintf.
 		quantized[i] = int32(math.RoundToEven(float64(coeff) / stepSize))
 	}
 	return quantized
@@ -279,8 +279,8 @@ func DequantizeCoefficients(coefficients []int32, stepSize float64) []int32 {
 	return dequantized
 }
 
-// CalculateHTQuantizationParams mirrors OpenJPH param_qcd for HTJ2K.
-// OpenJPH reserves one extra magnitude bit when COD enables RCT.
+// CalculateHTQuantizationParams mirrors HT engine param_qcd for HTJ2K.
+// HT engine reserves one extra magnitude bit when COD enables RCT.
 func CalculateHTQuantizationParams(numLevels, bitDepth int, lossless, usesRCT bool) *QuantizationParams {
 	if numLevels < 0 {
 		numLevels = 0

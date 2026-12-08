@@ -45,7 +45,7 @@ func NewHTJ2KParameters() *Parameters {
 		Quality:          80, // Default quality 80 for lossy
 		BlockWidth:       64, // Default block width
 		BlockHeight:      64, // Default block height
-		NumLevels:        5,  // Match OpenJPH default used by fo-dicom.Codecs
+		NumLevels:        5,  // Match HT engine default used by fo-dicom.Codecs
 		ProgressionOrder: ProgressionRPCL,
 		Comment:          ht.DefaultComment(),
 	}

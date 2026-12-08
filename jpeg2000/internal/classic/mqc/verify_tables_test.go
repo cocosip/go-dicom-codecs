@@ -27,7 +27,7 @@ func TestVerifyTables(t *testing.T) {
 		fmt.Printf("switchTable[%d] = %d\n", i, switchTable[i])
 	}
 
-	// Expected values from OpenJPEG/JPEG2000 spec:
+	// Expected values from reference/JPEG2000 spec:
 	// qeTable[0] should be 0x5601
 	// qeTable[1] should be 0x3401
 	// qeTable[6] should be 0x0221 or 0x5601 depending on spec version

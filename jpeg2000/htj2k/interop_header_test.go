@@ -21,7 +21,7 @@ func TestHTJ2KHeaderMatchesReferenceSignals(t *testing.T) {
 		{
 			name:        "lossless default",
 			codec:       NewLosslessCodec(),
-			wantProg:    2, // OpenJPH defaults to RPCL.
+			wantProg:    2, // HT engine defaults to RPCL.
 			wantXform:   1, // Reversible 5/3.
 			wantHTStyle: true,
 		},
@@ -87,7 +87,7 @@ func TestHTJ2KHeaderMatchesReferenceSignals(t *testing.T) {
 					gotHTStyle, tt.wantHTStyle, cs.COD.CodeBlockStyle)
 			}
 			if cs.COD.NumberOfDecompositionLevels != 5 {
-				t.Fatalf("decomposition levels = %d, want OpenJPH default 5", cs.COD.NumberOfDecompositionLevels)
+				t.Fatalf("decomposition levels = %d, want HT engine default 5", cs.COD.NumberOfDecompositionLevels)
 			}
 			if cs.COD.ProgressionOrder != tt.wantProg {
 				t.Fatalf("progression order = %d, want %d", cs.COD.ProgressionOrder, tt.wantProg)

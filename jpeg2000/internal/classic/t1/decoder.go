@@ -39,7 +39,7 @@ type Decoder struct {
 	resetctx               bool // Reset context on each pass
 	termall                bool // Terminate all passes
 	segmentation           bool // Use segmentation symbols
-	reconstruction bool // Use OpenJPEG T1 decode reconstruction centers
+	reconstruction bool // Use reference T1 decode reconstruction centers
 }
 
 // NewT1Decoder creates a new Tier-1 decoder
@@ -86,7 +86,7 @@ func (t1 *Decoder) Reset(width, height int) {
 }
 
 // SetReconstruction switches decoded coefficient reconstruction to
-// OpenJPEG's one-plus-half / poshalf rules.
+// the reference's one-plus-half / poshalf rules.
 func (t1 *Decoder) SetReconstruction(enabled bool) {
 	t1.reconstruction = enabled
 }
@@ -103,7 +103,7 @@ func (t1 *Decoder) DecodeWithBitplane(data []byte, numPasses int, maxBitplane in
 // This method assumes TERMALL mode is enabled
 func (t1 *Decoder) DecodeLayered(data []byte, passLengths []int, maxBitplane int, roishift int) error {
 	// By default: TERMALL mode with contexts preserved (not reset)
-	// This matches OpenJPEG's behavior for TERMALL without RESET flag
+	// This matches the reference's behavior for TERMALL without RESET flag
 	return t1.DecodeLayeredWithMode(data, passLengths, maxBitplane, roishift, true, false)
 }
 
@@ -219,13 +219,13 @@ func (t1 *Decoder) DecodeWithOptions(data []byte, numPasses int, maxBitplane int
 
 	t1.roishift = roishift
 
-	// Initialize MQ decoder with OpenJPEG default context states
+	// Initialize MQ decoder with reference default context states
 	t1.mqc = mqc.NewMQDecoder(data, NUMCONTEXTS)
 	t1.mqc.SetContextState(CTXUNI, 46)
 	t1.mqc.SetContextState(CTXRL, 3)
 	t1.mqc.SetContextState(CTXZCSTART, 4)
 
-	// Decode passes using OpenJPEG sequencing.
+	// Decode passes using reference sequencing.
 	passIdx := 0
 	passType := 2
 	for t1.bitplane = maxBitplane; t1.bitplane >= 0 && passIdx < numPasses; {
@@ -302,14 +302,14 @@ func (t1 *Decoder) Decode(data []byte, numPasses int, roishift int) error {
 
 	t1.roishift = roishift
 
-	// Initialize MQ decoder with OpenJPEG default context states
+	// Initialize MQ decoder with reference default context states
 	t1.mqc = mqc.NewMQDecoder(data, NUMCONTEXTS)
 	t1.mqc.SetContextState(CTXUNI, 46)
 	t1.mqc.SetContextState(CTXRL, 3)
 	t1.mqc.SetContextState(CTXZCSTART, 4)
 
 	// Determine starting bit-plane from number of passes
-	// OpenJPEG sequencing: numBitplanes = (numPasses + 2) / 3
+	// reference sequencing: numBitplanes = (numPasses + 2) / 3
 	numBitplanes := (numPasses + 2) / 3
 
 	// Start from the highest bit-plane that was encoded
@@ -318,7 +318,7 @@ func (t1 *Decoder) Decode(data []byte, numPasses int, roishift int) error {
 	startBitplane := numBitplanes - 1
 	// DEBUG removed
 
-	// Decode passes using OpenJPEG sequencing.
+	// Decode passes using reference sequencing.
 	passIdx := 0
 	passType := 2
 	for t1.bitplane = startBitplane; t1.bitplane >= 0 && passIdx < numPasses; {

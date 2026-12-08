@@ -312,7 +312,7 @@ This is part of the `go-dicom-codecs` project. See the main repository for contr
 
 - ISO/IEC 15444-1:2019 - JPEG 2000 Image Coding System, Part 1
 - DICOM PS3.5 - Transfer Syntax Specifications
-- OpenJPEG - Reference implementation
+- reference - Reference implementation
 - ITU-T T.800 - JPEG 2000 Image Coding System
 
 ## License
@@ -322,7 +322,7 @@ Same as parent project `go-dicom-codecs`.
 ## Acknowledgments
 
 - Based on JPEG 2000 standard (ISO/IEC 15444-1)
-- Reference implementation insights from OpenJPEG
+- Reference implementation insights from reference
 - Part of the go-dicom ecosystem
 
 

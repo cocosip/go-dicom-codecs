@@ -17,10 +17,10 @@ func TestLayeredEncodeDoesNotTerminateAtLayerBoundariesWhenCblkStyleIsZero(t *te
 		t.Fatalf("expected multiple passes, got %d", len(passes))
 	}
 	if passes[0].Terminated {
-		t.Fatalf("OpenJPEG cblksty=0 must not terminate pass 0 just because it is a layer boundary")
+		t.Fatalf("reference cblksty=0 must not terminate pass 0 just because it is a layer boundary")
 	}
 	if !passes[len(passes)-1].Terminated {
-		t.Fatalf("OpenJPEG cblksty=0 must still terminate the final cleanup pass")
+		t.Fatalf("reference cblksty=0 must still terminate the final cleanup pass")
 	}
 }
 
@@ -34,9 +34,9 @@ func TestLayeredDistortionUsesNMSEReductionLookup(t *testing.T) {
 		t.Fatalf("expected one pass, got %d", len(passes))
 	}
 
-	const want = 8192.0 // OpenJPEG lut_nmsedec_sig0[1 << T1_NMSEDEC_FRACBITS]
+	const want = 8192.0 // reference lut_nmsedec_sig0[1 << T1_NMSEDEC_FRACBITS]
 	if passes[0].Distortion != want {
-		t.Fatalf("distortion = %v, want OpenJPEG nmsedec-derived %v", passes[0].Distortion, want)
+		t.Fatalf("distortion = %v, want reference nmsedec-derived %v", passes[0].Distortion, want)
 	}
 }
 
@@ -53,14 +53,14 @@ func TestLayeredDistortionUsesNativeWeightedMSEOperationOrder(t *testing.T) {
 		t.Fatalf("passes = %d, want 1", len(passes))
 	}
 
-	// Match opj_t1_getwmsedec: w1 * w2 * stepsize * 2^bpno, then square.
+	// Match t1_getwmsedec: w1 * w2 * stepsize * 2^bpno, then square.
 	mctNorm := float64(1.805)
 	dwtNorm := float64(2.022)
 	stepSize := float64(0.8671875)
 	wmsedec := mctNorm * dwtNorm * (stepSize / float64(2))
 	want := wmsedec * (wmsedec * 8192.0 / 8192.0)
 	if got := passes[0].Distortion; got != want {
-		t.Fatalf("distortion = %.17g, want OpenJPEG operation order %.17g", got, want)
+		t.Fatalf("distortion = %.17g, want reference operation order %.17g", got, want)
 	}
 }
 
@@ -71,7 +71,7 @@ func TestLayeredAllZeroBlockHasNoPasses(t *testing.T) {
 		t.Fatalf("EncodeLayered failed: %v", err)
 	}
 	if len(passes) != 0 {
-		t.Fatalf("all-zero block passes = %d, want 0 like OpenJPEG", len(passes))
+		t.Fatalf("all-zero block passes = %d, want 0 like reference", len(passes))
 	}
 	if len(data) != 0 {
 		t.Fatalf("all-zero block data length = %d, want 0", len(data))

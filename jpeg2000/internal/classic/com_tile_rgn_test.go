@@ -1,4 +1,4 @@
-// Package openjpeg tests the classic OpenJPEG-aligned engine.
+// Package reference tests the classic reference-aligned engine.
 package classic
 
 import (

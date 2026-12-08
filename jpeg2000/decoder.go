@@ -5,7 +5,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic"
 )
 
-// Decoder decodes classic JPEG 2000 codestreams with the OpenJPEG engine.
+// Decoder decodes classic JPEG 2000 codestreams with the reference engine.
 type Decoder = classic.Decoder
 
 // NewDecoder creates a classic JPEG 2000 decoder.

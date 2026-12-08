@@ -133,7 +133,11 @@ static size_t openjpeg(const Frame& f, unsigned syntax, bool encode,
         opj_set_default_encoder_parameters(&params);
         params.tcp_numlayers = 1;
         params.cp_disto_alloc = 1;
-        params.tcp_rates[0] = syntax == 91 ? 16 : 0;
+        // The Go profiles express `rate` against the allocated container, so ask
+        // OpenJPEG for the same coded-precision ratio: a 12-bit frame in 16-bit
+        // storage requests 12 rather than 16. Both sides then budget the same
+        // packet bytes instead of comparing different compression targets.
+        params.tcp_rates[0] = syntax == 91 ? 16.0 * double(f.stored) / double(f.storage * 8) : 0;
         params.irreversible = syntax == 91;
         params.tcp_mct = f.rgb;
         if (!opj_setup_encoder(codec.get(), &params, image.get())

@@ -204,7 +204,7 @@ func (pe *PacketEncoder) EncodePackets() ([]Packet, error) {
 	return pe.encodePacketsToLayer(pe.numLayers)
 }
 
-// EncodePacketsToLayer encodes packets up to maxLayers, mirroring OpenJPEG's
+// EncodePacketsToLayer encodes packets up to maxLayers, mirroring the reference's
 // THRESH_CALC path where rate allocation measures packets through layno + 1.
 func (pe *PacketEncoder) EncodePacketsToLayer(maxLayers int) ([]Packet, error) {
 	if maxLayers < 0 {
@@ -508,7 +508,7 @@ func (pe *PacketEncoder) encodePacket(layer, resolution, component, precinctIdx 
 
 	ordered := pe.orderPrecinctsByBand(precincts, resolution)
 
-	// Encode packet header with tag-tree encoding (aligned with OpenJPEG)
+	// Encode packet header with tag-tree encoding (aligned with reference)
 	// This properly handles PassLengths and TERMALL metadata for multi-layer encoding
 	header, cbIncls, err := pe.encodePacketHeader(ordered, layer)
 	if err != nil {

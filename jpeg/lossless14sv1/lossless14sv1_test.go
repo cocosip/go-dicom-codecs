@@ -410,7 +410,7 @@ func TestSigned16BitRoundTrip(t *testing.T) {
 
 func Test16BitSV1RoundTripAcrossJPEGDiffBoundary(t *testing.T) {
 	// The Process 14 SV1 entropy stream has the same signed 16-bit difference
-	// semantics as libjpeg's generic lossless path.
+	// semantics as the JPEG reference's generic lossless path.
 	pixelData := []byte{
 		0x00, 0x00,
 		0xff, 0xff,
@@ -423,7 +423,7 @@ func Test16BitSV1RoundTripAcrossJPEGDiffBoundary(t *testing.T) {
 		t.Fatalf("Encode() error = %v", err)
 	}
 	if got, want := losslessDHTSymbols(jpegData), []byte{1, 2, 16}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("DHT symbols = %v, want %v from libjpeg's signed 16-bit differences", got, want)
+		t.Fatalf("DHT symbols = %v, want %v from the JPEG reference's signed 16-bit differences", got, want)
 	}
 
 	decoded, _, _, _, _, err := Decode(jpegData)

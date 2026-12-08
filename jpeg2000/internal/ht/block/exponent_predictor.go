@@ -53,7 +53,7 @@ func (e *ExponentPredictorComputer) SetQuadExponents(qx, qy int, maxExponent int
 }
 
 // ComputePredictor computes the exponent predictor Kq for a quad.
-// OpenJPH uses the top row's maximum exponent only (no left neighbor).
+// HT engine uses the top row's maximum exponent only (no left neighbor).
 //
 // For first row of quads (qy = 0):
 //

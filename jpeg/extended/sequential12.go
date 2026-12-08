@@ -334,8 +334,8 @@ func (e *sequential12Encoder) quantizeBlock(dst []int32, blockX, blockY int, col
 	return nil
 }
 
-// sequential12DCTISlow is a direct port of libjpeg-turbo's 12-bit
-// _jpeg_fdct_islow path. Its output retains libjpeg's factor-of-eight scale.
+// sequential12DCTISlow is a direct port of JPEG reference's 12-bit
+// _jpeg_fdct_islow path. Its output retains the JPEG reference's factor-of-eight scale.
 func sequential12DCTISlow(data *[64]int32) {
 	const (
 		constBits = 13

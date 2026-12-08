@@ -57,7 +57,7 @@ type MQDecoder struct {
 func NewMQDecoder(data []byte, numContexts int) *MQDecoder {
 	// Append 0xFF 0xFF sentinel marker to end of data
 	// This acts as an artificial marker to stop bytein routines
-	// Reference: OpenJPEG opj_mqc_init_dec_common
+	// Reference: reference mqc_init_dec_common
 	dataWithSentinel := make([]byte, len(data)+2)
 	copy(dataWithSentinel, data)
 	dataWithSentinel[len(data)] = 0xFF
@@ -296,7 +296,7 @@ func (mqc *MQDecoder) refill(shift int) int {
 // bytein pulls the next byte into the code register. Four ordinary bytes enter
 // at once when no 0xFF byte is pending, which keeps the common path to one
 // refill per four decisions.
-// Reference: OpenJPEG opj_mqc_bytein_macro
+// Reference: reference mqc_bytein_macro
 func (mqc *MQDecoder) bytein() {
 	if mqc.data[mqc.bp] != 0xFF && mqc.bp+4 < len(mqc.data) {
 		word := binary.BigEndian.Uint32(mqc.data[mqc.bp+1 : mqc.bp+5])

@@ -12,7 +12,7 @@ import (
 const nmseDecFracBits = 6
 
 // Subband is the rectangle one subband occupies inside a coefficient plane.
-// Index is the OpenJPEG subband number (LL, HL1, LH1, HH1, ...); Band is the
+// Index is the reference subband number (LL, HL1, LH1, HH1, ...); Band is the
 // orientation (0=LL, 1=HL, 2=LH, 3=HH).
 type Subband struct {
 	Index            int
@@ -114,7 +114,7 @@ func quantizeNativeSIMD(coefficient, deltaInv float32) int32 {
 }
 
 // ApplyIrreversibleQuantization quantizes a float coefficient plane with the
-// OpenJPH per-subband QCD state: the output is round-to-even(coeff/delta).
+// HT engine per-subband QCD state: the output is round-to-even(coeff/delta).
 // Bands without a quantization step keep zero coefficients.
 func ApplyIrreversibleQuantization(coeffs []float32, stride int, subbands []Subband, encodedSteps []uint16, guardBits int) []int32 {
 	quantized := planepool.AcquireDirty(len(coeffs))
