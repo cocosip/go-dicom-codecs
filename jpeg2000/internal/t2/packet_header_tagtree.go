@@ -81,7 +81,11 @@ func (pe *PacketEncoder) encodePacketHeader(precincts []*Precinct, layer int) ([
 		if precinct == nil || len(precinct.CodeBlocks) == 0 {
 			continue
 		}
-
+		if pe.htHeaders && !precinctHasData(pe, precinct, layer) {
+			// An empty band costs one zero bit, not one inclusion bit per block.
+			bitBuf.writeBit(0)
+			continue
+		}
 		for _, cb := range precinct.CodeBlocks {
 			cbIncl, err := pe.encodePacketHeaderCodeBlock(bitBuf, precinct, cb, layer)
 			if err != nil {
@@ -127,6 +131,17 @@ func hasCodeBlocks(precincts []*Precinct) bool {
 	return false
 }
 
+// precinctHasData reports whether any block of the precinct contributes to the
+// current packet.
+func precinctHasData(pe *PacketEncoder, precinct *Precinct, layer int) bool {
+	for _, cb := range precinct.CodeBlocks {
+		if included, _, _ := pe.layerContribution(cb, layer); included {
+			return true
+		}
+	}
+	return false
+}
+
 func (pe *PacketEncoder) preparePacketHeaderPrecinct(precinct *Precinct, layer int) {
 	if precinct == nil || len(precinct.CodeBlocks) == 0 {
 		return
@@ -161,7 +176,15 @@ func (pe *PacketEncoder) preparePacketHeaderPrecinct(precinct *Precinct, layer i
 			}
 		}
 		if layer == 0 {
-			precinct.ZBPTree.SetValue(cb.CBX, cb.CBY, cb.ZeroBitPlanes)
+			zbp := cb.ZeroBitPlanes
+			if pe.htHeaders {
+				// The HT header tree carries a value for every block; a block
+				// with no contribution contributes zero, not its bit depth.
+				if included, _, _ := pe.layerContribution(cb, 0); !included {
+					zbp = 0
+				}
+			}
+			precinct.ZBPTree.SetValue(cb.CBX, cb.CBY, zbp)
 		}
 	}
 }

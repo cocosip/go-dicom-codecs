@@ -1346,6 +1346,7 @@ func (e *Encoder) buildTilePacketEncoder(tileData [][]int32, width, height int) 
 		t2.ProgressionOrder(e.params.ProgressionOrder), // Cast uint8 to ProgressionOrder
 	)
 	packetEnc.SetStreamedPacketBody(true)
+	packetEnc.SetHTHeaders(true)
 	packetEnc.SetImageDimensions(width, height)
 	precinctWidths := make([]int, e.params.NumLevels+1)
 	precinctHeights := make([]int, e.params.NumLevels+1)

@@ -35,6 +35,11 @@ type PacketEncoder struct {
 	// CodeBlockIncls and callers stream them from there.
 	streamBody bool
 
+	// htHeaders writes the HT packet header: every code-block carries a zero
+	// bit-plane tree value (empty blocks included), which is what the HT
+	// encoder emits. The classic tree leaves empty blocks unset.
+	htHeaders bool
+
 	// Per-packet scratch, reused across the whole tile: the header bit writer,
 	// the band-ordered precinct list and the pass-length buffer.
 	headerBuf    *bioWriter
@@ -56,6 +61,13 @@ func NewPacketEncoder(numComponents, numLayers, numResolutions int, progression 
 // code-block contributions from CodeBlockIncls instead of a second copy.
 func (pe *PacketEncoder) SetStreamedPacketBody(stream bool) {
 	pe.streamBody = stream
+}
+
+// SetHTHeaders selects the HT packet header tree rules: empty code-blocks also
+// carry a zero bit-plane value, which lowers the tree parents to zero and
+// matches the HT encoder's bit layout.
+func (pe *PacketEncoder) SetHTHeaders(ht bool) {
+	pe.htHeaders = ht
 }
 
 // ResetState clears per-encode state (included flags, length counters, tag trees).
