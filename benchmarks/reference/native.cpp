@@ -243,8 +243,10 @@ static size_t benchmark_frame(
             info.isUsingColorTransform = frame->rgb != 0;
             info.isReversible = syntax != 203;
             Htj2k_outdata encoded{output, 0};
+            // -1 keeps OpenJPH's own progression default (RPCL), which is what
+            // the HTJ2K profiles encode; only RPCL itself has to be requested.
             const auto result = InvokeHTJ2KEncodeFrame(&encoded, input, input_size, &info,
-                syntax == 202 ? 2 : 0, capacity, frame->storage, 0, 0);
+                syntax == 202 ? 2 : -1, capacity, frame->storage, 0, 0);
             return result == Success ? encoded.size_outbuffer : 0;
         } else {
             Decoded_outdata decoded{output, 0};
