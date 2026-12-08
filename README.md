@@ -84,7 +84,7 @@ import (
     _ "github.com/cocosip/go-dicom-codecs/jpeg/baseline" // Auto-register
 
     "github.com/cocosip/go-dicom/pkg/dicom/transfer"
-    "github.com/cocosip/go-dicom/pkg/imaging/codec"
+    "github.com/cocosip/go-dicom/pkg/dicom/codec"
 )
 
 func main() {
@@ -94,8 +94,8 @@ func main() {
         panic("codec not found")
     }
 
-    // Encode: c.Encode(srcPixelData, dstPixelData, parameters)
-    // Decode: c.Decode(srcPixelData, dstPixelData, parameters)
+    // Encode: c.Encode(context.Background(), srcPixelData, dstPixelData, parameters)
+    // Decode: c.Decode(context.Background(), srcPixelData, dstPixelData, parameters)
 }
 ```
 
