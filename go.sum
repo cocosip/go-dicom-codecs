@@ -1,6 +1,10 @@
-github.com/cocosip/go-dicom v1.2.2 h1:am/sBraRM5jngnDp+B0AwiGICpnnF/BWN9o6SIiEAXk=
-github.com/cocosip/go-dicom v1.2.2/go.mod h1:NSkxvEOlMXy1Fv9m3FloN1jNIdcXNP7wGT3a2nwLDzE=
+github.com/cocosip/go-dicom v1.2.3 h1:cF4d1e9GaVHWnswh06wUB2mSHOYVFoo8FvrIeNstGWo=
+github.com/cocosip/go-dicom v1.2.3/go.mod h1:xCcDLQKBafllqSwEbS4Z/hYH67znPzHX0NLDbYrH+I4=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
-golang.org/x/text v0.44.0 h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=
-golang.org/x/text v0.44.0/go.mod h1:S4FR1waQ9LbjQTls97SyRjDaUUVkaM+cXwwuG/G+MwY=
+golang.org/x/image v0.49.0/go.mod h1:Z/n6QWDp5NMaE+pq/cGnoSYXTDNMrrvXbw32qa2azgM=
+golang.org/x/mod v0.43.0/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
+golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
+golang.org/x/text v0.45.0 h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=
+golang.org/x/text v0.45.0/go.mod h1:HyjXI45nxFL2/k49Jgo8aVuS9htpab6JRFtRaNntmaU=
+golang.org/x/tools v0.53.0/go.mod h1:vg+Vrb7y5mTTtxZLTdbTK8G745wcaLcsCtgCWgQONCI=
