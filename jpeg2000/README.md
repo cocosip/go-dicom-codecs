@@ -10,35 +10,32 @@ Production-ready encoder/decoder (lossless & lossy) with multi-quality-layer sup
 
 ## 📚 Documentation
 
-- **[Complete Usage Guide](USAGE_GUIDE.md)** - Comprehensive guide with examples and best practices
-- **[Parameter Reference](../PARAMETERS.md)** - Type-safe parameter documentation
+- **[Main README](../README.md)** - Installation, the go-dicom registry, and every codec family
 - **[HTJ2K Guide](htj2k/README.md)** - High-Throughput JPEG 2000 documentation
+- **[Validation Guide](../docs/codec-performance-validation.md)** - Benchmark corpus and reference comparison
 
 ---
 
 ## 🚀 Quick Start
 
+Every codec implements the go-dicom codec SPI, so the same call handles one
+frame or a whole series: `Encode`/`Decode` read a `codec.FrameSource` and write
+a `codec.FrameSink`, and `pixeldata.Data` implements both ports.
+
 ### Lossless Compression (Perfect Reconstruction)
 
 ```go
 import (
+    "context"
+
     "github.com/cocosip/go-dicom-codecs/jpeg2000/lossless"
-    "github.com/cocosip/go-dicom/pkg/imaging/codec"
 )
 
-// Create source pixel data
-src := &codec.PixelData{
-    Data:            rawPixelData,  // []byte
-    Width:           512,
-    Height:          512,
-    SamplesPerPixel: 1,             // Grayscale
-    BitsStored:      8,
-}
+// src implements codec.FrameSource; dst implements codec.FrameSink.
+params := lossless.NewLosslessParameters().WithNumLevels(5) // 5 is the default
+c := lossless.NewCodec()
 
-// Encode with default settings (NumLevels=5)
-codec := lossless.NewCodec()
-dst := &codec.PixelData{}
-err := codec.Encode(src, dst, nil)
+err := c.Encode(context.Background(), src, dst, params)
 
 // Typical compression: 4-7x for medical images
 ```
@@ -46,39 +43,38 @@ err := codec.Encode(src, dst, nil)
 ### Lossy Compression (Configurable Quality)
 
 ```go
-import "github.com/cocosip/go-dicom-codecs/jpeg2000/lossy"
+import (
+    "context"
 
-// Method 1: Using quality parameter (1-100)
+    "github.com/cocosip/go-dicom-codecs/jpeg2000/lossy"
+)
+
+// Method 1: quality parameter (1-100)
 params := lossy.NewLossyParameters().
-    WithQuality(85).     // 85 = high quality
-    WithNumLevels(5)     // 5 = default decomposition levels
+    WithQuality(85).    // 85 = high quality
+    WithNumLevels(5)    // 5 = default decomposition levels
 
-codec := lossy.NewCodec(85)
-err := codec.Encode(src, dst, params)
+c := lossy.NewCodecWithRate(85)
+err := c.Encode(context.Background(), src, dst, params)
 
-// Method 2: Using target compression ratio
-params := lossy.NewLossyParameters().
-    WithTargetRatio(5.0) // Target 5:1 compression
+// Method 2: target compression ratio
+params = lossy.NewLossyParameters().WithTargetRatio(5.0) // target 5:1
+err = c.Encode(context.Background(), src, dst, params)
 
-err := codec.Encode(src, dst, params)
-
-// Typical: Quality 85 gives 3-5x compression with excellent quality
+// Typical: quality 85 gives 3-5x compression with excellent quality
 ```
 
 ### Decoding (Same for Both)
 
 ```go
-// Decoder automatically detects lossless/lossy
-decoder := lossless.NewCodec()
+// The decoder applies the wavelet and the quantization the codestream
+// declares, so one codec decodes lossless and lossy streams.
+c := lossless.NewCodec()
 
-src := &codec.PixelData{Data: compressedData}
-dst := &codec.PixelData{}
-err := decoder.Decode(src, dst, nil)
-
-// Decompressed data in dst.Data
+err := c.Decode(context.Background(), src, dst, nil)
 ```
 
-**For complete examples and advanced features, see [USAGE_GUIDE.md](USAGE_GUIDE.md).**
+**For complete runnable programs, see [`../examples/`](../examples/).**
 
 ---
 
@@ -119,16 +115,16 @@ err := decoder.Decode(src, dst, nil)
 - All roundtrip tests passing
 
 **Lossless (5/3 wavelet):**
-- Image sizes: 64��64, 128��128, 192��192, 256��256, 512��512, 1024��1024
+- Image sizes: 64×64, 128×128, 192×192, 256×256, 512×512, 1024×1024
 - Wavelet levels: 0, 1, 2, 3 levels
 - Test patterns: Gradients, uniform values, solid colors
 - **0 pixel errors** (perfect reconstruction)
 
 **Lossy (9/7 wavelet):**
-- Image sizes: 16��16, 64��64, 32��32 RGB
+- Image sizes: 16×16, 64×64, 32×32 RGB
 - Wavelet levels: 1, 5 levels
-- Max error: 1-2 pixels (64��64+), up to 163 pixels (16��16 due to boundary effects)
-- Average error: < 1 pixel (64��64+), ~5 pixels (16��16)
+- Max error: 1-2 pixels (64×64+), up to 163 pixels (16×16 due to boundary effects)
+- Average error: < 1 pixel (64×64+), ~5 pixels (16×16)
 - Compression ratio: ~3:1 for typical medical images
 
 ### Recently Implemented
@@ -171,25 +167,20 @@ err := decoder.Decode(src, dst, nil)
   - Coordinate transformation from wavelet space to resolution reference grid
   - All subbands at same resolution share unified precinct partitioning
 
-### Not Yet Implemented
-- HTJ2K VLC tables completion (currently using simplified encoding, full Annex C tables pending for production)
-
 ## Installation
 
 ```
 jpeg2000/
-- codestream/      # JPEG 2000 marker and segment parsing
-- wavelet/         # 5/3 reversible & 9/7 irreversible wavelet transforms
-- mqc/             # MQ arithmetic encoder/decoder
-- t1/              # EBCOT Tier-1 encoder/decoder (bit-plane coding)
-- t1ht/            # HTJ2K Tier-1 encoder/decoder (High-Throughput block coding)
-- t2/              # EBCOT Tier-2 (packet encoding/decoding)
-- lossless/        # Lossless codec (1.2.840.10008.1.2.4.90)
-- lossy/           # Lossy codec (1.2.840.10008.1.2.4.91)
-- htj2k/           # HTJ2K codecs (.201/.202/.203)
-- testdata/        # Test data generator
-- encoder.go       # Main encoder API
-- decoder.go       # Main decoder API
+- encoder.go          # Low-level facade: EncodeParams, Encoder, ROI and MCT types
+- decoder.go          # Low-level facade: Decoder and tile assembly
+- lossless/           # Lossless codec (.90, and .92 for Part 2 multi-component)
+- lossy/              # Lossy codec (.91, and .93 for Part 2 multi-component)
+- htj2k/              # HTJ2K codecs (.201/.202/.203)
+- internal/classic/   # Classic Part 1 engine: codestream, wavelet, mqc, t1, t2, quant, rd
+- internal/ht/        # Independent HT-aligned HTJ2K engine
+- internal/common/    # Family-neutral parser, I/O, models, shared geometry
+- internal/params/    # Encode parameters, ROI geometry, MCT bindings
+- internal/dicomparams/ # Typed codec.Parameters used by the DICOM adapters
 ```
 
 ### Key Components
@@ -239,7 +230,7 @@ go test ./jpeg2000/lossless -v
 
 Test coverage:
 - Unit tests: 100+ tests across all modules
-- Roundtrip tests: 12 size/level combinations (64��64 to 1024��1024)
+- Roundtrip tests: 12 size/level combinations (64×64 to 1024×1024)
 - Integration tests: 15+ tests
 - End-to-end tests: Multiple test suites with various patterns
 - Benchmark tests: 11 benchmarks
@@ -297,12 +288,8 @@ Test coverage:
 
 ### Planned Enhancements
 
-- HTJ2K VLC table completion (full Annex C tables for production use)
-- HTJ2K integration with full JPEG 2000 encoder/decoder pipeline
 - Performance optimizations (SIMD, parallel processing)
 - Additional tile and precinct optimization
-
-## Contributing
 
 ## Contributing
 
@@ -367,17 +354,17 @@ Same as parent project `go-dicom-codecs`.
     ```go
     params := lossless.NewLosslessParameters().WithNumLevels(0).WithMCTBindings([]j2k.MCTBindingParams{b})
     enc := lossless.NewPart2MultiComponentLosslessCodec()
-    err := enc.Encode(src, dst, params)
+    err := enc.Encode(context.Background(), src, dst, params)
     ```
   - Lossy：
     ```go
     params := lossy.NewLossyParameters().WithQuality(90).WithMCTBindings([]j2k.MCTBindingParams{b})
-    enc := lossy.NewPart2MultiComponentCodec(90)
-    err := enc.Encode(src, dst, params)
+    enc := lossy.NewPart2MultiComponentCodec()
+    err := enc.Encode(context.Background(), src, dst, params)
     ```
 
 ### 解码端观测与验证
-- 解析码流并观测 `MCT/MCC/MCO`：
+- 解析码流并观测 `MCT/MCC/MCO`（该解析器位于 `jpeg2000/internal/common/codestream`，仅供本模块内部使用）：
   ```go
   p := codestream.NewParser(encoded)
   cs, _ := p.Parse()

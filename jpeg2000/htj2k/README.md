@@ -4,32 +4,31 @@ This package implements the HTJ2K block coder based on **ISO/IEC 15444-15:2019 /
 
 ## Implementation Status
 
-### ✅ Completed Components
+The three HTJ2K transfer syntaxes (`.201`, `.202`, `.203`) are registered by
+this package and are production ready. The committed `fo-dicom.Codecs` interop
+bundle is checked in CI: every frame must match the reference codestream
+byte-for-byte, and the decoded samples must match in all encoder/decoder
+pairings.
 
-1. **MEL (Adaptive Run-Length Coder)** - `mel_spec.go`
-   - Fully spec-compliant implementation
-   - State machine with 13 states (MEL_E table)
-   - Based on Clause 7.3.3 of ISO/IEC 15444-15
+### Components
 
-2. **MagSgn (Magnitude-Sign) Encoder/Decoder** - `magsgn.go`
-   - Bit-level packing and unpacking
-   - Little-endian bit order
-
-3. **Framework and Data Structures**
-   - HT block encoder/decoder structure
-   - Quad-based scanning pattern
-   - Segment assembly/disassembly
-
-### ⚠️ Partial Implementation
-
-1. **VLC (Variable Length Coding)** - `vlc_tables.go`
-   - CxtVLC_table_0 and CxtVLC_table_1 are loaded from HT engine (Annex C)
-   - Encoding/decoding integration is still partial (not production-ready)
-
-2. **HT Cleanup Pass**
-   - Core algorithm structure implemented
-   - **TODO**: Full integration with complete VLC tables
-   - **TODO**: Quad-pair interleaving and HT cleanup wiring (Clause 7.3.4)
+1. **MEL (Adaptive Run-Length Coder)** - `../internal/ht/block/mel.go`,
+   `mel_spec.go`
+   - State machine with 13 states (MEL_E table), Clause 7.3.3
+2. **MagSgn (Magnitude-Sign)** - `../internal/ht/block/magsgn.go`
+   - Bit-level packing and unpacking, little-endian bit order
+3. **VLC (Variable Length Coding)** - `../internal/ht/block/vlc.go`,
+   `vlc_tables.go`, `vlc_generator.go`, `vlc_decoder.go`,
+   `vlc_reverse_decoder.go`
+   - CxtVLC table 0 and 1 from Annex C, forward and reverse decoding
+4. **uVLC (unsigned residual VLC)** - `../internal/ht/block/uvlc.go`,
+   `uvlc_tables.go`, `uvlc_decoder.go`
+5. **HT cleanup pass and quad-pair interleaving** -
+   `../internal/ht/block/cleanup_encoder.go`, `cleanup_decoder.go`,
+   `quadpair_decoder.go`, `context.go`
+6. **Engine** - `../internal/ht/encoder.go`, `decoder.go`, `sample.go`,
+   `tile_assembler.go`
+   - Quad-based scan order, segment assembly/disassembly, tile assembly
 
 ## Technical Details
 
@@ -65,41 +64,35 @@ HT code-blocks contain three byte-streams:
 ## Usage Example
 
 ```go
-// Create HT encoder
-encoder := t1ht.NewHTEncoder(width, height)
+import (
+    "context"
 
-// Encode code-block
-data := []int32{...} // Wavelet coefficients
-encoded, err := encoder.Encode(data, numPasses, roishift)
+    "github.com/cocosip/go-dicom-codecs/jpeg2000/htj2k"
+)
 
-// Create HT decoder
-decoder := t1ht.NewHTDecoder(width, height)
+// src implements codec.FrameSource; dst implements codec.FrameSink.
+params := htj2k.NewHTJ2KLosslessParameters().WithNumLevels(5)
+c := htj2k.NewLosslessCodec() // .201
 
-// Decode code-block
-decoded, err := decoder.Decode(encoded, numPasses)
+err := c.Encode(context.Background(), src, dst, params)
+
+// Decode into out, another codec.FrameSink; nil selects the codec defaults.
+err = c.Decode(context.Background(), dst, out, nil)
 ```
 
-## Future Work
+Constructors: `NewLosslessCodec()` for `.201`, `NewLosslessRPCLCodec()` for
+`.202`, and `NewCodec(quality)` for `.203` (quality 1-100, 80 by default).
+`NewHTJ2KParameters()` and `NewHTJ2KLosslessParameters()` expose code-block
+dimensions and the number of wavelet decomposition levels.
 
-To achieve full HTJ2K compliance:
+## Limits
 
-1. **VLC Table Validation** (High Priority)
-   - Keep CxtVLC tables synced with HT engine source
-   - Expand lookup-generation coverage
-
-2. **Context Integration** (High Priority)
-   - Validate context selection against HT engine edge cases
-   - Wire context usage through the full HT cleanup pass
-
-3. **Quad-Pair Interleaving** (Medium Priority)
-   - Implement VLC bit-stream interleaving (Clause 7.3.4)
-
-4. **U-VLC Decoding** (Medium Priority)
-   - Implement unsigned residual VLC decoding (Clause 7.3.6)
-
-5. **Testing and Validation**
-   - Test against reference HTJ2K implementations (HT engine, reference)
-   - Validate with conformance test images
+- Mono, RGB, and YBR inputs at 8 and 16 bits, signed and unsigned, are covered
+  by the committed interop bundle.
+- `.201` and `.203` use the HT-aligned RPCL default; `.202` forwards the
+  configured LRCP, RLCP, RPCL, PCRL, or CPRL progression order.
+- The engine lives under `jpeg2000/internal/ht`, so only this package's codec
+  adapters are importable by other modules.
 
 ## Testing
 
@@ -117,4 +110,4 @@ the optional native comparison.
 
 ## License
 
-This implementation is based on the publicly available ISO/IEC 15444-15 standard and is provided for educational and research purposes.
+MIT, same as the parent project.

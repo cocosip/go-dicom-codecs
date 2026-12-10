@@ -54,7 +54,7 @@ The library is organized into the following packages:
   - `jpeg/lossless/` - JPEG Lossless codec (all 7 predictors)
   - `jpeg/lossless14sv1/` - JPEG Lossless SV1 codec (predictor 1 only)
 - `jpegls/` - JPEG-LS implementations
-  - `jpegls/runmode/` - Shared run-mode coding utilities
+  - `internal/jpegls/runmode/` - Shared run-mode coding utilities
   - `jpegls/lossless/` - JPEG-LS Lossless codec (LOCO-I + Golomb-Rice)
   - `jpegls/nearlossless/` - JPEG-LS Near-Lossless codec
 - `jpeg2000/` - JPEG 2000 public facade and codec adapters
@@ -94,8 +94,10 @@ func main() {
         panic("codec not found")
     }
 
-    // Encode: c.Encode(context.Background(), srcPixelData, dstPixelData, parameters)
-    // Decode: c.Decode(context.Background(), srcPixelData, dstPixelData, parameters)
+    // The codec reads frames from a codec.FrameSource and writes them to a
+    // codec.FrameSink; a pixeldata.Data value implements both ports.
+    // Encode: c.Encode(context.Background(), srcFrames, dstFrames, parameters)
+    // Decode: c.Decode(context.Background(), srcFrames, dstFrames, parameters)
 }
 ```
 
@@ -478,7 +480,8 @@ This library focuses solely on codec implementation. DICOM-specific concerns (en
 
 ## Roadmap
 
-See [TODO.md](TODO.md) for detailed development plans.
+See [docs/](docs/) for the validation guides, the JPEG 2000 design notes, and
+the reference codec comparison.
 
 ## License
 
