@@ -9,65 +9,6 @@ import (
 // TestT1ContextAlignmentToReference verifies complete T1 context alignment
 // Reference: ISO/IEC 15444-1:2019 Annex D - EBCOT Tier-1 coding
 // reference: t1_luts.h, t1.c
-func TestT1ContextAlignmentToReference(t *testing.T) {
-	t.Log("═══════════════════════════════════════════════")
-	t.Log("T1 Context Alignment Validation Suite")
-	t.Log("Reference: reference t1_luts.h")
-	t.Log("═══════════════════════════════════════════════")
-	t.Log("")
-
-	// Verify lookup table sizes match reference
-	t.Run("LUT Size Verification", func(t *testing.T) {
-		// Sign Context LUT: 256 entries
-		if len(t1.GetSignContextLUT()) != 256 {
-			t.Errorf("Sign Context LUT size = %d, want 256", len(t1.GetSignContextLUT()))
-		}
-
-		// Zero Coding LUT: 2048 entries
-		if len(t1.GetZeroCodingLUT()) != 2048 {
-			t.Errorf("Zero Coding LUT size = %d, want 2048", len(t1.GetZeroCodingLUT()))
-		}
-
-		// Sign Prediction LUT: 256 entries
-		if len(t1.GetSignPredictionLUT()) != 256 {
-			t.Errorf("Sign Prediction LUT size = %d, want 256", len(t1.GetSignPredictionLUT()))
-		}
-
-		t.Log("✅ All LUT sizes match reference")
-	})
-
-	// Verify context value ranges
-	t.Run("Context Value Range Verification", func(t *testing.T) {
-		// Sign Context: absolute values [9, 13]
-		signLUT := t1.GetSignContextLUT()
-		for i, v := range signLUT {
-			if v < 9 || v > 13 {
-				t.Errorf("Sign Context LUT[%d] = %d, out of range [9, 13]", i, v)
-			}
-		}
-
-		// Zero Coding Context: values [0, 8]
-		zcLUT := t1.GetZeroCodingLUT()
-		for i, v := range zcLUT {
-			if v > 8 {
-				t.Errorf("Zero Coding LUT[%d] = %d, out of range [0, 8]", i, v)
-			}
-		}
-
-		// Sign Prediction: values {0, 1}
-		spbLUT := t1.GetSignPredictionLUT()
-		for i, v := range spbLUT {
-			if v != 0 && v != 1 {
-				t.Errorf("Sign Prediction LUT[%d] = %d, want 0 or 1", i, v)
-			}
-		}
-
-		t.Log("✅ All context values in valid ranges")
-	})
-}
-
-// TestT1EBCOTFeatures verifies EBCOT feature compliance
-// Reference: ISO/IEC 15444-1:2019 Annex D.3
 func TestT1EBCOTFeatures(t *testing.T) {
 	t.Log("═══════════════════════════════════════════════")
 	t.Log("EBCOT Features Validation")

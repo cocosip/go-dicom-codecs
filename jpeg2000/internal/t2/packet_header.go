@@ -231,11 +231,6 @@ func (php *PacketHeaderParser) decodeDataLength(numPasses int, cbState *CodeBloc
 	return decodeDataLengthWithReader(php.reader, numPasses, cbState, php.termAll)
 }
 
-// readBits reads multiple bits from the bitstream
-func (php *PacketHeaderParser) readBits(n int) (int, error) {
-	return php.reader.readBits(n)
-}
-
 // alignToByte aligns the bit position to the next byte boundary
 func (php *PacketHeaderParser) alignToByte() error {
 	return php.reader.alignToByte()

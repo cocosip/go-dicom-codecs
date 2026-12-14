@@ -702,43 +702,6 @@ func rdSlopeRange(passesPerBlock [][]t2.PassData) (float64, float64) {
 	return minSlope, maxSlope
 }
 
-func selectThreshold(passesPerBlock [][]t2.PassData, selected []int, threshold float64) []int {
-	const dblEpsilon = 2.220446049250313e-16
-	out := append([]int(nil), selected...)
-	for cb, passes := range passesPerBlock {
-		n := selected[cb]
-		for passIdx := n; passIdx < len(passes); passIdx++ {
-			prev := n - 1
-			prevRate := 0
-			prevDist := 0.0
-			if prev >= 0 {
-				prevRate = passes[prev].Rate
-				if prevRate == 0 {
-					prevRate = passes[prev].ActualBytes
-				}
-				prevDist = passes[prev].Distortion
-			}
-			rate := passes[passIdx].Rate
-			if rate == 0 {
-				rate = passes[passIdx].ActualBytes
-			}
-			dr := rate - prevRate
-			dd := passes[passIdx].Distortion - prevDist
-			if dr == 0 {
-				if dd != 0 {
-					n = passIdx + 1
-				}
-				continue
-			}
-			if threshold-(dd/float64(dr)) < dblEpsilon {
-				n = passIdx + 1
-			}
-		}
-		out[cb] = n
-	}
-	return out
-}
-
 // passTables holds every pass's cumulative rate and distortion as flat arrays.
 // The layer allocation scans all remaining passes for every candidate
 // threshold, and the pass fields cost a load plus a zero-rate branch each time;

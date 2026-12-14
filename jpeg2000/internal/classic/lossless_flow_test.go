@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/classic/t1"
+	j2kstream "github.com/cocosip/go-dicom-codecs/jpeg2000/internal/codestream"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/quant"
 )
 
@@ -17,8 +18,8 @@ func TestLosslessMultiLayerCODDoesNotEnableTERMALL(t *testing.T) {
 
 	var buf bytes.Buffer
 	enc := NewEncoder(params)
-	if err := enc.writeCOD(&buf); err != nil {
-		t.Fatalf("writeCOD failed: %v", err)
+	if err := j2kstream.WriteCOD(&buf, enc.header()); err != nil {
+		t.Fatalf("WriteCOD failed: %v", err)
 	}
 
 	data := buf.Bytes()
@@ -35,8 +36,9 @@ func TestVersionCOMUsesDefaultComment(t *testing.T) {
 	params := DefaultEncodeParams(8, 8, 1, 8, false)
 	var buf bytes.Buffer
 
-	if err := NewEncoder(params).writeVersionCOM(&buf); err != nil {
-		t.Fatalf("writeVersionCOM failed: %v", err)
+	enc := NewEncoder(params)
+	if err := j2kstream.WriteVersionCOM(&buf, enc.header()); err != nil {
+		t.Fatalf("WriteVersionCOM failed: %v", err)
 	}
 
 	data := buf.Bytes()
@@ -75,8 +77,9 @@ func TestLossyQCDMatchesFoDicomDefaultSteps(t *testing.T) {
 	params.LayerRates = []float64{1280, 640, 320, 160, 80, 40, 20}
 
 	var buf bytes.Buffer
-	if err := NewEncoder(params).writeQCD(&buf); err != nil {
-		t.Fatalf("writeQCD failed: %v", err)
+	enc := NewEncoder(params)
+	if err := j2kstream.WriteQCD(&buf, enc.header()); err != nil {
+		t.Fatalf("WriteQCD failed: %v", err)
 	}
 
 	got := buf.Bytes()
@@ -116,7 +119,9 @@ func TestLossyDistortionWeightUsesRuntimeStepAndDWTNorm(t *testing.T) {
 	quantParams := quant.CalculateDefaultQuantizationParams(params.NumLevels, params.BitDepth)
 	steps := quant.RuntimeQuantizationSteps(quantParams.EncodedSteps, params.NumLevels, params.BitDepth)
 	step := steps[subbandIndexForResolutionBand(params.NumLevels, 4, 1)]
-	want := 8192.0 * blockDistortionWeight(false, params.NumLevels-4, 1, step)
+	dwtNorm := quant.DWTNorm97(params.NumLevels-4, 1)
+	adjustedStep := step / 2 // orientation 1 carries gain 2
+	want := (dwtNorm * adjustedStep) * (dwtNorm * adjustedStep)
 
 	if got := passes[0].Distortion; got != want {
 		t.Fatalf("distortion = %.12g, want reference weighted MSE %.12g", got, want)

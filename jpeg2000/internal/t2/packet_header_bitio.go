@@ -44,14 +44,6 @@ func (bw *bioWriter) writeBits(value, n int) {
 	}
 }
 
-func (bw *bioWriter) flush() []byte {
-	bw.byteOut()
-	if bw.ct == 7 {
-		bw.byteOut()
-	}
-	return bw.buf.Bytes()
-}
-
 // flushInto completes the byte and appends the header to dst. It leaves the
 // writer's own buffer untouched, so the next packet can reuse it.
 func (bw *bioWriter) flushInto(dst []byte) []byte {

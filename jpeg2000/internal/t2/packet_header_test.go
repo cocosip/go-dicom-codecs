@@ -115,7 +115,7 @@ func TestPacketHeaderParserDecodeDataLength(t *testing.T) {
 			encodeCommaCode(bw, increment)
 			numlenbits += increment
 			bw.writeBits(tt.expected, numlenbits)
-			data := bw.flush()
+			data := bw.flushInto(nil)
 
 			parser := NewPacketHeaderParser(data, 1, 1)
 			cbState := parser.codeBlockStates[0]
@@ -197,7 +197,7 @@ func TestPacketHeaderParserReadBits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			parser := NewPacketHeaderParser(tt.data, 1, 1)
 
-			value, err := parser.readBits(tt.nbits)
+			value, err := parser.reader.readBits(tt.nbits)
 			if err != nil {
 				t.Fatalf("readBits failed: %v", err)
 			}
@@ -215,7 +215,7 @@ func TestPacketHeaderParserAlignToByte(t *testing.T) {
 	parser := NewPacketHeaderParser(data, 1, 1)
 
 	// Read 3 bits
-	_, _ = parser.readBits(3)
+	_, _ = parser.reader.readBits(3)
 
 	// Align to byte
 	if err := parser.alignToByte(); err != nil {
@@ -395,7 +395,7 @@ func TestPacketHeaderParserPosition(t *testing.T) {
 	}
 
 	// Read some bits
-	_, _ = parser.readBits(16) // Read 2 bytes
+	_, _ = parser.reader.readBits(16) // Read 2 bytes
 
 	if parser.Position() != 2 {
 		t.Errorf("After reading 16 bits, position should be 2, got %d", parser.Position())

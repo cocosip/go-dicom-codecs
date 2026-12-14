@@ -104,14 +104,6 @@ func irreversibleSubbandState(encoded uint16, guardBits, band int) irreversibleS
 	}
 }
 
-func quantizeIrreversible(coefficients []float32, deltaInv float32) []int32 {
-	quantized := make([]int32, len(coefficients))
-	for i, coefficient := range coefficients {
-		quantized[i] = quantizeNativeSIMD(coefficient, deltaInv)
-	}
-	return quantized
-}
-
 func quantizeNativeSIMD(coefficient, deltaInv float32) int32 {
 	product := coefficient * deltaInv
 	return int32(math.RoundToEven(float64(product)))
@@ -161,17 +153,4 @@ func ApplyIrreversibleQuantization(coeffs []float32, stride int, subbands []Subb
 		}
 	}
 	return quantized
-}
-
-func irreversibleCodeblockWords(coefficients []float32, deltaInv float32) []uint32 {
-	quantized := quantizeIrreversible(coefficients, deltaInv)
-	words := make([]uint32, len(quantized))
-	for i, value := range quantized {
-		if value < 0 {
-			words[i] = 0x80000000 | uint32(-value)
-		} else {
-			words[i] = uint32(value)
-		}
-	}
-	return words
 }

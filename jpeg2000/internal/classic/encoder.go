@@ -661,11 +661,6 @@ func (e *Encoder) resolveROI() error {
 	return nil
 }
 
-// writeCOD writes the COD (Coding Style Default) segment
-func (e *Encoder) writeCOD(buf *bytes.Buffer) error {
-	return j2kstream.WriteCOD(buf, e.header())
-}
-
 // getPrecinctSize returns the actual precinct dimensions (in pixels) for a given resolution level
 func (e *Encoder) getPrecinctSize(resolutionLevel int) (width, height int) {
 	ppx, ppy := e.getPrecinctSizeExponents(resolutionLevel)
@@ -896,20 +891,9 @@ func (e *Encoder) bandNumbps(res, band int) int {
 	return j2kstream.BandNumbps(e.quantizationInfo(), e.params.NumLevels, res, band, classicPlan.SubbandIndex)
 }
 
-// writeQCD writes the QCD (Quantization Default) segment
-func (e *Encoder) writeQCD(buf *bytes.Buffer) error {
-	return j2kstream.WriteQCD(buf, e.header())
-}
-
 // DefaultComment returns the COM marker text written when EncodeParams.Comment
 // is empty.
 func DefaultComment() string { return version.Comment() }
-
-// writeVersionCOM writes a COM (Comment) marker with version information.
-// This matches the reference's behavior of including a version string.
-func (e *Encoder) writeVersionCOM(buf *bytes.Buffer) error {
-	return j2kstream.WriteVersionCOM(buf, e.header())
-}
 
 // writeTileRGN writes ROI marker segments in tile-part header.
 // This allows tile-specific ROI information (optional enhancement).
@@ -2001,26 +1985,6 @@ func subbandIndexForResolutionBand(numLevels, res, band int) int {
 	return 1 + (res-1)*3 + (band - 1)
 }
 
-func blockDistortionWeight(lossless bool, level, orient int, stepSize float64) float64 {
-	if lossless {
-		norm := quant.DWTNorm53(level, orient)
-		return norm * norm / 8192.0
-	}
-	if stepSize <= 0 {
-		stepSize = 1.0
-	}
-	log2Gain := 0
-	if orient == 3 {
-		log2Gain = 2
-	} else if orient != 0 {
-		log2Gain = 1
-	}
-	gain := 1 << log2Gain
-	adjustedStep := stepSize / float64(gain)
-	weight := quant.DWTNorm97(level, orient) * adjustedStep
-	return weight * weight / 8192.0
-}
-
 func (e *Encoder) layerBoundaries(numPasses int) []int {
 	if e.params.NumLayers <= 1 {
 		return []int{1, numPasses}
@@ -2089,18 +2053,6 @@ func (e *Encoder) encodeSingleLayerCodeBlock(pcb *t2.PrecinctCodeBlock, blockEnc
 	pcb.Data = encodedData
 
 	return pcb
-}
-
-// roiShiftForCodeBlock returns the MaxShift value for ROI blocks.
-func (e *Encoder) roiShiftForCodeBlock(cb codeBlockInfo) int {
-	style, shift, inside := e.roiContext(cb)
-	if shift <= 0 {
-		return 0
-	}
-	if style != 0 || !inside {
-		return 0
-	}
-	return shift
 }
 
 // roiContext returns ROI style, shift, and whether the block intersects ROI.
@@ -2210,15 +2162,6 @@ func calculateMaxBitplane(data []int32) int {
 
 func isPowerOfTwo(n int) bool {
 	return n > 0 && (n&(n-1)) == 0
-}
-
-func log2(n int) int {
-	result := 0
-	for n > 1 {
-		n >>= 1
-		result++
-	}
-	return result
 }
 
 // encodeQuantStepsFromFloats converts floating quantization steps to reference-encoded form.

@@ -113,10 +113,6 @@ func (m *msReader) fetch(n int) uint32 {
 	return uint32(v)
 }
 
-func decodeCleanup(codeblock []byte, width, height, kmax, missingMSBs int) ([]int32, error) {
-	return decodeCleanupWithMode(codeblock, width, height, kmax, missingMSBs, false)
-}
-
 func decodeCleanupWithMode(codeblock []byte, width, height, kmax, missingMSBs int, irreversible bool) ([]int32, error) {
 	if len(codeblock) == 0 {
 		return planepool.AcquireBlock(width * height), nil
@@ -504,55 +500,6 @@ func decodeScratchMagSgnReader(magsgnData []byte, scratch []uint16, out []uint32
 	}
 
 	return nil
-}
-
-type cleanupTrace struct {
-	U0 int
-	U1 int
-}
-
-func traceCleanupFirstPair(codeblock []byte) (cleanupTrace, error) {
-	_, cleanupData, err := parseStandardSegments(codeblock)
-	if err != nil {
-		return cleanupTrace{}, err
-	}
-	mel := newMELReader(cleanupData)
-	reverse := &reverseBitReader{data: cleanupData}
-	run := mel.getRun()
-	vlcVal := reverse.fetch()
-	t0 := VLCLookupTable0[int(vlcVal&0x7F)]
-	run -= 2
-	if run != -1 {
-		t0 = 0
-	}
-	if run < 0 {
-		run = mel.getRun()
-	}
-	cq := int(((t0 & 0x10) << 3) | ((t0 & 0xE0) << 2))
-	word := reverse.advance(uint32(t0 & 0x7))
-	t1 := VLCLookupTable0[cq+int(word&0x7F)]
-	if cq == 0 {
-		run -= 2
-		if run != -1 {
-			t1 = 0
-		}
-	}
-	word = reverse.advance(uint32(t1 & 0x7))
-	uvlcMode := int((t0&0x8)<<3) | int((t1&0x8)<<4)
-	if uvlcMode == 0xC0 {
-		run -= 2
-		if run == -1 {
-			uvlcMode += 0x40
-		}
-		if run < 0 {
-			_ = mel.getRun()
-		}
-	}
-	u0, u1 := decodeUVLC(uvlcMode, reverse, &word)
-	return cleanupTrace{
-		U0: u0,
-		U1: u1,
-	}, nil
 }
 
 // The four sample positions are separate functions so the shift amounts stay

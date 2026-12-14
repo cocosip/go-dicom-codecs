@@ -5,7 +5,8 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/params"
 )
 
-// Verify ROI shift usage for MaxShift (ROI upshift) vs General Scaling (explicit scaling).
+// Verify the ROI context the encoder scales with: the shift belongs to the ROI
+// samples under both styles, and the mask decides which samples those are.
 func TestROIShiftDirectionByStyle(t *testing.T) {
 	rect := &j2kparams.ROIParams{X0: 0, Y0: 0, Width: 4, Height: 4, Shift: 2}
 
@@ -23,14 +24,17 @@ func TestROIShiftDirectionByStyle(t *testing.T) {
 	}
 	roiBlock := codeBlockInfo{compIdx: 0, globalX0: 1, globalY0: 1, width: 2, height: 2}
 	bgBlock := codeBlockInfo{compIdx: 0, globalX0: 5, globalY0: 5, width: 2, height: 2}
-	if shift := maxEnc.roiShiftForCodeBlock(roiBlock); shift != 2 {
-		t.Fatalf("MaxShift ROI block should have shift=2, got %d", shift)
+	style, shift, inside := maxEnc.roiContext(roiBlock)
+	if style != byte(j2kparams.ROIStyleMaxShift) || !inside || shift != 2 {
+		t.Fatalf("MaxShift ROI block = style %d, inside %v, shift %d; want %d, true, 2",
+			style, inside, shift, j2kparams.ROIStyleMaxShift)
 	}
-	if shift := maxEnc.roiShiftForCodeBlock(bgBlock); shift != 0 {
-		t.Fatalf("MaxShift background block should have shift=0, got %d", shift)
+	if _, _, inside := maxEnc.roiContext(bgBlock); inside {
+		t.Fatal("MaxShift background block should not intersect the ROI")
 	}
 
-	// General Scaling: roishift is not used (scaling is explicit).
+	// General Scaling scales the masked ROI samples by the explicit shift; only
+	// the mask, not the style, selects them.
 	gsParams := DefaultEncodeParams(8, 8, 1, 8, false)
 	gsParams.ROIConfig = &j2kparams.ROIConfig{
 		DefaultStyle: j2kparams.ROIStyleGeneralScaling,
@@ -42,10 +46,12 @@ func TestROIShiftDirectionByStyle(t *testing.T) {
 	if err := gsEnc.resolveROI(); err != nil {
 		t.Fatalf("resolveROI (GeneralScaling) failed: %v", err)
 	}
-	if shift := gsEnc.roiShiftForCodeBlock(roiBlock); shift != 0 {
-		t.Fatalf("GeneralScaling ROI block should have shift=0, got %d", shift)
+	style, shift, inside = gsEnc.roiContext(roiBlock)
+	if style != byte(j2kparams.ROIStyleGeneralScaling) || !inside || shift != 2 {
+		t.Fatalf("GeneralScaling ROI block = style %d, inside %v, shift %d; want %d, true, 2",
+			style, inside, shift, j2kparams.ROIStyleGeneralScaling)
 	}
-	if shift := gsEnc.roiShiftForCodeBlock(bgBlock); shift != 0 {
-		t.Fatalf("GeneralScaling background block should have shift=0, got %d", shift)
+	if _, _, inside := gsEnc.roiContext(bgBlock); inside {
+		t.Fatal("GeneralScaling background block should not intersect the ROI")
 	}
 }

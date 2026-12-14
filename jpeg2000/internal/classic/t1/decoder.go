@@ -597,20 +597,3 @@ func (t1 *Decoder) decodeCleanupPass() {
 		}
 	}
 }
-func reconstructSignificantValue(bitplane int, sign int) int32 {
-	one := int32(1) << (uint(bitplane) & 31)
-	half := one >> 1
-	val := one | half
-	if sign != 0 {
-		return -val
-	}
-	return val
-}
-
-func refineReconstructedValue(current int32, bitplane int, bit int) int32 {
-	poshalf := (int32(1) << (uint(bitplane) & 31)) >> 1
-	if (bit != 0) != (current < 0) {
-		return current + poshalf
-	}
-	return current - poshalf
-}

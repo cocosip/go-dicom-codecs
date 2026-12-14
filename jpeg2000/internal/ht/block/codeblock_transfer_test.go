@@ -10,7 +10,8 @@ func TestIrreversibleCodeblockTransferDoesNotShiftQuantizedMagnitude(t *testing.
 	quantized := []int32{-569105408, -142276352, 0, 142276352, 564659264}
 	want := []uint32{0xa1ebdc00, 0x887af700, 0, 0x087af700, 0x21a80440}
 
-	got, maxValue := codeblockWords(quantized, 22, true)
+	got := make([]uint32, len(quantized))
+	maxValue := fillCodeblockWords(got, quantized, 22, true)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("code-block words = %08x, want %08x", got, want)
 	}

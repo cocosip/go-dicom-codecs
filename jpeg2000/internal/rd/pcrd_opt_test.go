@@ -160,7 +160,7 @@ func TestSelectThresholdUsesDBLEpsilonMargin(t *testing.T) {
 		{Rate: 1, ActualBytes: 1, Distortion: threshold - dblEpsilon/2},
 	}}
 
-	selected := selectThreshold(passes, []int{0}, threshold)
+	selected := selectThresholdReference(passes, []int{0}, threshold)
 
 	if got := selected[0]; got != 1 {
 		t.Fatalf("selected passes = %d, want 1 for reference DBL_EPSILON threshold margin", got)
@@ -173,7 +173,7 @@ func TestThresholdUsesPassRateNotActualBytes(t *testing.T) {
 		{Rate: 20, ActualBytes: 14, Distortion: 17},
 	}}
 
-	selected := selectThreshold(passes, []int{0}, 0.8)
+	selected := selectThresholdReference(passes, []int{0}, 0.8)
 
 	if got := selected[0]; got != 1 {
 		t.Fatalf("selected passes = %d, want 1 when using reference pass->rate slopes", got)
@@ -211,7 +211,7 @@ func TestPassTablesMatchSelectThreshold(t *testing.T) {
 		tables := newPassTables(passes)
 		out := make([]int, numBlocks)
 		for _, threshold := range []float64{0, 0.5, 1, 3, 12.5, 1e9} {
-			want := selectThreshold(passes, selected, threshold)
+			want := selectThresholdReference(passes, selected, threshold)
 			tables.selectThreshold(selected, out, threshold)
 			for cb := range want {
 				if out[cb] != want[cb] {

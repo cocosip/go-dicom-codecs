@@ -339,11 +339,6 @@ func (h *Encoder) encodeCleanup(data []int32) ([]byte, error) {
 	return result, nil
 }
 
-func codeblockWords(data []int32, kmax int, irreversible bool) ([]uint32, uint32) {
-	cb := make([]uint32, len(data))
-	return cb, fillCodeblockWords(cb, data, kmax, irreversible)
-}
-
 // fillCodeblockWords writes the sign/magnitude words of one code block into dst
 // and returns the bitwise OR of their magnitudes.
 func fillCodeblockWords(dst []uint32, data []int32, kmax int, irreversible bool) uint32 {

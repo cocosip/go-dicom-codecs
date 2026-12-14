@@ -356,11 +356,6 @@ func (e *Encoder) releaseTransformedData(planes [][]int32) {
 }
 
 // convertPixelData normalizes the samples without a DC level shift, which is
-// the traversal the wrapper compatibility tests pin.
-func (e *Encoder) convertPixelData(pixelData []byte) error {
-	return e.convertSamples(pixelData, 0)
-}
-
 // convertSamples normalizes every sample and subtracts dcShift while the value
 // is in a register, so the lossless level shift costs no extra sweep.
 func (e *Encoder) convertSamples(pixelData []byte, dcShift int32) error {

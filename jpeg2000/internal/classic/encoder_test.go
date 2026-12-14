@@ -507,25 +507,6 @@ func TestEncoderHelperFunctions(t *testing.T) {
 		}
 	})
 
-	t.Run("log2", func(t *testing.T) {
-		tests := []struct {
-			n    int
-			want int
-		}{
-			{1, 0},
-			{2, 1},
-			{4, 2},
-			{8, 3},
-			{16, 4},
-			{64, 6},
-		}
-
-		for _, tt := range tests {
-			if got := log2(tt.n); got != tt.want {
-				t.Errorf("log2(%d) = %d, want %d", tt.n, got, tt.want)
-			}
-		}
-	})
 }
 
 func TestLossyQuality100QCDHasExplicitSteps(t *testing.T) {

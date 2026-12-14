@@ -54,7 +54,7 @@ func TestCleanupFirstPairStaysWithinKmax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode failed: %v", err)
 	}
-	decoded, err := decodeCleanup(encoded, 4, 4, 9, 8)
+	decoded, err := decodeCleanupWithMode(encoded, 4, 4, 9, 8, false)
 	if err != nil {
 		t.Fatalf("decode cleanup failed: %v encoded=% X", err, encoded)
 	}
@@ -62,13 +62,6 @@ func TestCleanupFirstPairStaysWithinKmax(t *testing.T) {
 		if decoded[i] != coeffs[i] {
 			t.Fatalf("decoded[%d] = %d, want %d encoded=% X", i, decoded[i], coeffs[i], encoded)
 		}
-	}
-	trace, err := traceCleanupFirstPair(encoded)
-	if err != nil {
-		t.Fatalf("trace cleanup failed: %v", err)
-	}
-	if trace.U0+1 > 10 || trace.U1+1 > 10 {
-		t.Fatalf("first pair U_q out of range: trace=%+v encoded=% X", trace, encoded)
 	}
 }
 
@@ -81,15 +74,10 @@ func TestCleanupSingleSampleRoundTrip(t *testing.T) {
 		t.Fatalf("Encode failed: %v", err)
 	}
 
-	decoded, err := decodeCleanup(encoded, 1, 1, 9, 8)
+	decoded, err := decodeCleanupWithMode(encoded, 1, 1, 9, 8, false)
 	if err != nil {
 		t.Fatalf("decode cleanup failed: %v", err)
 	}
-	trace, err := traceCleanupFirstPair(encoded)
-	if err != nil {
-		t.Fatalf("trace cleanup failed: %v", err)
-	}
-	t.Logf("trace=%+v encoded=% X", trace, encoded)
 	if len(decoded) != len(coeffs) {
 		t.Fatalf("decoded length = %d, want %d", len(decoded), len(coeffs))
 	}

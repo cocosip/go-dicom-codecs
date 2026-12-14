@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestConvertPixelDataMatchesWrapperTraversal(t *testing.T) {
+func TestConvertSamplesMatchesWrapperTraversal(t *testing.T) {
 	tests := []struct {
 		name     string
 		width    int
@@ -57,17 +57,17 @@ func TestConvertPixelDataMatchesWrapperTraversal(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			params := DefaultEncodeParams(tt.width, tt.height, 3, tt.bitDepth, tt.isSigned)
 			encoder := NewEncoder(params)
-			if err := encoder.convertPixelData(tt.input); err != nil {
-				t.Fatalf("convertPixelData() error = %v", err)
+			if err := encoder.convertSamples(tt.input, 0); err != nil {
+				t.Fatalf("convertSamples() error = %v", err)
 			}
 			if !reflect.DeepEqual(encoder.data, tt.want) {
-				t.Fatalf("convertPixelData() = %v, want %v", encoder.data, tt.want)
+				t.Fatalf("convertSamples() = %v, want %v", encoder.data, tt.want)
 			}
 		})
 	}
 }
 
-func TestConvertPixelDataUsesStoredPrecisionInside16BitContainer(t *testing.T) {
+func TestConvertSamplesUsesStoredPrecisionInside16BitContainer(t *testing.T) {
 	tests := []struct {
 		name     string
 		isSigned bool
@@ -91,11 +91,11 @@ func TestConvertPixelDataUsesStoredPrecisionInside16BitContainer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			params := DefaultEncodeParams(2, 1, 1, 12, tt.isSigned)
 			encoder := NewEncoder(params)
-			if err := encoder.convertPixelData(tt.input); err != nil {
-				t.Fatalf("convertPixelData() error = %v", err)
+			if err := encoder.convertSamples(tt.input, 0); err != nil {
+				t.Fatalf("convertSamples() error = %v", err)
 			}
 			if !reflect.DeepEqual(encoder.data[0], tt.want) {
-				t.Fatalf("convertPixelData() = %v, want %v", encoder.data[0], tt.want)
+				t.Fatalf("convertSamples() = %v, want %v", encoder.data[0], tt.want)
 			}
 		})
 	}
