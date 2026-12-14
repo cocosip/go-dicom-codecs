@@ -372,6 +372,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 	flags := t1.flags
 	data := t1.data
 	mqe := t1.mqe
+	a, c, ct := mqe.Registers()
 	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
@@ -425,10 +426,50 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 				isSig := int((absVal >> bitplane) & 1)
 				ctx := zeroTable[uint32(sflags[x])>>shift&511]
 				if raw {
+					mqe.SetRegisters(a, c, ct)
 					mqe.BypassEncode(isSig)
+					a, c, ct = mqe.Registers()
 				} else {
-					if !mqe.TryEncode(isSig, int(ctx)) {
-						mqe.Encode(isSig, int(ctx))
+					// The MQ decision is expanded here, as the C reference does
+					// with opj_mqc_encode_macro, so the coder registers stay in
+					// locals and the per-decision call disappears. Keep in sync
+					// with MQEncoder.Encode.
+					ctxID := int(ctx)
+					cxb := mqe.Context(ctxID)
+					entry := mqc.StateEntry(cxb)
+					qe := uint32(entry) & 0xFFFF
+					a1 := a - qe
+					mps := int(cxb >> 7)
+					if isSig == mps && a1&0x8000 != 0 {
+						a = a1
+						c += qe
+					} else {
+						if isSig != mps {
+							if a1 < qe {
+								c += qe
+							} else {
+								a1 = qe
+							}
+							mqe.SetContext(ctxID, uint8(entry>>24))
+						} else {
+							if a1 < qe {
+								a1 = qe
+							} else {
+								c += qe
+							}
+							mqe.SetContext(ctxID, uint8(entry>>16))
+						}
+						for a1 < 0x8000 {
+							a1 <<= 1
+							c <<= 1
+							ct--
+							if ct == 0 {
+								mqe.SetRegisters(a1, c, ct)
+								mqe.Byteout()
+								a1, c, ct = mqe.Registers()
+							}
+						}
+						a = a1
 					}
 				}
 
@@ -443,7 +484,81 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 				if nmse {
 					nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				}
-				t1.encodeSignificant(fi, row, shift, value, raw)
+				// Inline sign coding. A newly significant coefficient produces a
+				// second MQ decision, so it must use the same coder registers.
+				mask := uint64(1)
+				signBit := 0
+				if value < 0 {
+					signBit = 1
+					mask |= 1 << 32
+				}
+				if raw {
+					mqe.SetRegisters(a, c, ct)
+					mqe.BypassEncode(signBit)
+					a, c, ct = mqe.Registers()
+				} else {
+					word := flags[fi]
+					significance := stripeCardinal(uint32(word) >> shift)
+					signs := stripeCardinal(uint32(word >> (32 + shift)))
+					signCtx := stripeSignContexts[significance|signs<<4]
+					if signCtx.pred {
+						signBit ^= 1
+					}
+					ctxID := int(signCtx.ctx)
+					cxb := mqe.Context(ctxID)
+					entry := mqc.StateEntry(cxb)
+					qe := uint32(entry) & 0xFFFF
+					a1 := a - qe
+					mps := int(cxb >> 7)
+					if signBit == mps && a1&0x8000 != 0 {
+						a = a1
+						c += qe
+					} else {
+						if signBit != mps {
+							if a1 < qe {
+								c += qe
+							} else {
+								a1 = qe
+							}
+							mqe.SetContext(ctxID, uint8(entry>>24))
+						} else {
+							if a1 < qe {
+								a1 = qe
+							} else {
+								c += qe
+							}
+							mqe.SetContext(ctxID, uint8(entry>>16))
+						}
+						for a1 < 0x8000 {
+							a1 <<= 1
+							c <<= 1
+							ct--
+							if ct == 0 {
+								mqe.SetRegisters(a1, c, ct)
+								mqe.Byteout()
+								a1, c, ct = mqe.Registers()
+							}
+						}
+						a = a1
+					}
+				}
+				// Inline neighbour marking; see markStripeSignificant.
+				markShift := uint(3*row) & 31
+				flags[fi] |= mask << (4 + markShift)
+				flags[fi-1] |= mask << (5 + markShift)
+				flags[fi+1] |= mask << (3 + markShift)
+				if row == 0 {
+					north := fi - flagStride
+					flags[north-1] |= 1 << 17
+					flags[north] |= mask << 16
+					flags[north+1] |= 1 << 15
+				}
+				if row == 3 {
+					south := fi + flagStride
+					flags[south-1] |= 4
+					flags[south] |= mask << 1
+					flags[south+1] |= 1
+				}
 				// The row below becomes a candidate once this one counts as its
 				// significant neighbour.
 				candidates |= eligible & (center << 3)
@@ -452,6 +567,7 @@ func (t1 *Encoder) encodeSigPropPass(raw bool) int {
 		}
 	}
 
+	mqe.SetRegisters(a, c, ct)
 	return nmsedec
 }
 
@@ -465,6 +581,7 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 	flags := t1.flags
 	data := t1.data
 	mqe := t1.mqe
+	a, c, ct := mqe.Registers()
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
 	refTable := nmseRefTable(nmseBitplane)
@@ -501,20 +618,57 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 
 				absVal := magnitude(col[row])
 				refBit := int((absVal >> bitplane) & 1)
-				ctx := ctxMagBase
-				if f&(center<<15) != 0 {
-					ctx = ctxMagBase + 2
-				} else if f>>shift&colNeighborMask != 0 {
-					ctx = ctxMagBase + 1
-				}
+				// The refinement context tests two independent bits (already
+				// refined, any significant neighbour); neither is predictable
+				// from the coefficient stream, so the two tests are added
+				// branchlessly instead of guessing with a branch.
+				refinedBit := f & (center << 15)
+				neighbours := f >> shift & colNeighborMask
+				ctx := ctxMagBase + boolInt(refinedBit != 0) + boolInt(refinedBit|neighbours != 0)
 				if nmse {
 					nmsedec += refTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				}
 				if raw {
+					mqe.SetRegisters(a, c, ct)
 					mqe.BypassEncode(refBit)
+					a, c, ct = mqe.Registers()
 				} else {
-					if !mqe.TryEncode(refBit, ctx) {
-						mqe.Encode(refBit, ctx)
+					// Inline MQ decision; see encodeSigPropPass.
+					cxb := mqe.Context(ctx)
+					entry := mqc.StateEntry(cxb)
+					qe := uint32(entry) & 0xFFFF
+					a1 := a - qe
+					mps := int(cxb >> 7)
+					if refBit == mps && a1&0x8000 != 0 {
+						a = a1
+						c += qe
+					} else {
+						if refBit != mps {
+							if a1 < qe {
+								c += qe
+							} else {
+								a1 = qe
+							}
+							mqe.SetContext(ctx, uint8(entry>>24))
+						} else {
+							if a1 < qe {
+								a1 = qe
+							} else {
+								c += qe
+							}
+							mqe.SetContext(ctx, uint8(entry>>16))
+						}
+						for a1 < 0x8000 {
+							a1 <<= 1
+							c <<= 1
+							ct--
+							if ct == 0 {
+								mqe.SetRegisters(a1, c, ct)
+								mqe.Byteout()
+								a1, c, ct = mqe.Registers()
+							}
+						}
+						a = a1
 					}
 				}
 
@@ -527,10 +681,12 @@ func (t1 *Encoder) encodeMagRefPass(raw bool) int {
 		}
 	}
 
+	mqe.SetRegisters(a, c, ct)
 	return nmsedec
 }
 
 // encodeCleanupPass encodes the Cleanup Pass.
+//nolint:gocyclo // the per-sample body is inlined on purpose: call overhead dominates.
 func (t1 *Encoder) encodeCleanupPass() int {
 	flagStride := t1.width + 2
 	rowSamples := t1.dataStride()
@@ -540,6 +696,7 @@ func (t1 *Encoder) encodeCleanupPass() int {
 	flags := t1.flags
 	data := t1.data
 	mqe := t1.mqe
+	a, c, ct := mqe.Registers()
 	zeroTable := &stripeZeroContexts[t1.orientation]
 	nmsedec := 0
 	nmseShift, nmseBitplane := t1.nmseScale()
@@ -591,14 +748,18 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				if firstSig >= 0 {
 					runLength = 1
 				}
+				mqe.SetRegisters(a, c, ct)
 				if !mqe.TryEncode(runLength, CTXRL) {
 					mqe.Encode(runLength, CTXRL)
 				}
+				if runLength != 0 {
+					mqe.Encode((firstSig>>1)&1, CTXUNI)
+					mqe.Encode(firstSig&1, CTXUNI)
+				}
+				a, c, ct = mqe.Registers()
 				if runLength == 0 {
 					continue
 				}
-				mqe.Encode((firstSig>>1)&1, CTXUNI)
-				mqe.Encode(firstSig&1, CTXUNI)
 
 				// The first coefficient of the run is significant by
 				// construction and carries no significance bit.
@@ -607,7 +768,9 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				if nmse {
 					nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				}
+				mqe.SetRegisters(a, c, ct)
 				t1.encodeSignificant(fi, firstSig, uint(3*firstSig), value, false)
+				a, c, ct = mqe.Registers()
 				candidates &= valid << uint((firstSig+1)*3)
 			}
 			for candidates != 0 {
@@ -619,8 +782,43 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				absVal := magnitude(value)
 				isSig := int((absVal >> bitplane) & 1)
 				ctx := zeroTable[uint32(sflags[x])>>shift&511]
-				if !mqe.TryEncode(isSig, int(ctx)) {
-					mqe.Encode(isSig, int(ctx))
+				ctxID := int(ctx)
+				// Inline MQ decision; see encodeSigPropPass.
+				cxb := mqe.Context(ctxID)
+				entry := mqc.StateEntry(cxb)
+				qe := uint32(entry) & 0xFFFF
+				a1 := a - qe
+				mps := int(cxb >> 7)
+				if isSig == mps && a1&0x8000 != 0 {
+					a = a1
+					c += qe
+				} else {
+					if isSig != mps {
+						if a1 < qe {
+							c += qe
+						} else {
+							a1 = qe
+						}
+						mqe.SetContext(ctxID, uint8(entry>>24))
+					} else {
+						if a1 < qe {
+							a1 = qe
+						} else {
+							c += qe
+						}
+						mqe.SetContext(ctxID, uint8(entry>>16))
+					}
+					for a1 < 0x8000 {
+						a1 <<= 1
+						c <<= 1
+						ct--
+						if ct == 0 {
+							mqe.SetRegisters(a1, c, ct)
+							mqe.Byteout()
+							a1, c, ct = mqe.Registers()
+						}
+					}
+					a = a1
 				}
 				if isSig == 0 {
 					continue
@@ -628,13 +826,81 @@ func (t1 *Encoder) encodeCleanupPass() int {
 				if nmse {
 					nmsedec += sigTable[(uint32(absVal)<<nmseShift>>nmseBp)&((1<<t1NMSEDecBits)-1)]
 				}
-				t1.encodeSignificant(fi, row, shift, value, false)
+				// Inline sign coding; see encodeSigPropPass.
+				mask := uint64(1)
+				signBit := 0
+				if value < 0 {
+					signBit = 1
+					mask |= 1 << 32
+				}
+				word := flags[fi]
+				significance := stripeCardinal(uint32(word) >> shift)
+				signs := stripeCardinal(uint32(word >> (32 + shift)))
+				signCtx := stripeSignContexts[significance|signs<<4]
+				if signCtx.pred {
+					signBit ^= 1
+				}
+				signCtxID := int(signCtx.ctx)
+				cxb = mqe.Context(signCtxID)
+				entry = mqc.StateEntry(cxb)
+				qe = uint32(entry) & 0xFFFF
+				a1 = a - qe
+				mps = int(cxb >> 7)
+				if signBit == mps && a1&0x8000 != 0 {
+					a = a1
+					c += qe
+				} else {
+					if signBit != mps {
+						if a1 < qe {
+							c += qe
+						} else {
+							a1 = qe
+						}
+						mqe.SetContext(signCtxID, uint8(entry>>24))
+					} else {
+						if a1 < qe {
+							a1 = qe
+						} else {
+							c += qe
+						}
+						mqe.SetContext(signCtxID, uint8(entry>>16))
+					}
+					for a1 < 0x8000 {
+						a1 <<= 1
+						c <<= 1
+						ct--
+						if ct == 0 {
+							mqe.SetRegisters(a1, c, ct)
+							mqe.Byteout()
+							a1, c, ct = mqe.Registers()
+						}
+					}
+					a = a1
+				}
+				// Inline neighbour marking; see markStripeSignificant.
+				markShift := uint(3*row) & 31
+				flags[fi] |= mask << (4 + markShift)
+				flags[fi-1] |= mask << (5 + markShift)
+				flags[fi+1] |= mask << (3 + markShift)
+				if row == 0 {
+					north := fi - flagStride
+					flags[north-1] |= 1 << 17
+					flags[north] |= mask << 16
+					flags[north+1] |= 1 << 15
+				}
+				if row == 3 {
+					south := fi + flagStride
+					flags[south-1] |= 4
+					flags[south] |= mask << 1
+					flags[south+1] |= 1
+				}
 			}
 			// The cleanup pass leaves no visited bit behind.
 			sflags[x] &^= uint64(colVis)
 		}
 	}
 
+	mqe.SetRegisters(a, c, ct)
 	return nmsedec
 }
 

@@ -109,11 +109,39 @@ func (mqe *MQEncoder) Encode(bit int, contextID int) {
 		ct--
 		if ct == 0 {
 			mqe.a, mqe.c, mqe.ct = a, c, ct
-			mqe.byteout()
+			mqe.Byteout()
 			a, c, ct = mqe.a, mqe.c, mqe.ct
 		}
 	}
 	mqe.a, mqe.c, mqe.ct = a, c, ct
+}
+
+// Registers returns the interval, code register and bit counter. A pass loop
+// that expands the decision inline keeps these in locals and writes them back
+// only when it hands control to the encoder (a byte-out or the pass end).
+func (mqe *MQEncoder) Registers() (a uint32, c uint32, ct int) {
+	return mqe.a, mqe.c, mqe.ct
+}
+
+// SetRegisters writes back the registers a pass loop held in locals.
+func (mqe *MQEncoder) SetRegisters(a uint32, c uint32, ct int) {
+	mqe.a, mqe.c, mqe.ct = a, c, ct
+}
+
+// Context returns one context byte for the inline decision.
+func (mqe *MQEncoder) Context(contextID int) uint8 {
+	return mqe.contexts[contextID&contextSlotMask]
+}
+
+// SetContext writes one context byte for the inline decision.
+func (mqe *MQEncoder) SetContext(contextID int, state uint8) {
+	mqe.contexts[contextID&contextSlotMask] = state
+}
+
+// StateEntry returns the packed Qe value and next-context bytes of a context
+// byte, the same table the out-of-line decision reads.
+func StateEntry(cx uint8) uint64 {
+	return mqEncoderStates[cx]
 }
 
 // mqEncoderStates packs one context byte's Qe value and both next context bytes
@@ -133,8 +161,9 @@ func init() {
 	}
 }
 
-// byteout outputs a byte to the stream
-func (mqe *MQEncoder) byteout() {
+// Byteout emits the pending byte. The caller must have written the registers
+// with SetRegisters first; it reads them again afterwards.
+func (mqe *MQEncoder) Byteout() {
 	if mqe.bp >= len(mqe.buffer) {
 		mqe.ensureIndex(mqe.bp)
 	}
@@ -187,9 +216,9 @@ func (mqe *MQEncoder) Flush() []byte {
 
 	// Output final bytes
 	mqe.c <<= uint(mqe.ct)
-	mqe.byteout()
+	mqe.Byteout()
 	mqe.c <<= uint(mqe.ct)
-	mqe.byteout()
+	mqe.Byteout()
 
 	// It is forbidden that a coding pass ends with 0xFF
 	if mqe.buffer[mqe.bp] != 0xFF {
@@ -232,9 +261,9 @@ func (mqe *MQEncoder) FlushToOutput() {
 
 	// Output final bytes
 	mqe.c <<= uint(mqe.ct)
-	mqe.byteout()
+	mqe.Byteout()
 	mqe.c <<= uint(mqe.ct)
-	mqe.byteout()
+	mqe.Byteout()
 
 	// It is forbidden that a coding pass ends with 0xFF
 	if mqe.buffer[mqe.bp] != 0xFF {
@@ -248,11 +277,11 @@ func (mqe *MQEncoder) ErtermEnc() {
 	for k > 0 {
 		mqe.c <<= uint(mqe.ct)
 		mqe.ct = 0
-		mqe.byteout()
+		mqe.Byteout()
 		k -= mqe.ct
 	}
 	if mqe.buffer[mqe.bp] != 0xFF {
-		mqe.byteout()
+		mqe.Byteout()
 	}
 }
 
