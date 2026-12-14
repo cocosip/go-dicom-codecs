@@ -1295,9 +1295,7 @@ func (e *Encoder) applyRateDistortionWithBudget(blocks []*t2.PrecinctCodeBlock, 
 	budget := e.computeRDBudget(targetBudget, totalRate)
 	var measurer rd.PacketRateMeasurer
 	if len(packetEncs) > 0 {
-		measurer = func(layer int, selected []int, committed [][]int) (int, error) {
-			return rd.MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
-		}
+		measurer = rd.NewLayerMeasurer(packetEncs, blocks, numLayers)
 	}
 	alloc := e.computeRDLayerAllocation(passesPerBlock, measurer, numLayers, budget)
 	for idx, cb := range blocks {

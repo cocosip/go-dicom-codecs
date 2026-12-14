@@ -16,8 +16,9 @@ type PacketEncoder struct {
 	progression    ProgressionOrder
 
 	// Precinct information
-	precincts  map[int]map[int]map[int][]*Precinct // [component][resolution][precinct]
-	sortedKeys map[[2]int]sortedKeysEntry          // precinct index order per component and resolution
+	precincts      map[int]map[int]map[int][]*Precinct // [component][resolution][precinct]
+	sortedKeys     map[[2]int]sortedKeysEntry         // precinct index order per component and resolution
+	passLenScratch []int                              // per-pass lengths of the code block being header-coded
 
 	// Geometry parameters (for position-based progression)
 	tileX0, tileY0  int
@@ -44,6 +45,14 @@ type PacketEncoder struct {
 	// the band-ordered precinct list and the pass-length buffer.
 	headerBuf    *bioWriter
 	orderScratch []*Precinct
+
+	// Measurement mode: the rate allocator probes candidate selections over and
+	// over and only wants the byte total, so the packets, their bodies and their
+	// inclusion records stay in scratch instead of being allocated per probe.
+	measureOnly   bool
+	measuredBytes int
+	cbInclScratch []CodeBlockIncl
+	headerScratch []byte
 }
 
 // NewPacketEncoder creates a new packet encoder
@@ -61,6 +70,33 @@ func NewPacketEncoder(numComponents, numLayers, numResolutions int, progression 
 // code-block contributions from CodeBlockIncls instead of a second copy.
 func (pe *PacketEncoder) SetStreamedPacketBody(stream bool) {
 	pe.streamBody = stream
+}
+
+// StreamsPacketBody reports whether encoded packets leave Body nil.
+func (pe *PacketEncoder) StreamsPacketBody() bool {
+	return pe.streamBody
+}
+
+// SetMeasureOnly makes packet encoding accumulate byte lengths instead of
+// materializing packets. The tag trees still advance exactly as they would, so
+// MeasuredBytes reports the same total the materialized packets would carry.
+func (pe *PacketEncoder) SetMeasureOnly(measure bool) {
+	pe.measureOnly = measure
+}
+
+// MeasuredBytes returns the header and body bytes of the packets encoded since
+// the last EncodePacketsToLayer while measuring.
+func (pe *PacketEncoder) MeasuredBytes() int {
+	return pe.measuredBytes
+}
+
+// keepPacket stores an encoded packet for the caller, unless this encoder is
+// only measuring lengths.
+func (pe *PacketEncoder) keepPacket(packet Packet) {
+	if pe.measureOnly {
+		return
+	}
+	pe.packets = append(pe.packets, packet)
 }
 
 // SetHTHeaders selects the HT packet header tree rules: empty code-blocks also
@@ -212,7 +248,11 @@ func (pe *PacketEncoder) AddCodeBlock(component, resolution, precinctIdx int, co
 
 // EncodePackets encodes all packets according to progression order
 func (pe *PacketEncoder) EncodePackets() ([]Packet, error) {
-	pe.packets = make([]Packet, 0)
+	if pe.measureOnly {
+		pe.resetMeasurement()
+	} else {
+		pe.packets = make([]Packet, 0)
+	}
 	return pe.encodePacketsToLayer(pe.numLayers)
 }
 
@@ -225,12 +265,28 @@ func (pe *PacketEncoder) EncodePacketsToLayer(maxLayers int) ([]Packet, error) {
 	if maxLayers > pe.numLayers {
 		maxLayers = pe.numLayers
 	}
-	pe.packets = make([]Packet, 0)
+	if pe.measureOnly {
+		pe.resetMeasurement()
+	} else {
+		pe.packets = make([]Packet, 0)
+	}
 	return pe.encodePacketsToLayer(maxLayers)
+}
+
+// resetMeasurement starts a new measurement run with no bytes counted.
+func (pe *PacketEncoder) resetMeasurement() {
+	pe.measuredBytes = 0
+	pe.packets = nil
 }
 
 func (pe *PacketEncoder) encodePacketsToLayer(maxLayers int) ([]Packet, error) {
 	defer pe.releaseTagTrees()
+	// The packet count follows from the precinct grid, and the rate allocator
+	// calls this path once per measured layer, so the slice is sized once
+	// instead of reallocating through thousands of appends.
+	if !pe.measureOnly {
+		pe.packets = make([]Packet, 0, pe.packetCount(maxLayers))
+	}
 	switch pe.progression {
 	case ProgressionLRCP:
 		return pe.encodeLRCP(maxLayers)
@@ -245,6 +301,24 @@ func (pe *PacketEncoder) encodePacketsToLayer(maxLayers int) ([]Packet, error) {
 	default:
 		return nil, fmt.Errorf("unsupported progression order: %v", pe.progression)
 	}
+}
+
+// packetCount returns how many packets encoding maxLayers layers produces: one
+// for every precinct of every component and resolution in every layer, which is
+// the order-independent count every progression order emits.
+func (pe *PacketEncoder) packetCount(maxLayers int) int {
+	n := 0
+	for layer := 0; layer < maxLayers; layer++ {
+		for res := 0; res < pe.numResolutions; res++ {
+			for comp := 0; comp < pe.numComponents; comp++ {
+				if pe.precincts[comp] == nil || pe.precincts[comp][res] == nil {
+					continue
+				}
+				n += len(pe.precincts[comp][res])
+			}
+		}
+	}
+	return n
 }
 
 // encodeLRCP encodes packets in Layer-Resolution-Component-Position order
@@ -267,7 +341,7 @@ func (pe *PacketEncoder) encodeLRCP(maxLayers int) ([]Packet, error) {
 						return nil, fmt.Errorf("failed to encode packet (L=%d,R=%d,C=%d,P=%d): %w",
 							layer, res, comp, precinctIdx, err)
 					}
-					pe.packets = append(pe.packets, packet)
+					pe.keepPacket(packet)
 				}
 			}
 		}
@@ -296,7 +370,7 @@ func (pe *PacketEncoder) encodeRLCP(maxLayers int) ([]Packet, error) {
 						return nil, fmt.Errorf("failed to encode packet (R=%d,L=%d,C=%d,P=%d): %w",
 							res, layer, comp, precinctIdx, err)
 					}
-					pe.packets = append(pe.packets, packet)
+					pe.keepPacket(packet)
 				}
 			}
 		}
@@ -330,7 +404,7 @@ func (pe *PacketEncoder) encodeRPCL(maxLayers int) ([]Packet, error) {
 						return nil, fmt.Errorf("failed to encode packet (R=%d,P=%d,C=%d,L=%d): %w",
 							res, precinctIdx, comp, layer, err)
 					}
-					pe.packets = append(pe.packets, packet)
+					pe.keepPacket(packet)
 				}
 			}
 		}
@@ -362,7 +436,7 @@ func (pe *PacketEncoder) encodePCRL(maxLayers int) ([]Packet, error) {
 						return nil, fmt.Errorf("failed to encode packet (P=%d,C=%d,R=%d,L=%d): %w",
 							precinctIdx, comp, res, layer, err)
 					}
-					pe.packets = append(pe.packets, packet)
+					pe.keepPacket(packet)
 				}
 			}
 		}
@@ -395,7 +469,7 @@ func (pe *PacketEncoder) encodeCPRL(maxLayers int) ([]Packet, error) {
 						return nil, fmt.Errorf("failed to encode packet (C=%d,P=%d,R=%d,L=%d): %w",
 							comp, precinctIdx, res, layer, err)
 					}
-					pe.packets = append(pe.packets, packet)
+					pe.keepPacket(packet)
 				}
 			}
 		}
@@ -529,6 +603,17 @@ func (pe *PacketEncoder) encodePacket(layer, resolution, component, precinctIdx 
 	packet.Header = header
 	packet.CodeBlockIncls = cbIncls
 	packet.HeaderPresent = len(header) > 0
+
+	if pe.measureOnly {
+		bodyLen := 0
+		for i := range cbIncls {
+			if cbIncls[i].Included {
+				bodyLen += len(cbIncls[i].Data)
+			}
+		}
+		pe.measuredBytes += len(header) + bodyLen
+		return Packet{}, nil
+	}
 
 	if !pe.streamBody {
 		// Encode packet body (code-block contributions for this layer). Sizing

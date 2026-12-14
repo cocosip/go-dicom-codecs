@@ -46,11 +46,11 @@ func (td *TileDecoder) applyHTJ2KIDWT(comp *ComponentDecoder) error {
 			qType = td.qcd.QuantizationType()
 		}
 		if qType == 1 || qType == 2 {
-			floatCoeffs = td.applyHTJ2KDequantizationBySubbandFloat(comp.coefficients, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
+			floatCoeffs = td.applyHTJ2KDequantizationBySubbandFloat(comp.floatSamples, comp.coefficients, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0)
 			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.HT97)
 			comp.floatSamples = floatCoeffs
 		} else {
-			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
+			floatCoeffs = wavelet.ConvertInt32ToFloat32Into(comp.floatSamples, comp.coefficients)
 			wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.HT97)
 			comp.floatSamples = floatCoeffs
 		}
@@ -67,13 +67,18 @@ func (td *TileDecoder) applyHTJ2KIDWT(comp *ComponentDecoder) error {
 func (td *TileDecoder) finalizeHTJ2KIrreversibleSamples(floatComponents [][]float32) [][]int32 {
 	if td.cod.MultipleComponentTransform == 1 && len(floatComponents) >= 3 {
 		count := min(len(floatComponents[0]), min(len(floatComponents[1]), len(floatComponents[2])))
-		r := make([]float32, count)
-		g := make([]float32, count)
-		b := make([]float32, count)
+		r := planepool.AcquireFloatDirty(count)
+		g := planepool.AcquireFloatDirty(count)
+		b := planepool.AcquireFloatDirty(count)
 		for i := 0; i < count; i++ {
 			r[i], g[i], b[i] = colorspace.ICTInverseFloat32(
 				floatComponents[0][i], floatComponents[1][i], floatComponents[2][i],
 			)
+		}
+		// The three sources only fed this loop; the pooled copies replace them.
+		for i := 0; i < 3; i++ {
+			planepool.ReleaseFloat(floatComponents[i])
+			floatComponents[i] = nil
 		}
 		floatComponents[0], floatComponents[1], floatComponents[2] = r, g, b
 	}
@@ -81,6 +86,12 @@ func (td *TileDecoder) finalizeHTJ2KIrreversibleSamples(floatComponents [][]floa
 	result := make([][]int32, len(floatComponents))
 	for i := range floatComponents {
 		result[i] = wavelet.ConvertFloat32ToInt32(floatComponents[i], td.siz.Components[i].BitDepth())
+		// Nothing reads the float plane once it is rounded to integers.
+		planepool.ReleaseFloat(floatComponents[i])
+		floatComponents[i] = nil
+		if i < len(td.components) {
+			td.components[i].floatSamples = nil
+		}
 	}
 	return result
 }
@@ -89,18 +100,18 @@ func (td *TileDecoder) finalizeHTJ2KIrreversibleSamples(floatComponents [][]floa
 // coeffs: quantized wavelet coefficients in subband layout
 // width, height: dimensions of the full image
 // numLevels: number of wavelet decomposition levels
-func (td *TileDecoder) applyHTJ2KDequantizationBySubbandFloat(coeffs []int32, width, height, numLevels, x0, y0 int) []float32 {
+func (td *TileDecoder) applyHTJ2KDequantizationBySubbandFloat(dst []float32, coeffs []int32, width, height, numLevels, x0, y0 int) []float32 {
 	if td.qcd == nil || len(td.qcd.SPqcd) == 0 {
 		// No dequantization
-		return wavelet.ConvertInt32ToFloat32(coeffs)
+		return wavelet.ConvertInt32ToFloat32Into(dst, coeffs)
 	}
 
 	stepSizes := td.decodeHTJ2KQuantizationSteps(numLevels)
 	if len(stepSizes) == 0 {
-		return wavelet.ConvertInt32ToFloat32(coeffs)
+		return wavelet.ConvertInt32ToFloat32Into(dst, coeffs)
 	}
 
-	floatCoeffs := wavelet.ConvertInt32ToFloat32(coeffs)
+	floatCoeffs := wavelet.ConvertInt32ToFloat32Into(dst, coeffs)
 
 	subbandIdx := 0
 
@@ -139,11 +150,20 @@ func (td *TileDecoder) dequantizeSubbandFloatHTJ2K(data []float32, x0, y0, w, h,
 		return
 	}
 	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			idx := (y0+y)*stride + (x0 + x)
-			if idx < len(data) {
-				data[idx] *= stepSize
+		start := (y0+y)*stride + x0
+		if start < 0 || start+w > len(data) {
+			// A row that runs past the plane keeps the per-sample guard; every
+			// other row is resliced once so the loop below needs none.
+			for x := 0; x < w; x++ {
+				if idx := start + x; idx >= 0 && idx < len(data) {
+					data[idx] *= stepSize
+				}
 			}
+			continue
+		}
+		row := data[start : start+w]
+		for x := range row {
+			row[x] *= stepSize
 		}
 	}
 }

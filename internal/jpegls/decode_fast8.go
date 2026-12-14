@@ -88,6 +88,9 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 	near := dec.near
 	nearScale := 2*near + 1
 	maxVal, reset := dec.traits.MaxVal, dec.traits.Reset
+	// maskSamples marks a lossless decode whose range is a power of two, where
+	// the modulo reduction is a mask instead of a wrap and a clamp.
+	maskSamples := near == 0 && (maxVal+1)&maxVal == 0
 	rangeVal := dec.traits.Range
 	limit, qbpp := dec.traits.Limit, dec.traits.Qbpp
 	contexts := dec.contextTable.contexts
@@ -206,19 +209,22 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 		if valid > 0 {
 			zeros := bits.LeadingZeros64(cache)
 			if zeros < int(valid) && zeros < escapeLimit {
+				// The terminator and the k suffix are consumed together, so the
+				// cache shifts once per symbol instead of twice.
 				shift := uint(zeros + 1)
-				cache <<= shift & 63
-				valid -= int32(shift)
-				bitCount += int64(shift)
-				if k == 0 {
+				switch {
+				case k == 0:
+					cache <<= shift & 63
+					valid -= int32(shift)
+					bitCount += int64(shift)
 					mappedError = zeros
-				} else if valid >= int32(k) {
-					mappedError = zeros<<(uint(k)&63) | int(cache>>(uint(cacheTBitCount-k)&63))
-					cache <<= uint(k) & 63
-					valid -= int32(k)
-					bitCount += int64(k)
-				} else {
-					storeCache(gr, cache, valid, bitCount)
+				case int(valid) >= int(shift)+k:
+					mappedError = zeros<<(uint(k)&63) | int(uint32((cache<<(shift&63))>>(uint(cacheTBitCount-k)&63)))
+					cache <<= (shift + uint(k)) & 63
+					valid -= int32(shift) + int32(k)
+					bitCount += int64(shift) + int64(k)
+				default:
+					storeCache(gr, cache<<(shift&63), valid-int32(shift), bitCount+int64(shift))
 					remainder, bitErr := gr.ReadBits(k)
 					cache, valid, bitCount = loadCache(gr)
 					if bitErr != nil {
@@ -247,37 +253,32 @@ func (dec *Decoder) decodeRowFast8(gr *GolombReader, cur, prev []byte, prevNeg1,
 			errorValue ^= (2*b + n - 1) >> 63
 		}
 
+		// One multiply serves both the bias accumulator and the reconstruction:
+		// scaling by the near-lossless step (1 at lossless) commutes with the
+		// sign flip, so the second product would be redundant.
+		scaledError := errorValue * nearScale
 		errSign := errorValue >> 63
 		a += (errorValue ^ errSign) - errSign
-		b += errorValue * nearScale
+		b += scaledError
 		if n == reset {
 			a >>= 1
 			b >>= 1
 			n >>= 1
 		}
 		n++
-		if b+n <= 0 {
-			b += n
-			if b <= -n {
-				b = -n + 1
-			}
-			if c > -128 {
-				c--
-			}
-		} else if b > 0 {
-			b -= n
-			if b > 0 {
-				b = 0
-			}
-			if c < 127 {
-				c++
-			}
-		}
+		// Bias update, branchless. Both tests below are data dependent and
+		// flip sign on noisy data, so the two candidate updates are selected
+		// with masks. The masks are mutually exclusive because n > 0.
+		posMask := ^((b - 1) >> 63)        // -1 when b > 0
+		negMask := ((b + n - 1) >> 63)     // -1 when b+n <= 0
+		b += (n & negMask) - (n & posMask) // -= n when b > 0, += n when b+n <= 0
+		b = min(max(b, 1-n), 0)
+		c = max(-128, min(127, c+(posMask&1)-(negMask&1)))
 		ctx.A, ctx.B, ctx.N, ctx.C = int32(a), int32(b), int32(n), int32(c)
 
-		signedError := (sign ^ errorValue) - sign
-		reconstructed := predictedValue + signedError*nearScale
-		if near == 0 && (maxVal+1)&maxVal == 0 {
+		signedScaled := (sign ^ scaledError) - sign
+		reconstructed := predictedValue + signedScaled
+		if maskSamples {
 			reconstructed &= maxVal
 		} else {
 			if reconstructed < -near {

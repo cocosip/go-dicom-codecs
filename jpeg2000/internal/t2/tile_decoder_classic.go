@@ -49,9 +49,9 @@ func (td *TileDecoder) applyClassicIDWT(comp *ComponentDecoder) error {
 		}
 		if qType == 1 || qType == 2 {
 			bitDepth := td.siz.Components[comp.componentIdx].BitDepth()
-			floatCoeffs = td.applyDequantizationBySubbandFloat(comp.coefficients, comp.width, comp.height, comp.numLevels, bitDepth, comp.x0, comp.y0)
+			floatCoeffs = td.applyDequantizationBySubbandFloat(comp.floatSamples, comp.coefficients, comp.width, comp.height, comp.numLevels, bitDepth, comp.x0, comp.y0)
 		} else {
-			floatCoeffs = wavelet.ConvertInt32ToFloat32(comp.coefficients)
+			floatCoeffs = wavelet.ConvertInt32ToFloat32Into(comp.floatSamples, comp.coefficients)
 		}
 		wavelet.InverseMultilevel97Float32WithParity(floatCoeffs, comp.width, comp.height, comp.numLevels, comp.x0, comp.y0, wavelet.Reference97)
 		// Keep the float32 samples: the inverse ICT runs on them before the one
@@ -83,6 +83,12 @@ func (td *TileDecoder) finalizeClassicIrreversibleSamples(floats [][]float32) []
 	for i := range floats {
 		if floats[i] != nil {
 			result[i] = wavelet.ConvertFloat32ToInt32(floats[i], 0)
+			// Nothing reads the float plane once it is rounded to integers.
+			planepool.ReleaseFloat(floats[i])
+			floats[i] = nil
+			if i < len(td.components) {
+				td.components[i].floatSamples = nil
+			}
 		} else {
 			result[i] = td.components[i].samples
 		}
@@ -94,18 +100,18 @@ func (td *TileDecoder) finalizeClassicIrreversibleSamples(floats [][]float32) []
 // coeffs: quantized wavelet coefficients in subband layout
 // width, height: dimensions of the full image
 // numLevels: number of wavelet decomposition levels
-func (td *TileDecoder) applyDequantizationBySubbandFloat(coeffs []int32, width, height, numLevels, bitDepth, x0, y0 int) []float32 {
+func (td *TileDecoder) applyDequantizationBySubbandFloat(dst []float32, coeffs []int32, width, height, numLevels, bitDepth, x0, y0 int) []float32 {
 	if td.qcd == nil || len(td.qcd.SPqcd) == 0 {
 		// No dequantization
-		return wavelet.ConvertInt32ToFloat32(coeffs)
+		return wavelet.ConvertInt32ToFloat32Into(dst, coeffs)
 	}
 
 	stepSizes := td.decodeQuantizationSteps(numLevels, bitDepth)
 	if len(stepSizes) == 0 {
-		return wavelet.ConvertInt32ToFloat32(coeffs)
+		return wavelet.ConvertInt32ToFloat32Into(dst, coeffs)
 	}
 
-	floatCoeffs := wavelet.ConvertInt32ToFloat32(coeffs)
+	floatCoeffs := wavelet.ConvertInt32ToFloat32Into(dst, coeffs)
 
 	subbandIdx := 0
 
@@ -143,14 +149,23 @@ func (td *TileDecoder) dequantizeSubbandFloat(data []float32, x0, y0, w, h, stri
 	if stepSize <= 0 {
 		return
 	}
-	scale := 0.5 * stepSize
+	scale := float32(0.5 * stepSize)
 
 	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			idx := (y0+y)*stride + (x0 + x)
-			if idx < len(data) {
-				data[idx] *= float32(scale)
+		start := (y0+y)*stride + x0
+		if start < 0 || start+w > len(data) {
+			// A row that runs past the plane keeps the per-sample guard; every
+			// other row is resliced once so the loop below needs none.
+			for x := 0; x < w; x++ {
+				if idx := start + x; idx >= 0 && idx < len(data) {
+					data[idx] *= scale
+				}
 			}
+			continue
+		}
+		row := data[start : start+w]
+		for x := range row {
+			row[x] *= scale
 		}
 	}
 }

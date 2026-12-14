@@ -3,6 +3,7 @@ package quant
 import (
 	"math"
 
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 )
 
@@ -147,8 +148,15 @@ func ApplyIrreversibleQuantization(coeffs []float32, stride int, subbands []Subb
 				clear(dst)
 				continue
 			}
-			for x := range dst {
-				dst[x] = quantizeNativeSIMD(src[x], state.deltaInv)
+			// The kernel rounds the scaled samples the way the scalar helper
+			// does, so it takes the whole row when the vector unit is present
+			// and the loop below finishes the tail.
+			done := 0
+			if j2ksimd.HasAVX2() {
+				done = j2ksimd.RoundFloat32ToInt32(dst, src, state.deltaInv)
+			}
+			for ; done < len(dst); done++ {
+				dst[done] = quantizeNativeSIMD(src[done], state.deltaInv)
 			}
 		}
 	}

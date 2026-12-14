@@ -57,6 +57,17 @@ func (pe *PacketEncoder) writeInclusionAndZBP(bw *bioWriter, precinct *Precinct,
 	return false, nil
 }
 
+// finishHeader copies the header bits out of the shared writer and, in
+// measurement mode, parks the header and inclusion scratch for the next probe.
+func (pe *PacketEncoder) finishHeader(bitBuf *bioWriter, dst []byte, cbIncls []CodeBlockIncl) ([]byte, []CodeBlockIncl, error) {
+	out := bitBuf.flushInto(dst)
+	if pe.measureOnly {
+		pe.headerScratch = out
+		pe.cbInclScratch = cbIncls
+	}
+	return out, cbIncls, nil
+}
+
 // encodePacketHeader writes one packet header with the shared TagTree
 // implementation, across all bands of a precinct. It writes a single
 // packet-present bit, then iterates bands in order.
@@ -66,10 +77,19 @@ func (pe *PacketEncoder) encodePacketHeader(precincts []*Precinct, layer int) ([
 	// One writer and one inclusion slice serve every packet of the tile: the
 	// bits are copied out on flush, so nothing keeps the scratch alive.
 	bitBuf := pe.headerBuffer()
-	cbIncls := make([]CodeBlockIncl, 0, countPrecinctCodeBlocks(precincts))
+	headerDst := []byte(nil)
+	var cbIncls []CodeBlockIncl
+	if pe.measureOnly {
+		// A measurement run reads the header and inclusion records only for
+		// their lengths, so both are rebuilt in place instead of allocated.
+		headerDst = pe.headerScratch[:0]
+		cbIncls = pe.cbInclScratch[:0]
+	} else {
+		cbIncls = make([]CodeBlockIncl, 0, countPrecinctCodeBlocks(precincts))
+	}
 	if !hasCodeBlocks(precincts) {
 		bitBuf.writeBit(0)
-		return bitBuf.flushInto(nil), cbIncls, nil
+		return pe.finishHeader(bitBuf, headerDst, cbIncls)
 	}
 	bitBuf.writeBit(1)
 
@@ -95,7 +115,7 @@ func (pe *PacketEncoder) encodePacketHeader(precincts []*Precinct, layer int) ([
 		}
 	}
 
-	return bitBuf.flushInto(nil), cbIncls, nil
+	return pe.finishHeader(bitBuf, headerDst, cbIncls)
 }
 
 // countPrecinctCodeBlocks sizes the inclusion slice before it is appended to.
@@ -216,7 +236,7 @@ func (pe *PacketEncoder) encodePacketHeaderCodeBlock(bw *bioWriter, precinct *Pr
 	cbIncl.UseTERMALL = cb.UseTERMALL
 	prevPasses, totalPasses := pe.computePrevAndTotalPasses(cb, layer, newPasses)
 	termAll := cb.UseTERMALL
-	passLens := buildPassLengths(cb.PassLengths, cb.Passes)
+	passLens := pe.buildPassLengths(cb.PassLengths, cb.Passes)
 	if termAll && (passLens == nil || totalPasses > len(passLens)) {
 		termAll = false
 	}
@@ -378,9 +398,14 @@ func codeBlockPassTerminates(cb *PrecinctCodeBlock, termAll bool, passIdx int) b
 	return false
 }
 
-func buildPassLengths(cumulative []int, passes []PassData) []int {
+// buildPassLengths returns the per-pass byte lengths the length coder reads
+// for one code block. The result lives in a scratch slice the packet encoder
+// hands out again on the next call, so the caller must finish with it before
+// encoding the next code block; the length coder only reads it.
+func (pe *PacketEncoder) buildPassLengths(cumulative []int, passes []PassData) []int {
 	if len(cumulative) > 0 {
-		out := make([]int, len(cumulative))
+		pe.passLenScratch = growIntSlice(pe.passLenScratch, len(cumulative))
+		out := pe.passLenScratch[:len(cumulative)]
 		prev := 0
 		for i, v := range cumulative {
 			if v < prev {
@@ -392,17 +417,29 @@ func buildPassLengths(cumulative []int, passes []PassData) []int {
 		return out
 	}
 	if len(passes) > 0 {
-		out := make([]int, len(passes))
+		pe.passLenScratch = growIntSlice(pe.passLenScratch, len(passes))
+		out := pe.passLenScratch[:len(passes)]
 		for i, p := range passes {
-			if p.Len > 0 {
+			out[i] = 0
+			switch {
+			case p.Len > 0:
 				out[i] = p.Len
-			} else if p.ActualBytes > 0 {
+			case p.ActualBytes > 0:
 				out[i] = p.ActualBytes
 			}
 		}
 		return out
 	}
 	return nil
+}
+
+// growIntSlice returns a slice of length n backed by buf when buf has the
+// capacity, and a fresh slice otherwise.
+func growIntSlice(buf []int, n int) []int {
+	if cap(buf) >= n {
+		return buf[:n]
+	}
+	return make([]int, n)
 }
 
 func encodeCommaCode(bw packetBitWriter, n int) {

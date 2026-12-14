@@ -52,6 +52,9 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 		for x < width {
 			pixelIdx := rowStart + x*comps
 			prevPixelIdx := prevRowStart + x*comps
+			// The pixel's components are contiguous, so one reslice replaces the
+			// per-component bounds check on the read and the write below.
+			px := pixels[pixelIdx : pixelIdx+comps]
 			for c := 0; c < comps; c++ {
 				if y > 0 {
 					rb[c] = pixels[prevPixelIdx+c]
@@ -114,8 +117,7 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 
 				correction := (sign ^ ctxC) - sign
 				predicted := min(max(left[c]+rb[c]-prevLeft[c], min(left[c], rb[c])), max(left[c], rb[c]))
-				index := pixelIdx + c
-				sample := pixels[index]
+				sample := px[c]
 				predictedValue := max(0, min(maxVal, predicted+correction))
 
 				errorValue := (sign ^ (sample - predictedValue)) - sign
@@ -247,7 +249,7 @@ func (enc *Encoder) encodeSampleInterleavedFast(gw *GolombWriter, pixels []int) 
 					reconstructed -= rangeVal * nearScale
 				}
 				reconstructed = max(0, min(maxVal, reconstructed))
-				pixels[index] = reconstructed
+				px[c] = reconstructed
 				nextLeft[c] = reconstructed
 			}
 			for c := 0; c < comps; c++ {

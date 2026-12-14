@@ -6,6 +6,7 @@ import (
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/dwt97quad"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/f32"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/j2ksimd"
+	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/planepool"
 	"github.com/cocosip/go-dicom-codecs/jpeg2000/internal/waveletcol"
 )
 
@@ -525,10 +526,29 @@ func ConvertInt32ToFloat64(data []int32) []float64 {
 // ConvertInt32ToFloat32 converts a slice of int32 to the irreversible sample type.
 func ConvertInt32ToFloat32(data []int32) []float32 {
 	result := make([]float32, len(data))
-	for i, v := range data {
-		result[i] = float32(v)
+	return ConvertInt32ToFloat32Into(result, data)
+}
+
+// ConvertInt32ToFloat32Into converts into a caller-supplied plane, taking one
+// from the scratch pool when the caller's is too small. A decoder that runs one
+// conversion per tile reuses the same memory instead of allocating — and having
+// the allocator zero — a full plane every time.
+func ConvertInt32ToFloat32Into(dst []float32, data []int32) []float32 {
+	if cap(dst) < len(data) {
+		dst = planepool.AcquireFloatDirty(len(data))
+	} else {
+		dst = dst[:len(data)]
 	}
-	return result
+	// A shift of zero and a scale of one make the vector kernel a plain
+	// conversion; its rounding mode matches Go's int-to-float conversion.
+	done := 0
+	if j2ksimd.HasAVX2() {
+		done = j2ksimd.ConvertInt32ToFloat32(dst, data, 0, 1)
+	}
+	for i := done; i < len(data); i++ {
+		dst[i] = float32(data[i])
+	}
+	return dst
 }
 
 // ConvertFloat32ToInt32 rounds irreversible samples to integers. A bitDepth of
@@ -537,15 +557,27 @@ func ConvertInt32ToFloat32(data []int32) []float32 {
 func ConvertFloat32ToInt32(data []float32, bitDepth int) []int32 {
 	result := make([]int32, len(data))
 	if bitDepth == 0 {
-		for i, v := range data {
-			result[i] = int32(roundFloat32ToNearestEven(v))
+		// roundFloat32ToNearestEven is round-half-to-even, which is what the
+		// vector kernel's rounding mode does, so a scale of one reuses it.
+		done := 0
+		if j2ksimd.HasAVX2() {
+			done = j2ksimd.RoundFloat32ToInt32(result, data, 1)
+		}
+		for i := done; i < len(data); i++ {
+			result[i] = int32(roundFloat32ToNearestEven(data[i]))
 		}
 		return result
 	}
 
 	scale := float32(uint64(1) << bitDepth)
-	for i, v := range data {
-		result[i] = int32(math.RoundToEven(float64(v * scale)))
+	// The vector kernel rounds with the same rule as math.RoundToEven, so the
+	// tail loop below finishes whatever the kernel did not cover.
+	done := 0
+	if j2ksimd.HasAVX2() {
+		done = j2ksimd.RoundFloat32ToInt32(result, data, scale)
+	}
+	for i := done; i < len(data); i++ {
+		result[i] = int32(math.RoundToEven(float64(data[i] * scale)))
 	}
 	return result
 }

@@ -229,10 +229,21 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 	near := dec.near
 	nearScale := 2*near + 1
 	maxVal, reset := dec.traits.MaxVal, dec.traits.Reset
+	// maskSamples marks a lossless decode whose range is a power of two, where
+	// the modulo reduction is a mask instead of a wrap and a clamp.
+	maskSamples := near == 0 && (maxVal+1)&maxVal == 0
 	rangeVal := dec.traits.Range
 	limit, qbpp := dec.traits.Limit, dec.traits.Qbpp
 	contexts := dec.contextTable.contexts
 	gradOffset := maxVal
+	escapeLimit := limit - (qbpp + 1)
+
+	// The bit cache and the bit counter live in locals for the whole row: the
+	// loop reads and rewrites them six times per sample, and every trip through
+	// the reader struct is a load plus a store. They are written back only
+	// around the calls that go through the reader (the run path, a cold refill,
+	// or an escaped symbol) and once when the row ends.
+	cache, valid, bitsRead := gr.readCache, gr.validBits, gr.bitsRead
 
 	dec.runModeScanner.ResetLine()
 
@@ -263,10 +274,12 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		qs := (q1*9+q2)*9 + q3
 
 		if qs == 0 {
+			gr.readCache, gr.validBits, gr.bitsRead = cache, valid, bitsRead
 			processed, err := dec.decodeRunFast(gr, cur, prev, x, ra)
 			if err != nil {
 				return err
 			}
+			cache, valid, bitsRead = gr.readCache, gr.validBits, gr.bitsRead
 			x += processed
 			continue
 		}
@@ -296,19 +309,19 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		// a <= n means k is zero, so one bit carries a zero error and at lossless
 		// two bits also carry -1. Neither moves the bias, so this skips the general
 		// reader and the whole correction block.
-		if a <= n && gr.validBits > 0 {
+		if a <= n && valid > 0 {
 			consumed := int32(0)
 			mapped := 0
-			if gr.readCache>>63 != 0 {
+			if cache>>63 != 0 {
 				consumed = 1
-			} else if near == 0 && gr.validBits >= 2 && gr.readCache&(1<<62) != 0 {
+			} else if near == 0 && valid >= 2 && cache&(1<<62) != 0 {
 				consumed = 2
 				mapped = 1
 			}
 			if consumed != 0 {
-				gr.readCache <<= uint(consumed)
-				gr.validBits -= consumed
-				gr.bitsRead += int64(consumed)
+				cache <<= uint(consumed)
+				valid -= consumed
+				bitsRead += int64(consumed)
 				errorValue := -mapped
 				if near == 0 {
 					errorValue ^= (2*b + n - 1) >> 63
@@ -338,35 +351,46 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		// cache and the escape code is out of reach.
 		var mappedError int
 		var err error
-		escapeLimit := limit - (qbpp + 1)
-		if gr.validBits > 0 {
-			zeros := bits.LeadingZeros64(gr.readCache)
-			if zeros < int(gr.validBits) && zeros < escapeLimit {
+		if valid > 0 {
+			zeros := bits.LeadingZeros64(cache)
+			if zeros < int(valid) && zeros < escapeLimit {
+				// The terminator and the k suffix are consumed together, so the
+				// cache shifts once per symbol instead of twice.
 				shift := uint(zeros + 1)
-				gr.readCache <<= shift
-				gr.validBits -= int32(shift)
-				gr.bitsRead += int64(shift)
-				if k == 0 {
+				switch {
+				case k == 0:
+					cache <<= shift
+					valid -= int32(shift)
+					bitsRead += int64(shift)
 					mappedError = zeros
-				} else if gr.validBits >= int32(k) {
-					mappedError = zeros<<uint(k) | int(uint32(gr.readCache>>uint(cacheTBitCount-k)))
-					gr.readCache <<= uint(k)
-					gr.validBits -= int32(k)
-					gr.bitsRead += int64(k)
-				} else {
+				case int(valid) >= int(shift)+k:
+					mappedError = zeros<<uint(k) | int(uint32((cache<<shift)>>(cacheTBitCount-uint(k))))
+					cache <<= shift + uint(k)
+					valid -= int32(shift) + int32(k)
+					bitsRead += int64(shift) + int64(k)
+				default:
+					gr.readCache = cache << shift
+					gr.validBits = valid - int32(shift)
+					gr.bitsRead = bitsRead + int64(shift)
 					remainder, bitErr := gr.ReadBits(k)
 					if bitErr != nil {
 						return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, bitErr)
 					}
+					cache, valid, bitsRead = gr.readCache, gr.validBits, gr.bitsRead
 					mappedError = zeros<<uint(k) | int(remainder)
 				}
 			} else {
+				gr.readCache, gr.validBits, gr.bitsRead = cache, valid, bitsRead
 				mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+				cache, valid, bitsRead = gr.readCache, gr.validBits, gr.bitsRead
 			}
 		} else {
+			gr.readCache, gr.validBits, gr.bitsRead = cache, valid, bitsRead
 			mappedError, err = gr.decodeValueFast(k, limit, qbpp)
+			cache, valid, bitsRead = gr.readCache, gr.validBits, gr.bitsRead
 		}
 		if err != nil {
+			gr.readCache, gr.validBits, gr.bitsRead = cache, valid, bitsRead
 			return fmt.Errorf("decode regular at x=%d y=%d comp=%d (bits=%d): %w", x, y, comp, gr.bitsRead, err)
 		}
 
@@ -377,37 +401,32 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 			errorValue ^= -1
 		}
 
+		// One multiply serves both the bias accumulator and the reconstruction:
+		// scaling by the near-lossless step (1 at lossless) commutes with the
+		// sign flip, so the second product would be redundant.
+		scaledError := errorValue * nearScale
 		errSign := errorValue >> 63
 		a += (errorValue ^ errSign) - errSign
-		b += errorValue * nearScale
+		b += scaledError
 		if n == reset {
 			a >>= 1
 			b >>= 1
 			n >>= 1
 		}
 		n++
-		if b+n <= 0 {
-			b += n
-			if b <= -n {
-				b = -n + 1
-			}
-			if c > -128 {
-				c--
-			}
-		} else if b > 0 {
-			b -= n
-			if b > 0 {
-				b = 0
-			}
-			if c < 127 {
-				c++
-			}
-		}
+		// Bias update, branchless. Both tests below are data dependent and
+		// flip sign on noisy data, so the two candidate updates are selected
+		// with masks. The masks are mutually exclusive because n > 0.
+		posMask := ^((b - 1) >> 63)        // -1 when b > 0
+		negMask := ((b + n - 1) >> 63)     // -1 when b+n <= 0
+		b += (n & negMask) - (n & posMask) // -= n when b > 0, += n when b+n <= 0
+		b = min(max(b, 1-n), 0)
+		c = max(-128, min(127, c+(posMask&1)-(negMask&1)))
 		ctx.A, ctx.B, ctx.N, ctx.C = int32(a), int32(b), int32(n), int32(c)
 
-		signedError := (sign ^ errorValue) - sign
-		reconstructed := predictedValue + signedError*nearScale
-		if near == 0 && (maxVal+1)&maxVal == 0 {
+		signedScaled := (sign ^ scaledError) - sign
+		reconstructed := predictedValue + signedScaled
+		if maskSamples {
 			reconstructed &= maxVal
 		} else {
 			if reconstructed < -near {
@@ -420,6 +439,7 @@ func (dec *Decoder) decodeRowFast(gr *GolombReader, cur, prev []int, prevNeg1, y
 		cur[x] = reconstructed
 		x++
 	}
+	gr.readCache, gr.validBits, gr.bitsRead = cache, valid, bitsRead
 	return nil
 }
 

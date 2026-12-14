@@ -1583,9 +1583,7 @@ func (e *Encoder) computeRDLayerAllocation(passesPerBlock [][]t2.PassData, block
 		layerBudgets := e.layerBudgets(budget)
 		var measurer rd.PacketRateMeasurer
 		if len(packetEncs) > 0 {
-			measurer = func(layer int, selected []int, committed [][]int) (int, error) {
-				return rd.MeasureLayerSelectionBytes(packetEncs, blocks, numLayers, layer, selected, committed)
-			}
+			measurer = rd.NewLayerMeasurer(packetEncs, blocks, numLayers)
 		}
 		return rd.AllocateLayersThresholdMeasured(passesPerBlock, layerBudgets, measurer)
 	}

@@ -923,48 +923,93 @@ func adjustSelectionToBudget(passesPerBlock [][]t2.PassData, prev []int, selecte
 // MeasureLayerSelectionBytes measures packet bytes for a candidate
 // reference-style layer selection without mutating the final block assignments.
 func MeasureLayerSelectionBytes(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) (int, error) {
-	snapshots := snapshotLayerAssignments(blocks)
-	applyCandidateLayerAssignments(blocks, numLayers, layer, selected, committed)
-	defer restoreLayerAssignments(blocks, snapshots)
+	return NewLayerMeasurer(packetEncs, blocks, numLayers)(layer, selected, committed)
+}
 
-	total := 0
-	for _, pe := range packetEncs {
-		if pe == nil {
-			continue
-		}
-		pe.ResetState()
-		packets, err := pe.EncodePacketsToLayer(layer + 1)
-		if err != nil {
-			return 0, err
-		}
-		for _, p := range packets {
-			total += len(p.Header) + PacketLen(p)
-		}
+// layerMeasurer measures candidate layer selections, keeping the snapshot it
+// needs for every code block in buffers it reuses: a probe runs about a hundred
+// times per encode, and each one has to remember and restore the assignment of
+// every block because encoding the headers mutates them.
+type layerMeasurer struct {
+	packetEncs []*t2.PacketEncoder
+	blocks     []*t2.PrecinctCodeBlock
+	numLayers  int
+	passes     [][]int    // per block: the pre-probe layer passes
+	data       [][][]byte // per block: the pre-probe layer data
+	numLenBits []int
+	included   []bool
+}
+
+// NewLayerMeasurer returns a packet-rate measurer that amortises its scratch
+// across probes. The blocks it is given must outlive the measurer.
+func NewLayerMeasurer(packetEncs []*t2.PacketEncoder, blocks []*t2.PrecinctCodeBlock, numLayers int) PacketRateMeasurer {
+	m := &layerMeasurer{
+		packetEncs: packetEncs,
+		blocks:     blocks,
+		numLayers:  numLayers,
+		passes:     make([][]int, len(blocks)),
+		data:       make([][][]byte, len(blocks)),
+		numLenBits: make([]int, len(blocks)),
+		included:   make([]bool, len(blocks)),
 	}
-	return total, nil
+	return m.measure
 }
 
-type layerAssignmentSnapshot struct {
-	layerPasses []int
-	layerData   [][]byte
-	numLenBits  int
-	included    bool
-}
-
-func snapshotLayerAssignments(blocks []*t2.PrecinctCodeBlock) []layerAssignmentSnapshot {
-	snapshots := make([]layerAssignmentSnapshot, len(blocks))
-	for i, cb := range blocks {
+func (m *layerMeasurer) snapshot() {
+	for i, cb := range m.blocks {
 		if cb == nil {
 			continue
 		}
-		snapshots[i] = layerAssignmentSnapshot{
-			layerPasses: append([]int(nil), cb.LayerPasses...),
-			layerData:   append([][]byte(nil), cb.LayerData...),
-			numLenBits:  cb.NumLenBits,
-			included:    cb.Included,
-		}
+		m.passes[i] = append(m.passes[i][:0], cb.LayerPasses...)
+		m.data[i] = append(m.data[i][:0], cb.LayerData...)
+		m.numLenBits[i] = cb.NumLenBits
+		m.included[i] = cb.Included
 	}
-	return snapshots
+}
+
+func (m *layerMeasurer) restore() {
+	for i, cb := range m.blocks {
+		if cb == nil {
+			continue
+		}
+		cb.LayerPasses = append(cb.LayerPasses[:0], m.passes[i]...)
+		cb.LayerData = append(cb.LayerData[:0], m.data[i]...)
+		cb.NumLenBits = m.numLenBits[i]
+		cb.Included = m.included[i]
+	}
+}
+
+func (m *layerMeasurer) measure(layer int, selected []int, committed [][]int) (int, error) {
+	m.snapshot()
+	applyCandidateLayerAssignments(m.blocks, m.numLayers, layer, selected, committed)
+	defer m.restore()
+
+	// A probe only needs the total, so the encoders accumulate it instead of
+	// materializing packets: the tag trees still advance identically, so the
+	// measured total is the same bytes the real packets would carry.
+	measuring := make([]*t2.PacketEncoder, 0, len(m.packetEncs))
+	for _, pe := range m.packetEncs {
+		if pe == nil {
+			continue
+		}
+		pe.SetMeasureOnly(true)
+		measuring = append(measuring, pe)
+	}
+	defer func() {
+		for _, pe := range measuring {
+			pe.SetMeasureOnly(false)
+		}
+	}()
+
+	total := 0
+	for _, pe := range measuring {
+		pe.ResetState()
+		if _, err := pe.EncodePacketsToLayer(layer + 1); err != nil {
+			return 0, err
+		}
+		total += pe.MeasuredBytes()
+	}
+	return total, nil
 }
 
 func applyCandidateLayerAssignments(blocks []*t2.PrecinctCodeBlock, numLayers int, layer int, selected []int, committed [][]int) {
@@ -973,14 +1018,24 @@ func applyCandidateLayerAssignments(blocks []*t2.PrecinctCodeBlock, numLayers in
 			continue
 		}
 		if len(cb.LayerPasses) < numLayers {
-			next := make([]int, numLayers)
-			copy(next, cb.LayerPasses)
-			cb.LayerPasses = next
+			if cap(cb.LayerPasses) >= numLayers {
+				// The restore truncated this slice, so the capacity a previous
+				// probe grew is reused instead of allocated again.
+				cb.LayerPasses = cb.LayerPasses[:numLayers]
+			} else {
+				next := make([]int, numLayers)
+				copy(next, cb.LayerPasses)
+				cb.LayerPasses = next
+			}
 		}
 		if len(cb.LayerData) < numLayers {
-			next := make([][]byte, numLayers)
-			copy(next, cb.LayerData)
-			cb.LayerData = next
+			if cap(cb.LayerData) >= numLayers {
+				cb.LayerData = cb.LayerData[:numLayers]
+			} else {
+				next := make([][]byte, numLayers)
+				copy(next, cb.LayerData)
+				cb.LayerData = next
+			}
 		}
 		for l := 0; l <= layer && l < numLayers; l++ {
 			passCount := 0
@@ -1034,18 +1089,6 @@ func applyCandidateLayerData(cb *t2.PrecinctCodeBlock, layer, passCount int) {
 		start = end
 	}
 	cb.LayerData[layer] = cb.CompleteData[start:end]
-}
-
-func restoreLayerAssignments(blocks []*t2.PrecinctCodeBlock, snapshots []layerAssignmentSnapshot) {
-	for i, cb := range blocks {
-		if cb == nil || i >= len(snapshots) {
-			continue
-		}
-		cb.LayerPasses = snapshots[i].layerPasses
-		cb.LayerData = snapshots[i].layerData
-		cb.NumLenBits = snapshots[i].numLenBits
-		cb.Included = snapshots[i].included
-	}
 }
 
 // PacketLen returns the code-block contribution bytes an encoded packet
