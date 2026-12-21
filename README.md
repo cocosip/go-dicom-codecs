@@ -41,6 +41,8 @@ NuGet `fo-dicom.Codecs` reference. See
 go get github.com/cocosip/go-dicom-codecs
 ```
 
+Requires Go 1.27 or later.
+
 ## Architecture
 
 The library is organized into the following packages:
