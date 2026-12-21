@@ -16,4 +16,3 @@ linters:
     - unparam
     - goconst
     - gocyclo
-

@@ -8,18 +8,10 @@ on:
 permissions:
   contents: write
 
-env:
-  GO_VERSION: '1.27'
-  GO_PACKAGES: ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
-  TEST_PACKAGES: ./codec/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
-  MODULE_PATH: github.com/cocosip/go-dicom-codecs
-  VERSION: ${{ github.ref_name }}
-
 jobs:
   release:
-    name: Validate and release
+    name: Create Release
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -29,18 +21,16 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version: '1.27'
           cache: true
 
       - name: Run tests
-        shell: bash
-        run: go test -short -v -ldflags "-X ${{ env.MODULE_PATH }}/internal/version.buildVersion=${{ env.VERSION }}" $TEST_PACKAGES
+        run: go test -v -short -ldflags "-X github.com/cocosip/go-dicom-codecs/internal/version.buildVersion=${{ github.ref_name }}" ./codec/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
 
       - name: Build
-        shell: bash
-        run: go build -v -ldflags "-X ${{ env.MODULE_PATH }}/internal/version.buildVersion=${{ env.VERSION }}" $GO_PACKAGES
+        run: go build -v -ldflags "-X github.com/cocosip/go-dicom-codecs/internal/version.buildVersion=${{ github.ref_name }}" ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
 
-      - name: Generate changelog
+      - name: Generate Changelog
         run: |
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)
           CURR_TAG=${GITHUB_REF#refs/tags/}
@@ -52,7 +42,7 @@ jobs:
             echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${CURR_TAG}"
           } > CHANGELOG_BODY.md
 
-      - name: Create GitHub release
+      - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
           body_path: CHANGELOG_BODY.md

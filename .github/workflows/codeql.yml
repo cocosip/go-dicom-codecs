@@ -1,24 +1,17 @@
-﻿name: CodeQL
+name: "CodeQL"
 
 on:
   push:
-    branches: [main, master]
+    branches: [ master, main ]
   pull_request:
-    branches: [main, master]
+    branches: [ master, main ]
   schedule:
-    - cron: '0 1 * * 1'
+    - cron: '0 0 * * 1'  # Run every Monday at midnight
 
 permissions:
   actions: read
   contents: read
   security-events: write
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
-env:
-  GO_PACKAGES: ./codec/... ./examples/... ./internal/... ./jpeg/... ./jpeg2000/... ./jpegls/... ./rle/...
 
 jobs:
   analyze:
@@ -26,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Set up Go
@@ -40,9 +33,8 @@ jobs:
         with:
           languages: go
 
-      - name: Build project
-        shell: bash
-        run: go build $GO_PACKAGES
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v4
 
-      - name: Perform CodeQL analysis
+      - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
