@@ -479,6 +479,7 @@ go test -bench=. ./...
 ## Note
 
 This library focuses solely on codec implementation. DICOM-specific concerns (encapsulation, fragmentation, metadata) are handled by [go-dicom](https://github.com/cocosip/go-dicom).
+This release is compatible with go-dicom v1.2.5 or later.
 
 ## Roadmap
 
